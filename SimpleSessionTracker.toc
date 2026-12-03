@@ -2,6 +2,7 @@
 ## Title: Simple Session Tracker
 ## Notes: A small Details-style window for your session: timer, XP gained, coin looted, loot vendor value. One-click reset.
 ## Version: @project-version@
+## IconTexture: Interface\AddOns\SimpleSessionTracker\icon
 ## SavedVariablesPerCharacter: SimpleSessionTrackerDB
 
 SimpleSessionTracker.lua

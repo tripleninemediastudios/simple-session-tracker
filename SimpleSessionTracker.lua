@@ -202,7 +202,60 @@ local function SetShown(show)
     if show then frame:Show() else frame:Hide() end
 end
 
+------------------------------------------------------------------------
+-- demo mode: sample numbers and layouts for screenshots. Your real session keeps
+-- counting underneath and your settings come back with /sst demo off.
+------------------------------------------------------------------------
+local ALL_ROWS = { time = true, xp = true, coin = true, loot = true, total = true }
+local DEMOS = {
+    { -- leveling, every row, per-hour rates
+        s = { elapsed = 2832, xp = 68450, coin = 41862, loot = 70340, items = 126 },
+        view = { rows = ALL_ROWS, perHour = true, scale = 1, alpha = 0.75 },
+    },
+    { -- longer session, bigger window, no rates, no total
+        s = { elapsed = 5525, xp = 131900, coin = 87410, loot = 135188, items = 241 },
+        view = { rows = { time = true, xp = true, coin = true, loot = true, total = false }, perHour = false, scale = 1.15, alpha = 0.9 },
+    },
+    { -- max level gold farming: no XP row, see-through background
+        s = { elapsed = 7540, xp = 0, coin = 214037, loot = 341260, items = 388 },
+        view = { rows = { time = true, xp = false, coin = true, loot = true, total = true }, perHour = true, scale = 1, alpha = 0.45 },
+    },
+    { -- a fresh session right after reset
+        s = { elapsed = 0, xp = 0, coin = 0, loot = 0, items = 0 },
+        view = { rows = ALL_ROWS, perHour = true, scale = 1, alpha = 0.75 },
+    },
+}
+
+local function CopyTable(t)
+    local c = {}
+    for k, v in pairs(t) do c[k] = v end
+    return c
+end
+
+local function DemoOff()
+    local saved = db.demoSaved
+    if saved then
+        db.rows, db.perHour, db.scale, db.alpha = saved.rows, saved.perHour, saved.scale, saved.alpha
+        db.demoSaved = nil
+    end
+    s = db.session
+    Layout()
+end
+
+local function Demo(n)
+    local d = DEMOS[n]
+    if not d then DemoOff(); print(TAG .. "demo off: your real session and settings are back."); return end
+    if not db.demoSaved then
+        db.demoSaved = { rows = CopyTable(db.rows), perHour = db.perHour, scale = db.scale, alpha = db.alpha }
+    end
+    s = CopyTable(d.s); s.paused = false; s.demo = true
+    db.rows, db.perHour, db.scale, db.alpha = CopyTable(d.view.rows), d.view.perHour, d.view.scale, d.view.alpha
+    Layout()
+    print(TAG .. "demo " .. n .. " (sample numbers). /sst demo off to go back.")
+end
+
 local function Reset()
+    if s and s.demo then DemoOff() end
     NewSession(); Render(); print(TAG .. "session reset.")
 end
 
@@ -233,7 +286,7 @@ local function BuildFrame()
 
     TitleButton(title, "x", "Hide  (minimap button or /sst show brings it back)", function() SetShown(false) end, -2)
     TitleButton(title, "R", "Reset session", Reset, -22)
-    pauseBtn = TitleButton(title, "II", "Pause / resume timer", function() s.paused = not s.paused; Render() end, -42)
+    pauseBtn = TitleButton(title, "II", "Pause / resume timer", function() db.session.paused = not db.session.paused; Render() end, -42)
     TitleButton(title, nil, "Settings", function() ToggleOptions() end, -62, "Interface\\Buttons\\UI-OptionsButton")
     lockBtn = TitleButton(title, nil, "Lock / unlock window position", function() SetLocked(not db.locked) end, -82,
         "Interface\\Buttons\\LockButton-Unlocked-Up")
@@ -257,7 +310,8 @@ local function BuildFrame()
 
     local acc = 0
     frame:SetScript("OnUpdate", function(_, dt)
-        if not s.paused then s.elapsed = s.elapsed + dt end
+        local real = db.session -- the real session keeps time even while a demo is showing
+        if real and not real.paused then real.elapsed = real.elapsed + dt end
         acc = acc + dt
         if acc >= 1 then acc = 0; Render() end
     end)
@@ -297,8 +351,7 @@ local function BuildMinimapButton()
     back:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
     local icon = b:CreateTexture(nil, "ARTWORK")
     icon:SetSize(17, 17); icon:SetPoint("TOPLEFT", 7, -6)
-    icon:SetTexture("Interface\\Icons\\INV_Misc_PocketWatch_01")
-    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    icon:SetTexture("Interface\\AddOns\\SimpleSessionTracker\\icon")
     local border = b:CreateTexture(nil, "OVERLAY")
     border:SetSize(53, 53); border:SetPoint("TOPLEFT")
     border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
@@ -460,6 +513,11 @@ ev:SetScript("OnEvent", function(_, event, msg)
         SimpleSessionTrackerDB = SimpleSessionTrackerDB or {}
         db = SimpleSessionTrackerDB
         ApplyDefaults(db, DEFAULTS)
+        if db.demoSaved then -- reloaded while a demo was showing: put the real settings back
+            local d = db.demoSaved
+            db.rows, db.perHour, db.scale, db.alpha = d.rows, d.perHour, d.scale, d.alpha
+            db.demoSaved = nil
+        end
         -- The session only ends when you press reset. While logged out nothing counts,
         -- so the timer is effectively paused and picks up where it left off.
         if db.session and db.session.coin then
@@ -473,25 +531,26 @@ ev:SetScript("OnEvent", function(_, event, msg)
         print(TAG .. "loaded. " .. (db.hidden and "Window hidden: click the minimap button or type /sst show." or "/sst for commands."))
         return
     end
-    if not s then return end
+    local t = db and db.session -- always count into the real session, even during a demo
+    if not t then return end
 
     if event == "PLAYER_LOGOUT" then
         db.lastSeen = time()
     elseif event == "PLAYER_XP_UPDATE" then
         local cur, max = UnitXP("player"), UnitXPMax("player")
-        if cur >= lastXP then s.xp = s.xp + (cur - lastXP)
-        else s.xp = s.xp + (lastMaxXP - lastXP) + cur end -- leveled up
+        if cur >= lastXP then t.xp = t.xp + (cur - lastXP)
+        else t.xp = t.xp + (lastMaxXP - lastXP) + cur end -- leveled up
         lastXP, lastMaxXP = cur, max
     elseif event == "CHAT_MSG_MONEY" then
         -- "You loot 1 Gold, 2 Silver" or "Your share of the loot is ...": only your own coin
-        s.coin = s.coin + CoinFromMessage(msg)
+        t.coin = t.coin + CoinFromMessage(msg)
     elseif event == "CHAT_MSG_LOOT" then
         local link, count = msg:match(LOOT_MULTI)
         if not link then link = msg:match(LOOT_ONE); count = 1 end
         if not link or not link:find("|Hitem:") then return end
         count = tonumber(count) or 1
-        s.items = s.items + count
-        s.loot = s.loot + (select(11, GetInfo(link)) or 0) * count
+        t.items = t.items + count
+        t.loot = t.loot + (select(11, GetInfo(link)) or 0) * count
     end
 end)
 
@@ -506,7 +565,9 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     if cmd == "reset" then
         Reset()
     elseif cmd == "pause" then
-        s.paused = not s.paused
+        db.session.paused = not db.session.paused
+    elseif cmd == "demo" then
+        Demo(tonumber(arg))
     elseif cmd == "lock" then
         SetLocked(not db.locked)
         print(TAG .. (db.locked and "locked." or "unlocked: drag the window to move it."))
@@ -522,7 +583,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "scale" and tonumber(arg) then
         db.scale = math.min(2, math.max(0.5, tonumber(arg))); frame:SetScale(db.scale)
     else
-        print(TAG .. "/sst reset | pause | lock | hide | show | options | minimap | scale <0.5-2>")
+        print(TAG .. "/sst reset | pause | lock | hide | show | options | minimap | scale <0.5-2> | demo <1-4|off>")
     end
     Render()
 end
