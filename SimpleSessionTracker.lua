@@ -584,6 +584,11 @@ function spend.Install()
     -- auction house: posting deposits vs buying
     -- (each also feeds the Auction house row: deposits, buys and cancels per item)
     local ah = spend.ah
+    -- remember the item put in the auction slot (the slot can be empty again by the time the post goes through)
+    spend.Hook("ClickAuctionSellItemButton", function()
+        local name = GetAuctionSellItemInfo and GetAuctionSellItemInfo()
+        if name then ah.sellName = name end
+    end)
     spend.Hook("PostAuction", function(_, _, _, _, stacks) ah.Posted(nil, stacks) end)
     spend.Hook("StartAuction", function(_, _, _, _, stacks) ah.Posted(nil, stacks) end)
     spend.HookIn(C_AuctionHouse, "PostItem", function(loc) ah.Posted(ah.LocName(loc), 1) end)
@@ -2571,7 +2576,7 @@ for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "
     "CHAT_MSG_COMBAT_HONOR_GAIN", "PLAYER_DEAD", "UPDATE_BATTLEFIELD_SCORE", "UPDATE_BATTLEFIELD_STATUS",
     "CHAT_MSG_COMBAT_FACTION_CHANGE", "PLAYER_MONEY", "QUEST_TURNED_IN", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ACCEPTED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
-    "MAIL_SHOW", "MAIL_CLOSED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "NEW_AUCTION_UPDATE", "UPDATE_INVENTORY_DURABILITY",
+    "MAIL_SHOW", "MAIL_CLOSED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "UPDATE_INVENTORY_DURABILITY",
     "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do
     ev:RegisterEvent(e)
 end
@@ -2863,9 +2868,6 @@ ev:SetScript("OnEvent", function(_, event, ...)
         SetMoneyContext("taxi", event == "TAXIMAP_OPENED")
     elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
         SetMoneyContext("mail", event == "MAIL_SHOW")
-    elseif event == "NEW_AUCTION_UPDATE" then
-        local name = GetAuctionSellItemInfo and GetAuctionSellItemInfo()
-        if name then spend.ah.sellName = name end
     elseif event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then
         SetMoneyContext("auction", event == "AUCTION_HOUSE_SHOW")
     elseif event == "UPDATE_INVENTORY_DURABILITY" then
