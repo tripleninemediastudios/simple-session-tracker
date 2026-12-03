@@ -7,7 +7,8 @@ local ADDON_TITLE = "Simple Session Tracker"
 local TAG = "|cff4da6ffSimple Session Tracker|r "
 local ROW_H, WIDTH, TITLE_H = 18, 250, 20
 local PAGE = 15               -- runs / sessions listed at a time (all are kept)
-local SUB_ROWS = 5            -- source lines under a clicked row
+local SUB_ROWS = 10           -- source lines shown under a clicked row (scroll for more)
+local SUB_MAX = 100           -- most lines kept in that list
 local SUB_H = 14
 local RUN_GRACE = 600         -- seconds a run stays open after leaving it dead (corpse run)
 local MAX_BARS = 8            -- bars in the sources window
@@ -784,32 +785,32 @@ local Layout
 local function SubList()
     local k = db.expanded
     if db.collapsed or not k or not db.rows[k] or not s then return {} end
-    if k == "xp" then return Top(s.src.xp, SUB_ROWS, OtherXP(s)) end
+    if k == "xp" then return Top(s.src.xp, SUB_MAX, OtherXP(s)) end
     if k == "value" then
         -- coin always first, then the vendor value of items by where they dropped
-        local list = Top(s.src.loot, SUB_ROWS - 1)
+        local list = Top(s.src.loot, SUB_MAX - 1)
         table.insert(list, 1, { name = "|cffffd100Gold looted|r", v = s.coin, pinned = true })
         return list
     end
     if k == "net" then
         local list = NetList(s)
-        for i = #list, SUB_ROWS + 1, -1 do list[i] = nil end
+        for i = #list, SUB_MAX + 1, -1 do list[i] = nil end
         return list
     end
-    if k == "exp" then return Top(s.exp, SUB_ROWS) end
+    if k == "exp" then return Top(s.exp, SUB_MAX) end
     if k == "rep" then
         local list = RepList(s)
-        for i = #list, SUB_ROWS + 1, -1 do list[i] = nil end
+        for i = #list, SUB_MAX + 1, -1 do list[i] = nil end
         return list
     end
     if k == "gather" then
         local list = GatherItems(s)
-        for i = #list, SUB_ROWS + 1, -1 do list[i] = nil end
+        for i = #list, SUB_MAX + 1, -1 do list[i] = nil end
         return list
     end
     if k == "skills" then
         local list = SkillList(s)
-        for i = #list, SUB_ROWS + 1, -1 do list[i] = nil end
+        for i = #list, SUB_MAX + 1, -1 do list[i] = nil end
         return list
     end
     return {}
@@ -882,7 +883,7 @@ Render = function()
             end
 
             local list = SubList()
-            local want = db.expanded and db.rows[db.expanded] and math.max(1, #list) or 0
+            local want = db.expanded and db.rows[db.expanded] and math.max(1, math.min(#list, SUB_ROWS)) or 0
             if want ~= laidOutSubs then Layout(); return end
             local money = db.expanded ~= "xp" and db.expanded ~= "skills" and db.expanded ~= "gather" and db.expanded ~= "rep"
             local whole = (db.expanded == "xp" and s.xp) or (db.expanded == "skills" and SkillTotal(s))
@@ -891,8 +892,22 @@ Render = function()
                 or (db.expanded == "exp" and SumTbl(s.exp)) or total
             local top = 0
             for _, e in ipairs(list) do if e.v > top then top = e.v end end
+            -- scrolling: more lines than fit -> mouse wheel moves through them, a thin bar shows where you are
+            if subRows.key ~= db.expanded then subRows.key, subRows.offset = db.expanded, 0 end
+            local maxOff = math.max(0, #list - laidOutSubs)
+            local off = math.min(math.max(subRows.offset or 0, 0), maxOff)
+            subRows.offset = off
+            if maxOff > 0 and laidOutSubs > 0 then
+                local h = laidOutSubs * (SUB_H + 1) - 1
+                subRows.thumb:ClearAllPoints()
+                subRows.thumb:SetPoint("TOPRIGHT", subRows[1], "TOPRIGHT", 0, -math.floor(h * off / #list))
+                subRows.thumb:SetHeight(math.max(6, math.floor(h * laidOutSubs / #list)))
+                subRows.thumb:Show()
+            else
+                subRows.thumb:Hide()
+            end
             for i = 1, laidOutSubs do
-                local sr, e = subRows[i], list[i]
+                local sr, e = subRows[i], list[i + off]
                 if e then
                     sr.label:SetText(e.name)
                     local pct = whole > 0 and string.format("  |cff999999%d%%|r", math.floor(e.v / whole * 100 + 0.5)) or ""
@@ -975,9 +990,10 @@ end
 Layout = function()
     if not frame then return end
     local y = TITLE_H + 1
-    local subs = (db.expanded and db.rows[db.expanded]) and math.max(1, #SubList()) or 0
+    local subs = (db.expanded and db.rows[db.expanded]) and math.max(1, math.min(#SubList(), SUB_ROWS)) or 0
     laidOutSubs = 0
     for _, sr in ipairs(subRows) do sr:Hide() end
+    if subRows.thumb then subRows.thumb:Hide() end
     if db.collapsed then
         for _, r in ipairs(rows) do r:Hide() end
         y = TITLE_H
@@ -1273,6 +1289,10 @@ local function BuildFrame()
         rows[#rows + 1] = r
     end
 
+    subRows.thumb = frame:CreateTexture(nil, "OVERLAY")
+    subRows.thumb:SetWidth(2)
+    subRows.thumb:SetColorTexture(1, 1, 1, 0.45)
+    subRows.thumb:Hide()
     for i = 1, SUB_ROWS do
         local sr = CreateFrame("Frame", nil, frame)
         sr:SetHeight(SUB_H)
@@ -1285,6 +1305,11 @@ local function BuildFrame()
         sr.label:SetJustifyH("LEFT"); sr.label:SetWordWrap(false)
         sr.label:SetTextColor(0.85, 0.85, 0.85)
         Draggable(sr, frame)
+        sr:EnableMouseWheel(true)
+        sr:SetScript("OnMouseWheel", function(_, delta)
+            subRows.offset = (subRows.offset or 0) - delta
+            Render()
+        end)
         sr:Hide()
         subRows[i] = sr
     end
