@@ -1718,14 +1718,23 @@ local function BuildFrame()
         db.collapsed = not db.collapsed
         Layout()
     end)
-    tb:SetScript("OnEnter", function(self)
+    -- the tooltip shows only while the cursor is over the title text itself, not the empty bar
+    local function TitleTip(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         TipTitle("Showing: " .. SegmentName(db.view), "Click to switch between the whole session, past sessions and your dungeon runs."
             .. (db.recordDungeons and "" or " Turn on \"Record dungeon runs\" in settings to save runs."))
         GameTooltip:AddLine(db.collapsed and "Double-click to show all rows again." or "Double-click to shrink the window to one line.", 0.6, 0.6, 0.6, true)
         GameTooltip:Show()
+    end
+    tb:SetScript("OnUpdate", function(self)
+        if not self:IsMouseOver() then return end
+        local left = titleText:GetLeft()
+        local x = GetCursorPosition() / self:GetEffectiveScale()
+        local over = left and x >= left - 2 and x <= left + titleText:GetStringWidth() + 2
+        if over and not GameTooltip:IsOwned(self) then TitleTip(self)
+        elseif not over and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
     end)
-    tb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    tb:SetScript("OnLeave", function(self) if GameTooltip:IsOwned(self) then GameTooltip:Hide() end end)
 
     for _, def in ipairs(ROWS) do
         local r = CreateFrame("Frame", nil, frame)
