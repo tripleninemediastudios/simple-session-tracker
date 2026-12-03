@@ -4,23 +4,23 @@
 **Summary (one line):** A small Details-style window that tracks your session: time, XP, coin looted and loot vendor value, with one-click reset.
 **Category:** Data Export (secondary: Combat)
 **Game versions:** Classic / WoW Forever (Interface 16001)
-**License:** (Jack to choose; MIT suggested)
+**License:** MIT
 
 ---
 
 ## Description (paste into the project page)
 
-**Simple Session Tracker** shows how your play session is going, in one small window that stays on screen. It's styled like a damage meter, with one bar for each stat.
+**Simple Session Tracker** shows how your play session is going, in one small window that stays on screen. It's styled like a damage meter, with one bar for each stat. Made for WoW Forever and Classic.
 
 | Row | Shows |
 |---|---|
 | **Time** | How long the session has run (pause it when you go AFK) |
 | **XP** | XP gained this session, plus XP per hour |
-| **Coin looted** | Coin you actually looted (your share in groups counts), plus per hour. Vendor sales, AH sales and repairs are not counted |
-| **Loot (vendor)** | Vendor value of the items you looted, plus how many items |
+| **Coin looted** | Money you pick up from mobs and chests, including your share in groups, plus per hour. Vendor sales, auction sales and repairs aren't counted |
+| **Loot (vendor)** | The vendor value of the items you loot, plus how many items. Quest rewards and crafted items aren't counted |
 | **Total** | Coin + loot value, plus per hour |
 
-**Buttons in the title bar**
+**Title bar buttons** (left to right)
 - **Padlock**: lock or unlock the window (gold = locked)
 - **Gear**: open settings
 - **II**: pause or resume the timer
