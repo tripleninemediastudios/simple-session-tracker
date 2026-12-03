@@ -788,7 +788,9 @@ local function SubList()
     if k == "xp" then return Top(s.src.xp, SUB_MAX, OtherXP(s)) end
     if k == "value" then
         -- coin always first, then the vendor value of items by where they dropped
-        local list = Top(s.src.loot, SUB_MAX - 1)
+        local list = Top(s.src.loot, SUB_MAX - 2)
+        for _, e in ipairs(list) do e.name = "   " .. e.name end -- item value by where it dropped, under the vendor line
+        table.insert(list, 1, { name = "|cff4dd959Vendor value|r  |cff999999(" .. s.items .. (s.items == 1 and " item)" or " items)") .. "|r", v = s.loot, pinned = true })
         table.insert(list, 1, { name = "|cffffd100Gold looted|r", v = s.coin, pinned = true })
         return list
     end
@@ -2165,7 +2167,7 @@ local function BuildOptions()
         time = "Session time. Hover it for start time and combat time.",
         xp = "XP gained, per hour and time to level. Hover for kills, quest vs kill XP and rested XP.",
         quests = "Quests turned in with their XP and gold rewards.",
-        value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted at the top and items by where they dropped.",
+        value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted and vendor value at the top, then items by where they dropped.",
         net = "Your real gold change: all income minus all expenses. Hover for the breakdown.",
         exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots.",
         gather = "Items from mining, herbalism, skinning and fishing.",
