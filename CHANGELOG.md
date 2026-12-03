@@ -21,7 +21,7 @@
 - All history is kept (runs, past sessions, days); the title list shows 15 at a time with older/newer links
 - Settings window is now two columns: rows and window on the left, tracking, PvP and reputation on the right
 - Net gold row (on by default): your real gold change from all income and expenses, with per hour
-- Expenses row (off by default): repairs, vendor purchases, training, flight paths, auction house and postage
+- Expenses row (off by default): repairs, vendor purchases, training, flight paths, auction deposits, auction purchases, mail postage, gold mailed, COD payments, talent resets, bank and stable slots
 - Quests row (off by default): quests turned in, quest XP and quest gold
 - Combat row (off by default): share of time in combat, fights, average fight and downtime
 - Goals: set a gold-per-hour and XP-per-hour target; the rates turn green when you beat them (/sst goal)

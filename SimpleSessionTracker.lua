@@ -410,7 +410,51 @@ end
 ------------------------------------------------------------------------
 -- real gold in and out (from the game's money total), sorted by where you were
 ------------------------------------------------------------------------
-local EXP_LABEL = { merchant = "Vendor purchases", trainer = "Training", taxi = "Flight paths", mail = "Mail & postage", auction = "Auction house" }
+local EXP_LABEL = { merchant = "Vendor purchases", trainer = "Training", taxi = "Flight paths", mail = "Mail postage", auction = "Auction house" }
+
+-- exact spends: the game function that costs gold is watched (hooksecurefunc never taints),
+-- and the next drop in gold is filed under it. amount = nil takes whatever is left.
+local spend = { tags = {} }
+function spend.Tag(label, amount)
+    spend.tags[#spend.tags + 1] = { label = label, amount = amount, untilT = GetTime() + 5 }
+end
+function spend.Hook(name, fn)
+    if type(_G[name]) == "function" then hooksecurefunc(name, fn) end
+end
+function spend.HookIn(tbl, name, fn)
+    if type(tbl) == "table" and type(tbl[name]) == "function" then hooksecurefunc(tbl, name, fn) end
+end
+function spend.Install()
+    if spend.done then return end
+    spend.done = true
+    -- auction house: posting deposits vs buying
+    spend.Hook("PostAuction", function() spend.Tag("Auction deposits") end)
+    spend.Hook("StartAuction", function() spend.Tag("Auction deposits") end)
+    spend.HookIn(C_AuctionHouse, "PostItem", function() spend.Tag("Auction deposits") end)
+    spend.HookIn(C_AuctionHouse, "PostCommodity", function() spend.Tag("Auction deposits") end)
+    spend.Hook("PlaceAuctionBid", function() spend.Tag("Auction purchases") end)
+    spend.HookIn(C_AuctionHouse, "PlaceBid", function() spend.Tag("Auction purchases") end)
+    spend.HookIn(C_AuctionHouse, "ConfirmCommoditiesPurchase", function() spend.Tag("Auction purchases") end)
+    -- mail: postage, gold sent to someone, and paying for COD items
+    spend.Hook("SendMail", function()
+        local sent = GetSendMailMoney and GetSendMailMoney() or 0
+        if sent > 0 then spend.Tag("Gold mailed", sent) end
+        spend.Tag("Mail postage")
+    end)
+    local function COD(i)
+        local cod = GetInboxHeaderInfo and select(6, GetInboxHeaderInfo(i)) or 0
+        if (cod or 0) > 0 then spend.Tag("COD payments", cod) end
+    end
+    spend.Hook("TakeInboxItem", COD)
+    spend.Hook("AutoLootMailItem", COD)
+    -- flights, bank and stable slots
+    spend.Hook("TakeTaxiNode", function() spend.Tag("Flight paths") end)
+    spend.Hook("PurchaseSlot", function() spend.Tag("Bank slots") end)
+    spend.Hook("BuyStableSlot", function() spend.Tag("Stable slots") end)
+    spend.Hook("ConfirmTalentWipe", function() spend.Tag("Talent resets") end)
+    spend.Hook("BuyGuildCharter", function() spend.Tag("Guild charter") end)
+    spend.Hook("BuyPetition", function() spend.Tag("Guild charter") end)
+end
 local INC_LABEL = { merchant = "Vendor sales", mail = "Mail & auction sales", auction = "Auction house" }
 local lastMoney, lastRepairCost, questPending = nil, nil, 0
 local moneyCtx, ctxOpen, ctxUntil = nil, false, 0
@@ -469,10 +513,23 @@ local function OnMoneyChanged()
             lastRepairCost = rc
         end
         local rest = cost - repair
-        local label = EXP_LABEL[ctx] or "Other"
+        local parts = {}
+        if repair > 0 then parts[#parts + 1] = { "Repairs", repair } end
+        local now, keep = GetTime(), {}
+        for _, tag in ipairs(spend.tags) do
+            if rest > 0 and now <= tag.untilT then
+                local take = tag.amount and math.min(tag.amount, rest) or rest
+                parts[#parts + 1] = { tag.label, take }
+                rest = rest - take
+                if tag.amount and tag.amount > take then tag.amount = tag.amount - take; keep[#keep + 1] = tag end
+            elseif now <= tag.untilT then
+                keep[#keep + 1] = tag
+            end
+        end
+        spend.tags = keep
+        if rest > 0 then parts[#parts + 1] = { EXP_LABEL[ctx] or "Other", rest } end
         Each(function(t)
-            if repair > 0 then AddTo(t.exp, "Repairs", repair) end
-            if rest > 0 then AddTo(t.exp, label, rest) end
+            for _, p in ipairs(parts) do AddTo(t.exp, p[1], p[2]) end
         end)
     end
 end
@@ -696,7 +753,7 @@ local function RowTip(r)
         GameTooltip:AddDoubleLine("Expenses", Money(out), 1, 0.4, 0.4, 1, 1, 1)
         for _, e in ipairs(Top(s.exp)) do TipLine("  " .. e.name, Money(e.v)) end
     elseif k == "exp" then
-        TipTitle("Expenses", "Gold you spent, sorted by where: repairs, vendor purchases, training, flight paths, the auction house and postage.")
+        TipTitle("Expenses", "Gold you spent, sorted by where: repairs, vendor purchases, training, flight paths, auction deposits and purchases, mail postage, gold mailed, COD, talent resets, bank and stable slots.")
         local out = SumTbl(s.exp)
         TipLine("Total", Money(out))
         TipLine("Per hour", Money(PerHour(out)))
@@ -2149,7 +2206,7 @@ local function BuildOptions()
         loot = "Vendor value of the items you looted.",
         total = "Coin looted plus vendor value of loot.",
         net = "Your real gold change: all income minus all expenses. Hover for the breakdown.",
-        exp = "Gold spent: repairs, vendors, training, flights, auction house, postage.",
+        exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots.",
         gather = "Items from mining, herbalism, skinning and fishing.",
         skills = "Skill points gained in professions and weapon skills.",
         rep = "Reputation gained per faction.",
@@ -2361,6 +2418,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
             NewSession()
         end
         lastMoney = GetMoney()
+        spend.Install()
         SyncAccount(true)
         BuildFrame()
         BuildMinimapButton()
