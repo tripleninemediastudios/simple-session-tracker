@@ -4,7 +4,7 @@ A small Details!-style World of Warcraft addon (Classic / WoW Forever) that trac
 
 - **Time**: session timer (pause for AFK)
 - **XP**: XP gained, plus XP per hour
-- **Coin looted**: coin you actually looted (group shares count), plus per hour
+- **Gold looted**: coin you actually looted (group shares count), plus per hour
 - **Loot (vendor)**: vendor value of looted items
 - **Total**: coin + loot, plus per hour
 

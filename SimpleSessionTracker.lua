@@ -1,4 +1,4 @@
--- Simple Session Tracker: a Details!-style window for time, XP, coin looted and loot vendor value.
+-- Simple Session Tracker: a Details!-style window for time, XP, gold looted and loot vendor value.
 -- Read-only: it only listens to game events and draws text. No automation.
 -- Minimap button: left-click show/hide, shift-click reset, right-click settings, drag to move.
 -- Commands: /sst  reset | pause | lock | hide | show | options | runs | sources | report | minimap | scale 1.2
@@ -637,7 +637,7 @@ local function SegmentTip(seg)
     TipLine("Time", Dur(seg.elapsed))
     GameTooltip:AddLine(" ")
     TipLine("XP", Comma(seg.xp) .. "  |cff999999" .. Short(PerHourOf(seg, seg.xp)) .. "/hr|r")
-    TipLine("Coin looted", Money(seg.coin))
+    TipLine("Gold looted", Money(seg.coin))
     TipLine("Loot (vendor)", Money(seg.loot) .. "  |cff999999(" .. seg.items .. ")|r")
     TipLine("Total", Money(seg.coin + seg.loot) .. "  |cff999999" .. Money(PerHourOf(seg, seg.coin + seg.loot), true) .. "/hr|r")
     TipLine("Kills", Comma(seg.kills))
@@ -726,11 +726,11 @@ local function RowTip(r)
         end
         if (s.levels or 0) > 0 then TipLine("Levels gained", s.levels) end
     elseif k == "value" then
-        TipTitle("Loot value", "Coin you looted plus what your looted items sell for at a vendor. Quest rewards, sales and mail aren't included (see Net gold). Auction prices aren't used.")
+        TipTitle("Loot value", "Gold you looted plus what your looted items sell for at a vendor. Quest rewards, sales and mail aren't included (see Net gold). Auction prices aren't used.")
         TipLine("Per hour", Money(PerHour(s.coin + s.loot)))
         if db.goals.gold > 0 then TipLine("Goal", db.goals.gold .. "g/hr" .. string.format("  |cff999999%d%%|r", PerHour(s.coin + s.loot) / (db.goals.gold * 10000) * 100)) end
         GameTooltip:AddLine(" ")
-        TipLine("|cffffd100Coin looted|r", Money(s.coin))
+        TipLine("|cffffd100Gold looted|r", Money(s.coin))
         TipLine("Items (vendor value)", Money(s.loot) .. "  |cff999999x" .. Comma(s.items) .. "|r")
         for q = 0, 5 do
             if s.qn[q] then TipLine("  " .. QualityName(q) .. "  |cff999999x" .. s.qn[q] .. "|r", Money(s.q[q] or 0)) end
@@ -788,7 +788,7 @@ local function SubList()
     if k == "value" then
         -- coin always first, then the vendor value of items by where they dropped
         local list = Top(s.src.loot, SUB_ROWS - 1)
-        table.insert(list, 1, { name = "|cffffd100Coin looted|r", v = s.coin, pinned = true })
+        table.insert(list, 1, { name = "|cffffd100Gold looted|r", v = s.coin, pinned = true })
         return list
     end
     if k == "net" then
@@ -1504,7 +1504,7 @@ local function BuildSources()
     title:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     TitleButton(title, "X", { "Hide sources", "Turn it back on in settings or with /sst sources." }, function() SetSourcesShown(false) end, -2)
-    f.goldBtn = TitleButton(title, "G", { "Gold sources", "Coin looted plus the vendor value of items, by mob or source." },
+    f.goldBtn = TitleButton(title, "G", { "Gold sources", "Gold looted plus the vendor value of items, by mob or source." },
         function() db.sources.mode = "gold"; RenderSources() end, -22)
     f.xpBtn = TitleButton(title, "XP", { "XP sources", "XP by the mob you killed. Quests and exploring are grouped together." },
         function() db.sources.mode = "xp"; RenderSources() end, -42)
@@ -1804,7 +1804,7 @@ local function BuildGraph()
     f.btns = {}
     f.btns.net = TitleButton(title, "N", { "Net gold", "Real gold change: income minus expenses." }, function() db.graph.metric = "net"; RenderGraph() end, -44)
     f.btns.time = TitleButton(title, "T", { "Time played", "Hours played." }, function() db.graph.metric = "time"; RenderGraph() end, -62)
-    f.btns.gold = TitleButton(title, "G", { "Gold", "Coin looted plus vendor value of loot." }, function() db.graph.metric = "gold"; RenderGraph() end, -80)
+    f.btns.gold = TitleButton(title, "G", { "Gold", "Gold looted plus vendor value of loot." }, function() db.graph.metric = "gold"; RenderGraph() end, -80)
     f.btns.xp = TitleButton(title, "XP", { "XP", "XP gained." }, function() db.graph.metric = "xp"; RenderGraph() end, -100)
     f.groupBtn = TitleButton(title, "D", { "Day / week / month", "Click to switch bars between days, weeks and months." }, function()
         db.graph.group = NEXT_GROUP[db.graph.group or "day"] or "day"; db.graph.offset = 0; RenderGraph()
@@ -2134,7 +2134,7 @@ local function BuildOptions()
         time = "Session time. Hover it for start time and combat time.",
         xp = "XP gained, per hour and time to level. Hover for kills, quest vs kill XP and rested XP.",
         quests = "Quests turned in with their XP and gold rewards.",
-        value = "Coin looted plus the vendor value of looted items. Click the row to see coin at the top and items by where they dropped.",
+        value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted at the top and items by where they dropped.",
         net = "Your real gold change: all income minus all expenses. Hover for the breakdown.",
         exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots.",
         gather = "Items from mining, herbalism, skinning and fishing.",
