@@ -5,3 +5,7 @@ ignore:
   - curseforge-page.md
   - README.md
   - dev-install.ps1
+
+manual-changelog:
+  filename: CHANGELOG.md
+  markup-type: markdown
