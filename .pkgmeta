@@ -1,0 +1,7 @@
+package-as: SimpleSessionTracker
+
+ignore:
+  - art
+  - curseforge-page.md
+  - README.md
+  - dev-install.ps1
