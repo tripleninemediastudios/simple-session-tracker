@@ -19,11 +19,12 @@ Four rows are on by default. Turn the others on in settings.
 | Row | Shows |
 |---|---|
 | **Time** | How long the session has run. Click it to see the split: in combat, dead, flying, eating and drinking, in town, out and about |
-| **XP** | XP gained, XP per hour, time to next level and a "rested" tag. Click it for XP by mob (with kill counts) and quest XP |
+| **XP** | XP gained, XP per hour, time to next level (and to 60 when you hover) and a "rested" tag. Click it for XP by mob (with kill counts) and quest XP |
 | **Loot value** | Gold looted (from mobs, chests, group shares and quest rewards) plus the vendor value of looted items. Click it for gold by source and items with counts |
 | **Net gold** | Your real gold change: everything gained minus everything spent. Click it for Gained and Spent by type |
 | Quests *(extra)* | Quests turned in, with their XP and gold |
 | Expenses *(extra)* | Repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank and stable slots |
+| Zones *(extra)* | Time in each zone with XP and gold per hour there, to find the best place to level or farm |
 | Auction house *(extra)* | Net auction house gold. Click it for items sold and bought (gold and count), deposits and fees, and failed auctions (expired or cancelled) per item |
 | Gathering *(extra)* | What you got from mining, herbalism, skinning and fishing, with counts and vendor value |
 | Skill-ups *(extra)* | Skill points gained per profession and weapon skill |
@@ -37,7 +38,8 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 - **Dungeon runs:** each dungeon or raid run is tracked on its own, and the session keeps counting too. Inside, the window shows the run. When you leave, the run is saved. A corpse run keeps it open for 10 minutes.
 - **Battlegrounds:** each battleground or arena is saved like a run, with win or loss.
 - **History:** pressing reset keeps the old session. Click the window title to switch between the current session, past sessions, dungeon runs and single days. Everything is kept.
-- **Graph:** days, weeks or months for this character, another character or all of them together. Pick from 16 stats, including XP, gold, net gold, income, expenses, auction house, time, kills, quests, deaths, levels and honor. Show it as a left-to-right line or as bars, per hour or as a running total. Hover a point for that day, click it to open the day in the main window.
+- **Graph:** a resizable window with numbers and gridlines. Days, weeks or months over the last 7, 14, 30 or 90, or all time, for this character, another one or all of them (split into one line per character if you like). Pick from 16 stats, including XP, gold, net gold, income, expenses, auction house, time, kills, quests, deaths, levels and honor. Show it as a line or as bars, per hour or as a running total, with average and goal lines. Compare with the previous period or a second stat. Switch to **This session** to see the current session minute by minute. Hover anywhere for that point, click a day to open it in the main window.
+- **Weekly summary:** the first time you log in on a new week, a one-line recap of last week in your chat (only you see it).
 - **Sources window:** Details-style bars showing which mobs give you the most XP or gold.
 
 ### Buttons
@@ -67,6 +69,7 @@ Choose rows and what the PvP row shows. Also: per-hour rates, time to level, loc
 | `/sst runs` | Open the history list |
 | `/sst sources` | Show or hide the sources window |
 | `/sst days` | Show or hide the graph |
+| `/sst week` | Show last week's and this week's summary |
 | `/sst goal gold 10` / `/sst goal xp 60000` / `/sst goal off` | Set per-hour goals |
 | `/sst report` (`say`, `party`, `raid`, `guild`) | Post a one-line summary to chat |
 | `/sst minimap` | Show or hide the minimap button |
@@ -76,6 +79,7 @@ Choose rows and what the PvP row shows. Also: per-hour rates, time to level, loc
 - The session never resets on its own, only when you press reset (or at login if you turn that on). Logging out pauses it, and it picks up where you left off.
 - Each character keeps its own sessions. The graph can show all your characters together.
 - Auction sales and expired auctions count when you take them from the mailbox.
+- Works with Titan Panel, ElvUI, Bazooka and other data broker bars if you have one.
 - Lightweight: no libraries, no dependencies, one Lua file.
 - Read-only: it listens to normal game events and draws text. It automates nothing.
 

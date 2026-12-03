@@ -18,7 +18,7 @@ The full player-facing description is in `curseforge-page.md`. Changes are liste
 Download from CurseForge, or copy `SimpleSessionTracker.toc`, `SimpleSessionTracker.lua` and `icon.tga` into `World of Warcraft\_forever_\Interface\AddOns\SimpleSessionTracker\`, then restart the game.
 
 ## Development
-- One feature branch per change (for example `feature/auction-row`). Every push builds a test zip (Actions, "Test build"), and nothing is uploaded.
+- Work on the `dev` branch; it is merged to `main` for a release. Every push builds a test zip (Actions, "Test build"), and nothing is uploaded.
 - `dev-install.cmd` (double-click it, or run it from a terminal) copies the working copy into the game's AddOns folder; then `/reload` in game. A change to the `.toc` needs a full game restart.
 - Add a line under `## Unreleased` in `CHANGELOG.md` for anything players will notice.
 - Merge to `main` when it's ready.

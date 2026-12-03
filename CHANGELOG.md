@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- Graph window rebuilt: resize it from the bottom-right corner (size is remembered), numbers down the side with light gridlines, and a toolbar of labeled buttons under the title
+- Graph: pick the range (last 7, 14, 30 or 90 days, weeks or months, or all time)
+- Graph: dashed average line, plus your gold or XP per hour goal line when per hour is on (Avg / goal button)
+- Graph: "This session" view: XP, gold, net gold, kills and more minute by minute through the current session; with per hour on it shows your rate over the last 10 minutes
+- Graph: Compare draws a second line: the previous period, or another stat on its own scale (numbers on the right)
+- Graph: with All characters, Split shows one line per character (or stacked bars), colored by class, with a legend
+- Graph: hover anywhere on the plot for a guide line and a marker on the nearest point
+- Time to 60: hover the XP row to see the XP left to max level and about how long it will take at your last 7 days' XP per hour
+- New optional Zones row: time in each zone with XP and gold per hour there
+- Weekly summary: the first time you log in on a new week, a one-line recap of last week goes in your chat window (only you see it). Turn it off in settings; `/sst week` shows it any time
+- Data broker feed for Titan Panel, ElvUI, Bazooka and similar bars: XP and gold per hour, hover for more, click to show or hide (only if one of those is installed)
+- Graph toolbar is one clean row: stat, Compare, time range (This session, last 7 to 90, all time, by day/week/month), character and Options (per hour, running total, average and goal lines, split, line or bars)
+- Graph: axis numbers in whole units (5s, 1g 50s), and days you didn't play are gaps instead of zeros
+- The graph and settings windows can overlap either way: the one you click or open last is on top
+- The timer resumes by itself whenever you're not AFK (even after logging out or a /reload), unless you paused it yourself with the pause button or /sst pause. The Time row shows an orange AFK while it's paused for being AFK
+
 ## 1.2.0
 
 - The resume (play) button is now a solid triangle matching the pause button
