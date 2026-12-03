@@ -2216,7 +2216,6 @@ function METRICS.Fmt(m, v)
     if v ~= math.floor(v) and math.abs(v) < 10 then return string.format("%.1f", v) end
     return Short(v)
 end
-local GROUPS = { day = "Daily", week = "Weekly", month = "Monthly" }
 local NEXT_GROUP = { day = "week", week = "month", month = "day" }
 
 -- the characters to pick from: "me", every other one stored, then "all"
@@ -2359,7 +2358,7 @@ function G.Values(aggs, m, rate, running)
         elseif rate then
             ok[i] = (a.elapsed or 0) > 0; v[i] = ok[i] and PerHourOf(a, raw) or 0
         else
-            v[i], ok[i] = raw, true
+            v[i], ok[i] = raw, (a.elapsed or 0) > 0 or raw ~= 0 -- a day you didn't play is a gap, not a zero
         end
     end
     return { v = v, ok = ok }
@@ -2387,6 +2386,22 @@ function G.SessionValues(pts, m, rate)
         end
     end
     return { v = v, ok = ok }
+end
+
+-- axis numbers: short and in whole units (5s, 1g 50s, 2.5k) instead of the full money text
+function G.Axis(m, v)
+    if v == 0 then return "0" end
+    if m.fmt == "money" or m.fmt == "signed" then
+        local a, sign = math.abs(v), v < 0 and "-" or ""
+        local g, sv, c = math.floor(a / 10000), math.floor(a / 100) % 100, math.floor(a) % 100
+        if g >= 1000 then return sign .. Short(g) .. "g" end
+        local parts = {}
+        if g > 0 then parts[#parts + 1] = g .. "g" end
+        if sv > 0 and g < 100 then parts[#parts + 1] = sv .. "s" end
+        if c > 0 and g == 0 then parts[#parts + 1] = c .. "c" end
+        return sign .. (#parts > 0 and table.concat(parts, " ") or (g .. "g"))
+    end
+    return METRICS.Fmt(m, v)
 end
 
 function G.Nice(lo, hi, dur)
@@ -2485,6 +2500,7 @@ function G.Button(f, tip, onClick)
     b.text:SetPoint("CENTER")
     local bgt = b:CreateTexture(nil, "BACKGROUND")
     bgt:SetAllPoints(); bgt:SetColorTexture(1, 1, 1, 0.06)
+    b.bgt = bgt
     local hl = b:CreateTexture(nil, "HIGHLIGHT")
     hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.15)
     b:SetScript("OnClick", function(self)
@@ -2502,24 +2518,38 @@ function G.Button(f, tip, onClick)
     return b
 end
 
-function G.SetButton(b, text, on)
-    b.text:SetText(text)
-    if on == nil then b.text:SetTextColor(0.9, 0.9, 0.9)
-    elseif on then b.text:SetTextColor(1, 0.82, 0) else b.text:SetTextColor(0.5, 0.5, 0.5) end
+-- on = nil: a picker (" v" marks a list); true / false: a switch, lit up gold when on
+function G.SetButton(b, text, on, list)
+    b.text:SetText(text .. (list and "  |cff777777v|r" or ""))
+    if on == nil then b.text:SetTextColor(0.92, 0.92, 0.92); b.bgt:SetColorTexture(1, 1, 1, 0.07)
+    elseif on then b.text:SetTextColor(1, 0.85, 0.2); b.bgt:SetColorTexture(1, 0.75, 0.1, 0.22)
+    else b.text:SetTextColor(0.55, 0.55, 0.55); b.bgt:SetColorTexture(1, 1, 1, 0.03) end
     b:SetWidth(math.floor(b.text:GetStringWidth() + 12))
 end
 
 -- lay the visible toolbar buttons out left to right, wrapping onto a second line when narrow
+-- row 1: what is drawn; row 2: how. "|" = a small gap between groups. A row wraps only if the window is very narrow.
 function G.Arrange(f)
-    local x, y, w = 4, 0, f:GetWidth() - 8
+    local w = f:GetWidth() - 8
     local rightW = f.older:GetWidth() + f.newer:GetWidth() + 4
-    for _, b in ipairs(f.tool.buttons) do
-        if b:IsShown() and b ~= f.older and b ~= f.newer then
-            if x + b:GetWidth() > w - (y == 0 and rightW or 0) then x, y = 4, y + G.TOOL_H end
-            b:ClearAllPoints()
-            b:SetPoint("TOPLEFT", f.tool, "TOPLEFT", x, -y)
-            x = x + b:GetWidth() + 3
+    local layout = {
+        { f.viewBtn, "|", f.metricBtn, f.cmpBtn, "|", f.charBtn, f.splitBtn },
+        { f.groupBtn, f.rangeBtn, "|", f.rateBtn, f.runBtn, f.avgBtn, "|", f.styleBtn },
+    }
+    local y = 0
+    for r, row in ipairs(layout) do
+        local x, any = 4, false
+        for _, b in ipairs(row) do
+            if b == "|" then
+                if any then x = x + 8 end
+            elseif b:IsShown() then
+                if x + b:GetWidth() > w - (r == 1 and y == 0 and rightW or 0) then x, y = 4, y + G.TOOL_H end
+                b:ClearAllPoints()
+                b:SetPoint("TOPLEFT", f.tool, "TOPLEFT", x, -y)
+                x, any = x + b:GetWidth() + 3, true
+            end
         end
+        if any and r < #layout then y = y + G.TOOL_H end
     end
     f.newer:ClearAllPoints(); f.newer:SetPoint("TOPRIGHT", f.tool, "TOPRIGHT", -4, 0)
     f.older:ClearAllPoints(); f.older:SetPoint("TOPRIGHT", f.newer, "TOPLEFT", -3, 0)
@@ -2597,6 +2627,9 @@ function G.Build()
     f.tool = CreateFrame("Frame", nil, f)
     f.tool:SetPoint("TOPLEFT", 0, -(TITLE_H + 2)); f.tool:SetPoint("TOPRIGHT", 0, -(TITLE_H + 2))
     f.tool.buttons = {}
+    local toolBg = f.tool:CreateTexture(nil, "BACKGROUND")
+    toolBg:SetPoint("TOPLEFT", 0, 2); toolBg:SetPoint("BOTTOMRIGHT", 0, -3)
+    toolBg:SetColorTexture(1, 1, 1, 0.025)
     local gr = function() return db.graph end
     f.viewBtn = G.Button(f, { "View", "History: days, weeks or months. This session: the current session minute by minute." },
         function() gr().view = gr().view == "session" and "history" or "session" end)
@@ -2871,12 +2904,13 @@ function G.Draw(f)
 
     -- toolbar
     G.SetButton(f.viewBtn, d.session and "This session" or "History", nil)
-    G.SetButton(f.metricBtn, m.label .. " v", nil)
-    G.SetButton(f.cmpBtn, d.cmpLabel and ("vs " .. (d.cmpPrev and "previous" or d.cm.label) .. " v") or "Compare v", d.cmp ~= nil)
+    G.SetButton(f.metricBtn, m.label, nil, true)
+    if d.cmp then G.SetButton(f.cmpBtn, "vs " .. (d.cmpPrev and "previous" or d.cm.label), true, true)
+    else G.SetButton(f.cmpBtn, "Compare", false, true) end
     G.SetButton(f.groupBtn, (gr.group or "day") == "day" and "Days" or (gr.group == "week" and "Weeks" or "Months"), nil)
     local r = gr.range or GRAPH_DAYS
-    G.SetButton(f.rangeBtn, r == 0 and "All time v" or ("Last " .. r .. " v"), nil)
-    G.SetButton(f.charBtn, CharLabel(gr.char or "me") .. " v", nil)
+    G.SetButton(f.rangeBtn, r == 0 and "All time" or ("Last " .. r), nil, true)
+    G.SetButton(f.charBtn, (gr.char or "me") == "me" and G.WhoName("me") or CharLabel(gr.char), nil, true)
     G.SetButton(f.splitBtn, "Split", gr.split and true or false)
     G.SetButton(f.styleBtn, style == "auto" and "Auto" or (style == "line" and "Line" or "Bars"), nil)
     G.SetButton(f.rateBtn, "Per hour", d.rate and true or false)
@@ -2884,17 +2918,23 @@ function G.Draw(f)
     G.SetButton(f.avgBtn, "Avg / goal", gr.avg and true or false)
     for _, b in ipairs({ f.groupBtn, f.rangeBtn, f.charBtn, f.styleBtn, f.runBtn, f.older, f.newer }) do b:SetShown(not d.session) end
     f.splitBtn:SetShown(not d.session and (gr.char or "me") == "all")
-    G.SetButton(f.newer, ">", (gr.offset or 0) > 0)
+    G.SetButton(f.older, "<", nil)
+    G.SetButton(f.newer, ">", nil)
+    if (gr.offset or 0) == 0 then f.newer.text:SetTextColor(0.4, 0.4, 0.4) end
     local toolH = G.Arrange(f)
 
     -- titles
     local group = (gr.group or "day")
-    f.title:SetText(d.session and ("This session: " .. d.label) or (GROUPS[group] .. " " .. d.label))
+    f.title:SetText(d.session and ("This session  |cffbbbbbb" .. d.label .. "|r")
+        or (d.label .. "  |cff999999by " .. (group == "day" and "day" or group) .. "|r"))
     if d.session then
         f.info:SetText(Dur(d.total) .. "  now " .. METRICS.Fmt(m, d.main.v[d.n]))
     else
         local span = d.longs[1] .. " - " .. d.longs[d.n]
-        if group == "day" then span = date("%b %d", time() - (d.n - 1 + (gr.offset or 0)) * 86400) .. " - " .. date("%b %d", time() - (gr.offset or 0) * 86400) end
+        if group == "day" then
+            local function Day(t) return date("%b ", t) .. tonumber(date("%d", t)) end
+            span = Day(time() - (d.n - 1 + (gr.offset or 0)) * 86400) .. " - " .. Day(time() - (gr.offset or 0) * 86400)
+        end
         f.info:SetText(span .. "   " .. (d.rate and (d.played .. " days played") or ("total " .. METRICS.Fmt(m, d.sum))))
     end
 
@@ -2949,7 +2989,7 @@ function G.Draw(f)
         t:SetPoint("BOTTOMLEFT", f.plot, "BOTTOMLEFT", 0, y); t:SetPoint("BOTTOMRIGHT", f.plot, "BOTTOMRIGHT", 0, y)
         local l = G.Get(f, "label")
         l:SetTextColor(0.6, 0.6, 0.6)
-        l:SetText(METRICS.Fmt(m, v))
+        l:SetText(G.Axis(m, v))
         l:SetPoint("RIGHT", f.plot, "BOTTOMLEFT", -4, y)
     end
 
@@ -3059,7 +3099,7 @@ function G.Draw(f)
         for v = clo, chi + cstep / 2, cstep do
             local l = G.Get(f, "label")
             l:SetTextColor(cc[1], cc[2], cc[3])
-            l:SetText(METRICS.Fmt(d.cm, v))
+            l:SetText(G.Axis(d.cm, v))
             l:SetPoint("LEFT", f.plot, "BOTTOMRIGHT", 4, CY(v))
         end
     end
