@@ -3356,9 +3356,16 @@ local function BuildOptions()
     Box("Show sources window", function() return db.sources.show end, function(v) SetSourcesShown(v) end,
         "A second window with Details-style bars: which mobs give you the most XP or gold.")
     local graph = CreateFrame("Button", nil, o, "UIPanelButtonTemplate")
-    graph:SetSize(230, 22); graph:SetPoint("TOPLEFT", x + 4, y)
-    graph:SetText("Open graph (days / weeks / months)")
+    graph:SetPoint("TOPLEFT", x + 4, y)
+    graph:SetText("Open graph")
+    graph:SetSize(math.max(110, math.ceil(graph:GetFontString():GetStringWidth()) + 30), 22)
     graph:SetScript("OnClick", function() SetGraphShown(true) end)
+    graph:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        TipTitle("Graph", "Your stats over days, weeks or months, or the current session minute by minute. /sst days opens it too.")
+        GameTooltip:Show()
+    end)
+    graph:SetScript("OnLeave", function() GameTooltip:Hide() end)
     y = y - 28
     local rightY = y
 
