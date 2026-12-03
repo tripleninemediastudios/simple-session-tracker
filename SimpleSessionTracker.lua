@@ -330,32 +330,6 @@ end
 -- what you're doing right now, for the Time breakdown (combat is timed from its own events)
 local TIME_LABEL = { dead = "Dead", flight = "Flight paths", mount = "Mounted", sleep = "Sleeping bag", camp = "At a campfire", food = "Eating & drinking", town = "In town / inn", other = "Out and about" }
 local TIME_ORDER = { "combat", "dead", "flight", "mount", "sleep", "camp", "food", "town", "other" }
-local foodNames
-local function Eating()
-    if not foodNames then
-        foodNames = {}
-        for _, id in ipairs({ 433, 430 }) do -- the game's "Food" and "Drink" buffs
-            local n = SpellName(id)
-            if n then foodNames[#foodNames + 1] = n:lower() end
-        end
-    end
-    for i = 1, 40 do
-        local name
-        if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
-            local a = C_UnitAuras.GetAuraDataByIndex("player", i, "HELPFUL")
-            name = a and a.name
-        elseif UnitBuff then
-            name = UnitBuff("player", i)
-        end
-        if not name then return false end
-        name = name:lower()
-        for _, f in ipairs(foodNames) do
-            if name == f or name:find(f, 1, true) then return true end
-        end
-    end
-    return false
-end
-
 -- your buff number i: name and spell ID (newer clients dropped UnitBuff for C_UnitAuras)
 local function BuffAt(i)
     if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
@@ -367,6 +341,27 @@ local function BuffAt(i)
         local name, _, _, _, _, _, _, _, _, id = UnitBuff("player", i)
         return name, id
     end
+end
+
+-- eating or drinking: the game's "Food", "Drink" and mage "Refreshment" buffs (and anything named like them)
+local foodNames
+local function Eating()
+    if not foodNames then
+        foodNames = { "food", "drink", "refreshment" }
+        for _, id in ipairs({ 433, 430 }) do
+            local n = SpellName(id)
+            if n then foodNames[#foodNames + 1] = n:lower() end
+        end
+    end
+    for i = 1, 40 do
+        local name = BuffAt(i)
+        if not name then return false end
+        name = name:lower()
+        for _, f in ipairs(foodNames) do
+            if name == f or name:find(f, 1, true) then return true end
+        end
+    end
+    return false
 end
 
 local function Activity()
