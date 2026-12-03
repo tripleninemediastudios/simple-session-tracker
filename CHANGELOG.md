@@ -7,7 +7,7 @@
 - Eating & drinking time works again on WoW Forever (it now reads the Food, Drink and Refreshment buffs the new way)
 - XP row hover: time played on your current level (exact after a level-up or once you type /played)
 - Loot value: quest rewards (gold and items) get their own group in the breakdown, shown once you've had one, so Gold looted and Vendor value only count what you looted. The row's total is unchanged
-- Flight timer: while you're on a flight path, a small bar counts down the time left. Each route is learned the first time you fly it and remembered for all your characters. Drag the bar to move it; turn it off in settings
+- Flight timer: while you're on a flight path, the Time row shows where you're going and the time left, with a thin progress line under it. Each route is learned the first time you fly it and remembered for all your characters. Want it on its own too? Turn on "Flight timer: separate bar too" in settings for a small bar you can drag anywhere
 - Lifetime totals (opt-in): a running total for this character and one for your whole account that never resets, opened from the list under the window title. You're asked once; turn it on or off any time in settings (Tracking > Lifetime totals). The first time, it's filled in from the days already saved. Lists of items, mobs and zones keep the top 100
 
 ## 1.3.1

@@ -38,6 +38,7 @@ local DEFAULTS = {
     afkPause = true,
     showETA = true,
     flightTimer = true,
+    flightBar = false,
     collapsed = false,
     sources = { show = false, mode = "xp" },
     days = {},
@@ -1564,7 +1565,7 @@ Render = function()
         if not db.collapsed then
             local eta = TimeToLevel()
             local v = {
-                time  = Clock(s.elapsed) .. mark,
+                time  = spend.FlightText() .. Clock(s.elapsed) .. mark,
                 xp    = Comma(s.xp) .. GoalRate(Short(PerHour(s.xp)), PerHour(s.xp), db.goals.xp) .. (eta and ("  |cff999999lvl " .. Dur(eta) .. "|r") or ""),
                 value = Money(total) .. GoalRate(Money(PerHour(total), true), PerHour(total), db.goals.gold * 10000),
                 net = (function()
@@ -1621,6 +1622,7 @@ Render = function()
             for _, r in ipairs(rows) do
                 r.value:SetText(v[r.key])
                 if r.key == "xp" then r.label:SetText(rested and "XP |cff4da6ffrested|r" or "XP") end
+                if r.key == "time" then spend.FlightRow(r) end
             end
 
             local list = SubList()
@@ -1919,7 +1921,7 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -3687,7 +3689,12 @@ local function BuildOptions()
     Box("Flight timer", function() return db.flightTimer end, function(v)
         db.flightTimer = v
         if not v and spend.flightBar then spend.flightBar:Hide() end
-    end, "While you're on a flight path, a small bar shows the time left. Each route is learned the first time you fly it (for all your characters). Drag the bar to move it.")
+        Render()
+    end, "While you're on a flight path, the Time row shows where you're going and the time left, with a thin progress line under it. Each route is learned the first time you fly it (for all your characters).")
+    Box("Flight timer: separate bar too", function() return db.flightBar end, function(v)
+        db.flightBar = v
+        if not v and spend.flightBar then spend.flightBar:Hide() end
+    end, "Also show the countdown as its own small bar you can drag anywhere, handy if you hide the main window. Starts with your next flight.")
     lockCheck = Box("Lock window position", function() return db.locked end, SetLocked,
         "Stops the windows being dragged by accident. Same as the padlock in the title bar.")
     Box("Show minimap button", function() return db.minimap.show end, function(v)
@@ -3877,6 +3884,34 @@ function spend.FlightBar()
     return b
 end
 
+-- in the main window: the countdown on the Time row and a thin progress line along its bottom
+function spend.FlightNow()
+    local f = spend.flight.cur
+    if not (f and not f.unknown and db.flightTimer and db.view == "session") then return nil end
+    return f, GetTime() - f.start
+end
+function spend.FlightText()
+    local f, t = spend.FlightNow()
+    if not f then return "" end
+    if f.len then
+        local left = math.max(0, f.len - t)
+        return string.format("|cff66ccff%s %d:%02d|r   ", f.to, math.floor(left / 60), math.floor(left % 60))
+    end
+    return string.format("|cff7799aa%s %d:%02d (timing)|r   ", f.to, math.floor(t / 60), math.floor(t % 60))
+end
+function spend.FlightRow(r)
+    local f, t = spend.FlightNow()
+    if not r.flightLine then
+        r.flightLine = r:CreateTexture(nil, "OVERLAY")
+        r.flightLine:SetPoint("BOTTOMLEFT", 3, 0); r.flightLine:SetHeight(2)
+        r.flightLine:SetColorTexture(0.30, 0.65, 1.00, 0.95)
+    end
+    if not (f and f.len) then r.flightLine:Hide(); return end
+    local full = (r:GetWidth() or 200) - 3
+    r.flightLine:SetWidth(math.max(1, full * math.min(1, t / f.len)))
+    r.flightLine:Show()
+end
+
 -- once a second: notice take-off and landing
 function spend.FlightTick()
     local fl = spend.flight
@@ -3889,7 +3924,7 @@ function spend.FlightTick()
             acct.flights = acct.flights or {}
             fl.cur = { from = p.from, to = p.to, start = p.at, len = acct.flights[p.from .. " > " .. p.to] }
             -- the clock starts when you click the destination; take-off follows within a second or two
-            if db.flightTimer then
+            if db.flightTimer and db.flightBar then
                 local b = spend.FlightBar()
                 b.text:SetText((fl.cur.len and "" or "|cff999999(timing)|r ") .. fl.cur.to)
                 b:Show()
