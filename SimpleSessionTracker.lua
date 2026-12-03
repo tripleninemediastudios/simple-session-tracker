@@ -17,6 +17,7 @@ local db, s
 local lastXP, lastMaxXP
 local frame, bg, rows, pauseBtn = nil, nil, {}, nil
 local minimapBtn, options
+local SnapFrame -- defined further down
 
 ------------------------------------------------------------------------
 -- formatting
@@ -146,7 +147,15 @@ local function Layout()
         end
     end
     frame:SetHeight(y)
+    -- change size around the top-left corner, so the window stays where it is on screen
+    local es, l, top = frame:GetEffectiveScale(), frame:GetLeft(), frame:GetTop()
     frame:SetScale(db.scale)
+    if l and top then
+        local ne = frame:GetEffectiveScale()
+        frame:ClearAllPoints()
+        frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l * es / ne, top * es / ne)
+    end
+    if SnapFrame then SnapFrame() end
     bg:SetColorTexture(0.05, 0.05, 0.06, db.alpha)
     Render()
 end
@@ -173,12 +182,41 @@ local function TitleButton(parent, label, tip, onClick, xOff, texture)
     return b
 end
 
+-- Pixel snapping: thin 1-unit lines land on in-between screen pixels when the window sits at a
+-- fractional position (or the UI scale isn't 1), and then they shift as it moves. Snap the window,
+-- and the drawn padlock, to whole screen pixels so the title bar never jitters.
+local function Snap(v, region)
+    if PixelUtil and PixelUtil.GetNearestPixelSize then
+        return PixelUtil.GetNearestPixelSize(v, region:GetEffectiveScale())
+    end
+    return math.floor(v + 0.5)
+end
+
+local function PixelSize(region, w, h)
+    if PixelUtil and PixelUtil.SetSize then PixelUtil.SetSize(region, w, h) else region:SetSize(w, h) end
+end
+
+local function PixelPoint(region, point, rel, relPoint, x, y)
+    if PixelUtil and PixelUtil.SetPoint then PixelUtil.SetPoint(region, point, rel, relPoint, x, y)
+    else region:SetPoint(point, rel, relPoint, x, y) end
+end
+
+-- Re-anchor the window by its top-left corner on a whole screen pixel, and remember that spot.
+SnapFrame = function()
+    if not frame then return end
+    local l, t = frame:GetLeft(), frame:GetTop()
+    if not (l and t) then return end
+    l, t = Snap(l, frame), Snap(t, frame)
+    frame:ClearAllPoints()
+    frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l, t)
+    db.pos = { "TOPLEFT", "BOTTOMLEFT", l, t }
+end
+
 local function SavePos(self)
     self:StopMovingOrSizing()
     -- keep the game's own layout cache out of it, so our saved spot is the only one used
     if self.SetUserPlaced then self:SetUserPlaced(false) end
-    local point, _, rel, x, y = self:GetPoint()
-    db.pos = { point, rel, x, y }
+    SnapFrame()
 end
 
 local lockBtn, lockCheck
@@ -189,14 +227,16 @@ local function MakeLockIcon(b)
     local parts = {}
     local function Rect(w, h)
         local t = b:CreateTexture(nil, "ARTWORK")
-        t:SetSize(w, h)
+        PixelSize(t, w, h)
+        if t.SetSnapToPixelGrid then t:SetSnapToPixelGrid(true); t:SetTexelSnappingBias(0) end
         parts[#parts + 1] = t
         return t
     end
+    -- anchored to the button's bottom-left corner with whole-number offsets (button is 18x16)
     local body = Rect(8, 5)
-    body:SetPoint("CENTER", b, "CENTER", 0, -2)
+    PixelPoint(body, "BOTTOMLEFT", b, "BOTTOMLEFT", 5, 3)
     local right = Rect(1, 4)
-    right:SetPoint("BOTTOMRIGHT", body, "TOPRIGHT", -1, 0)
+    PixelPoint(right, "BOTTOMRIGHT", body, "TOPRIGHT", -1, 0)
     local left = Rect(1, 4)
     local top = Rect(4, 1)
     top:SetPoint("TOPLEFT", left, "TOPLEFT")
@@ -208,9 +248,9 @@ local function RefreshLock()
     if lockBtn and lockBtn.lockParts then
         local p, locked = lockBtn.lockParts, db.locked
         -- locked: both legs sit on the body. unlocked: the right leg is taller and the left leg floats above the body.
-        p.right:SetHeight(locked and 4 or 6)
+        PixelSize(p.right, 1, locked and 4 or 6)
         p.left:ClearAllPoints()
-        p.left:SetPoint("BOTTOMLEFT", p.body, "TOPLEFT", 1, locked and 0 or 2)
+        PixelPoint(p.left, "BOTTOMLEFT", p.body, "TOPLEFT", 1, locked and 0 or 2)
         local r, g, bl = 1, 0.82, 0              -- unlocked: yellow
         if locked then r, g, bl = 1, 0.25, 0.25 end -- locked: red
         for _, t in ipairs(p.all) do t:SetColorTexture(r, g, bl, 1) end
@@ -313,6 +353,7 @@ end
 local function BuildFrame()
     frame = CreateFrame("Frame", "SimpleSessionTrackerFrame", UIParent)
     frame:SetWidth(WIDTH)
+    frame:SetScale(db.scale) -- before placing it: the saved spot is stored at this size
     frame:SetFrameStrata("MEDIUM")
     frame:SetClampedToScreen(true)
     frame:SetMovable(true)
@@ -372,6 +413,7 @@ local function BuildFrame()
     if p then frame:SetPoint(p[1], UIParent, p[2] or p[1], p[3], p[4])
     else frame:SetPoint("RIGHT", UIParent, "RIGHT", -40, -120) end
     Layout()
+    SnapFrame()
     if db.hidden then frame:Hide() end
 end
 
@@ -529,7 +571,7 @@ local function BuildOptions()
         db.minimap.show = v
         if v then minimapBtn:Show() else minimapBtn:Hide() end
     end); y = y - 30
-    Slider(o, "Size", y, 0.5, 2, 0.05, function() return db.scale end, function(v) db.scale = v; frame:SetScale(v) end, "%.2f"); y = y - 44
+    Slider(o, "Size", y, 0.5, 2, 0.05, function() return db.scale end, function(v) db.scale = v; Layout() end, "%.2f"); y = y - 44
     Slider(o, "Background opacity", y, 0, 1, 0.05, function() return db.alpha end, function(v)
         db.alpha = v; bg:SetColorTexture(0.05, 0.05, 0.06, v)
     end, "%.2f"); y = y - 46
@@ -632,7 +674,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         db.minimap.show = not db.minimap.show
         if db.minimap.show then minimapBtn:Show() else minimapBtn:Hide() end
     elseif cmd == "scale" and tonumber(arg) then
-        db.scale = math.min(2, math.max(0.5, tonumber(arg))); frame:SetScale(db.scale)
+        db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
     else
         print(TAG .. "/sst reset | pause | lock | hide | show | options | minimap | scale <0.5-2> | demo <1-4|off>")
     end
