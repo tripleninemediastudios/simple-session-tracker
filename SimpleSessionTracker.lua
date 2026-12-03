@@ -1,23 +1,43 @@
 -- Simple Session Tracker: a Details!-style window for time, XP, coin looted and loot vendor value.
 -- Read-only: it only listens to game events and draws text. No automation.
 -- Minimap button: left-click show/hide, shift-click reset, right-click settings, drag to move.
--- Commands: /sst  reset | pause | lock | hide | show | options | minimap | scale 1.2
+-- Commands: /sst  reset | pause | lock | hide | show | options | runs | sources | report | minimap | scale 1.2
 
 local ADDON_TITLE = "Simple Session Tracker"
 local TAG = "|cff4da6ffSimple Session Tracker|r "
 local ROW_H, WIDTH, TITLE_H = 18, 250, 20
+local MAX_HISTORY = 25        -- dungeon runs kept
+local MAX_SESSIONS = 10       -- past sessions kept
+local SUB_ROWS = 5            -- source lines under a clicked row
+local SUB_H = 14
+local RUN_GRACE = 600         -- seconds a run stays open after leaving it dead (corpse run)
+local MAX_BARS = 8            -- bars in the sources window
+local OTHER_XP = "Quests, exploring & other"
+local SRC_GROUP = "Group loot shares"
+local SRC_OBJECT = "Chests, nodes & fishing"
+local SRC_ITEM = "Opened containers"
+local SRC_OTHER = "Other"
 
 local DEFAULTS = {
     rows = { time = true, xp = true, coin = true, loot = true, total = true },
     perHour = true, locked = false, hidden = false, scale = 1, alpha = 0.75,
     minimap = { show = true, angle = 220 },
+    resetOnLogin = false,
+    recordDungeons = false,
+    history = {},
+    sessions = {},
+    view = "session",
+    afkPause = true,
+    showETA = true,
+    collapsed = false,
+    sources = { show = false, mode = "xp" },
 }
 
-local db, s
+local db, s                    -- s = the segment the windows are showing
 local lastXP, lastMaxXP
-local frame, bg, rows, pauseBtn = nil, nil, {}, nil
-local minimapBtn, options
-local SnapFrame -- defined further down
+local frame, bg, rows, pauseBtn, titleText = nil, nil, {}, nil, nil
+local minimapBtn, options, menu, srcFrame
+local SnapFrame, SetView, Render, RenderSources, FinishRun, ToggleOptions, ToggleMenu, SetSourcesShown
 
 ------------------------------------------------------------------------
 -- formatting
@@ -50,22 +70,38 @@ local function Clock(sec)
     return string.format("%d:%02d:%02d", math.floor(sec / 3600), math.floor(sec / 60) % 60, sec % 60)
 end
 
-local function PerHour(v)
-    local h = (s.elapsed or 0) / 3600
+local function Dur(sec)
+    sec = math.floor(sec or 0)
+    if sec >= 3600 then return string.format("%dh %02dm", math.floor(sec / 3600), math.floor(sec / 60) % 60) end
+    if sec >= 60 then return string.format("%dm", math.floor(sec / 60)) end
+    return sec .. "s"
+end
+
+local function When(t)
+    return t and date("%b %d  %H:%M", t) or "?"
+end
+
+local function PerHourOf(seg, v)
+    local h = (seg.elapsed or 0) / 3600
     if h < 1 / 60 then return 0 end -- rates show after the first minute
     return v / h
 end
 
+local function PerHour(v) return PerHourOf(s, v) end
+
 ------------------------------------------------------------------------
 -- chat parsing (built from the game's own strings, so it follows the client language)
 ------------------------------------------------------------------------
-local function Pattern(fmt)
+local function Pattern(fmt, open)
     local p = fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
     p = p:gsub("%%s", "(.+)"):gsub("%%d", "(%%d+)")
-    return "^" .. p .. "$"
+    return "^" .. p .. (open and "" or "$")
 end
 local LOOT_MULTI = Pattern(LOOT_ITEM_SELF_MULTIPLE or "You receive loot: %sx%d.")
 local LOOT_ONE = Pattern(LOOT_ITEM_SELF or "You receive loot: %s.")
+-- "Boar dies, you gain 45 experience." (a rested bonus may follow, so only the start is matched)
+local KILL_P = Pattern(((COMBATLOG_XPGAIN_FIRSTPERSON or "%s dies, you gain %d experience."):match("^(.-%%d)")) or "%s dies, you gain %d", true)
+local SPLIT_PREFIX = (LOOT_MONEY_SPLIT or "Your share of the loot is %s."):match("^(.-)%%s") or "Your share of the loot is"
 
 local function CoinPattern(fmt, fallback)
     return ((fmt or fallback):gsub("%%d", "(%%d+)"))
@@ -85,7 +121,7 @@ end
 local GetInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
 
 ------------------------------------------------------------------------
--- saved settings
+-- segments: the whole session, the current dungeon run, and finished runs
 ------------------------------------------------------------------------
 local function ApplyDefaults(dst, src)
     for k, v in pairs(src) do
@@ -98,10 +134,256 @@ local function ApplyDefaults(dst, src)
     end
 end
 
+local SEGMENT = {
+    elapsed = 0, xp = 0, coin = 0, loot = 0, items = 0, kills = 0, killXP = 0,
+    q = {}, qn = {}, best = {},
+    src = { xp = {}, kills = {}, coin = {}, loot = {} },
+}
+
+local function Fill(seg)
+    ApplyDefaults(seg, SEGMENT)
+    seg.started = seg.started or time()
+    return seg
+end
+
+local function NewSegment(name)
+    return Fill({ name = name, started = time() })
+end
+
 local function NewSession()
-    s = { elapsed = 0, xp = 0, coin = 0, loot = 0, items = 0, paused = false }
-    db.session = s
+    db.session = NewSegment("Session")
+    db.session.paused = false
     lastXP, lastMaxXP = UnitXP("player"), UnitXPMax("player")
+    if SetView then SetView(db.view) else s = db.session end
+end
+
+-- Everything that happens counts into the session, and into the dungeon run while you're inside it.
+local function Each(fn)
+    fn(db.session)
+    local run = db.run
+    if run and not run.outsideSince then fn(run) end
+end
+
+local function AddTo(tbl, key, v)
+    tbl[key] = (tbl[key] or 0) + v
+end
+
+-- views: "session", "run" (the current dungeon run), "h:3" (a saved run), "p:2" (a past session)
+local function ViewSeg(v)
+    if v == "session" then return db.session end
+    if v == "run" then return db.run end
+    if type(v) == "string" then
+        local kind, i = v:match("^(%a):(%d+)$")
+        i = tonumber(i)
+        if kind == "h" then return db.history[i] end
+        if kind == "p" then return db.sessions[i] end
+    end
+end
+
+local function IsLive()
+    return db.view == "session" or db.view == "run"
+end
+
+local function SegmentName(v)
+    local seg = ViewSeg(v)
+    if not seg or v == "session" then return "Session" end
+    if v:sub(1, 2) == "p:" then return "Session " .. date("%b %d", seg.ended or seg.started) end
+    return seg.name or "Dungeon"
+end
+
+-- after inserting at the front of a list, a view pointing into it moves down one
+local function ShiftView(kind)
+    local k, i = tostring(db.view):match("^(%a):(%d+)$")
+    if k == kind then db.view = kind .. ":" .. (tonumber(i) + 1) end
+end
+
+local function MaxLevel()
+    return (GetMaxPlayerLevel and GetMaxPlayerLevel()) or MAX_PLAYER_LEVEL or 60
+end
+
+local function PlainMoney(c)
+    c = math.floor(math.max(0, c) + 0.5)
+    local g, sv, cp = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+    if g > 0 then return g .. "g " .. sv .. "s" end
+    if sv > 0 then return sv .. "s " .. cp .. "c" end
+    return cp .. "c"
+end
+
+------------------------------------------------------------------------
+-- where loot comes from (mob name, chest/node, container), remembered for a few seconds
+------------------------------------------------------------------------
+local guidNames, guidCount = {}, 0
+local lootSource, lootSourceTime = nil, 0
+
+local function RememberUnit(unit)
+    local guid = UnitGUID(unit)
+    if guid and not guidNames[guid] then
+        if guidCount > 300 then guidNames, guidCount = {}, 0 end
+        guidNames[guid] = UnitName(unit)
+        guidCount = guidCount + 1
+    end
+end
+
+local function SourceFromGUID(guid)
+    if not guid then return nil end
+    local kind = guid:match("^(%a+)")
+    if kind == "GameObject" then return SRC_OBJECT end
+    if kind == "Item" then return SRC_ITEM end
+    if kind == "Creature" or kind == "Vehicle" or kind == "Pet" then return guidNames[guid] or "Unknown mob" end
+    return nil
+end
+
+local function FindLootSource()
+    local src
+    if GetLootSourceInfo and GetNumLootItems then
+        for slot = 1, GetNumLootItems() do
+            src = SourceFromGUID((GetLootSourceInfo(slot)))
+            if src then break end
+        end
+    end
+    if not src and UnitExists("target") and UnitIsDead("target") then src = UnitName("target") end
+    lootSource, lootSourceTime = src or SRC_OTHER, GetTime()
+end
+
+local function CurrentLootSource()
+    if lootSource and GetTime() - lootSourceTime < 3 then return lootSource end
+    return SRC_OTHER
+end
+
+------------------------------------------------------------------------
+-- tooltips
+------------------------------------------------------------------------
+local function Anchor(owner)
+    local x = owner:GetCenter()
+    GameTooltip:SetOwner(owner, (x and x > UIParent:GetWidth() / 2) and "ANCHOR_LEFT" or "ANCHOR_RIGHT")
+end
+
+local function TipTitle(text, desc)
+    GameTooltip:AddLine(text, 1, 0.82, 0)
+    if desc then GameTooltip:AddLine(desc, 0.8, 0.8, 0.8, true) end
+end
+
+local function TipLine(left, right)
+    GameTooltip:AddDoubleLine(left, right, 0.7, 0.7, 0.7, 1, 1, 1)
+end
+
+-- biggest entries of a name -> value table
+local function Top(tbl, n, extra)
+    local list = {}
+    for k, v in pairs(tbl) do if v > 0 then list[#list + 1] = { name = k, v = v } end end
+    if extra and extra.v > 0 then list[#list + 1] = extra end
+    table.sort(list, function(a, b) return a.v > b.v end)
+    if n then for i = #list, n + 1, -1 do list[i] = nil end end
+    return list
+end
+
+local function GoldBySource(seg)
+    local t = {}
+    for k, v in pairs(seg.src.coin) do AddTo(t, k, v) end
+    for k, v in pairs(seg.src.loot) do AddTo(t, k, v) end
+    return t
+end
+
+local function OtherXP(seg)
+    return { name = OTHER_XP, v = math.max(0, seg.xp - seg.killXP), other = true }
+end
+
+local function QualityName(q)
+    local name = _G["ITEM_QUALITY" .. q .. "_DESC"] or ("Quality " .. q)
+    local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+    if c and c.hex then return c.hex .. name .. "|r" end
+    return name
+end
+
+-- the summary shown when hovering a run in the history list
+local function SegmentTip(seg)
+    TipTitle(seg.name or "Session")
+    TipLine("Started", When(seg.started))
+    if seg.ended then TipLine("Ended", When(seg.ended)) end
+    TipLine("Time", Dur(seg.elapsed))
+    GameTooltip:AddLine(" ")
+    TipLine("XP", Comma(seg.xp) .. "  |cff999999" .. Short(PerHourOf(seg, seg.xp)) .. "/hr|r")
+    TipLine("Coin looted", Money(seg.coin))
+    TipLine("Loot (vendor)", Money(seg.loot) .. "  |cff999999(" .. seg.items .. ")|r")
+    TipLine("Total", Money(seg.coin + seg.loot) .. "  |cff999999" .. Money(PerHourOf(seg, seg.coin + seg.loot), true) .. "/hr|r")
+    TipLine("Kills", Comma(seg.kills))
+    local xpTop = Top(seg.src.xp, 3)
+    if #xpTop > 0 then
+        GameTooltip:AddLine(" "); GameTooltip:AddLine("Most XP", 0.62, 0.45, 1)
+        for _, e in ipairs(xpTop) do TipLine(e.name, Comma(e.v)) end
+    end
+    local goldTop = Top(GoldBySource(seg), 3)
+    if #goldTop > 0 then
+        GameTooltip:AddLine(" "); GameTooltip:AddLine("Most gold (coin + vendor value)", 1, 0.82, 0)
+        for _, e in ipairs(goldTop) do TipLine(e.name, Money(e.v)) end
+    end
+end
+
+local function RowTip(r)
+    Anchor(r)
+    local k = r.key
+    if k == "time" then
+        if db.view == "session" then
+            TipTitle("Time", "How long this session has run. It only counts while you're logged in and stops while paused. "
+                .. (db.resetOnLogin and "Starts over when you log in or press R." or "It keeps going until you press R."))
+        elseif db.view == "run" then
+            TipTitle("Time: " .. s.name, "Time spent inside this dungeon run. It's saved to the run history when you leave. If you leave dead, it stays open for 10 minutes for the corpse run.")
+        elseif db.view:sub(1, 2) == "p:" then
+            TipTitle("Time: past session", "A session from before your last reset.")
+        else
+            TipTitle("Time: " .. s.name, "A finished dungeon run.")
+        end
+        TipLine("Started", When(s.started))
+        if s.ended then TipLine("Ended", When(s.ended)) end
+        if IsLive() and db.session.paused then
+            GameTooltip:AddLine(db.session.afkPaused and "Paused while you're AFK: it resumes when you're back."
+                or "Paused: press > in the title bar to resume.", 1, 0.4, 0.4, true)
+        end
+        GameTooltip:AddLine("Double-click the title to shrink the window to one line.", 0.6, 0.6, 0.6, true)
+    elseif k == "xp" then
+        TipTitle("XP", "All XP gained: kills, quests, exploring and anything else.")
+        TipLine("Per hour", Comma(PerHour(s.xp)))
+        TipLine("From kills", Comma(s.killXP))
+        TipLine("Quests and other", Comma(math.max(0, s.xp - s.killXP)))
+        if s.kills > 0 then TipLine("Kills", Comma(s.kills) .. "  |cff999999(~" .. Comma(s.killXP / s.kills) .. " XP each)|r") end
+        if IsLive() and UnitLevel("player") < MaxLevel() then
+            local need = UnitXPMax("player") - UnitXP("player")
+            GameTooltip:AddLine(" ")
+            TipLine("To next level", Comma(need))
+            local rate = PerHour(s.xp)
+            if rate > 0 then TipLine("Time to level", "~" .. Dur(need / rate * 3600)) end
+            if s.kills > 0 and s.killXP > 0 then TipLine("Kills to level", "~" .. Comma(math.ceil(need / (s.killXP / s.kills)))) end
+            local rested = GetXPExhaustion and GetXPExhaustion()
+            if rested and rested > 0 then TipLine("Rested XP", Comma(rested)) end
+        end
+    elseif k == "coin" then
+        TipTitle("Coin looted", "Coin you looted yourself, including your share of group loot. Quest rewards, vendor sales, the auction house and mail don't count.")
+        TipLine("Per hour", Money(PerHour(s.coin)))
+        local top = Top(s.src.coin, 3)
+        if #top > 0 then
+            GameTooltip:AddLine(" "); GameTooltip:AddLine("Most coin from", 1, 0.82, 0)
+            for _, e in ipairs(top) do TipLine(e.name, Money(e.v)) end
+        end
+    elseif k == "loot" then
+        TipTitle("Loot (vendor)", "What the items you looted would sell for at a vendor. The number in brackets is how many items.")
+        TipLine("Items", Comma(s.items))
+        for q = 0, 5 do
+            if s.qn[q] then TipLine(QualityName(q) .. "  |cff999999x" .. s.qn[q] .. "|r", Money(s.q[q] or 0)) end
+        end
+        if #s.best > 0 then
+            GameTooltip:AddLine(" "); GameTooltip:AddLine("Best drops", 1, 0.82, 0)
+            for _, b in ipairs(s.best) do TipLine(b.link, Money(b.v)) end
+        end
+    elseif k == "total" then
+        TipTitle("Total", "Coin looted plus the vendor value of your loot. Auction house prices aren't included.")
+        TipLine("Per hour", Money(PerHour(s.coin + s.loot)))
+        TipLine("Coin looted", Money(s.coin))
+        TipLine("Loot (vendor)", Money(s.loot))
+    end
+    if k ~= "time" then
+        GameTooltip:AddLine(db.expanded == k and "Click to close the source list." or "Click to see where it came from.", 0.6, 0.6, 0.6)
+    end
+    GameTooltip:Show()
 end
 
 ------------------------------------------------------------------------
@@ -119,71 +401,89 @@ local function Rate(text)
     return db.perHour and ("  |cff999999" .. text .. "/hr|r") or ""
 end
 
-local function Render()
-    if not frame then return end
-    local v = {
-        time  = Clock(s.elapsed) .. (s.paused and " |cffff5555II|r" or ""),
-        xp    = Comma(s.xp) .. Rate(Short(PerHour(s.xp))),
-        coin  = Money(s.coin) .. Rate(Money(PerHour(s.coin), true)),
-        loot  = Money(s.loot) .. "  |cff999999(" .. s.items .. ")|r",
-        total = Money(s.coin + s.loot) .. Rate(Money(PerHour(s.coin + s.loot), true)),
-    }
-    for _, r in ipairs(rows) do r.value:SetText(v[r.key]) end
-    if pauseBtn then pauseBtn.text:SetText(s.paused and ">" or "II") end
+-- the source list under a clicked row
+local subRows, laidOutSubs = {}, 0
+local Layout
+
+local function SubList()
+    local k = db.expanded
+    if db.collapsed or not k or not db.rows[k] or not s then return {} end
+    if k == "xp" then return Top(s.src.xp, SUB_ROWS, OtherXP(s)) end
+    if k == "coin" then return Top(s.src.coin, SUB_ROWS) end
+    if k == "loot" then return Top(s.src.loot, SUB_ROWS) end
+    if k == "total" then return Top(GoldBySource(s), SUB_ROWS) end
+    return {}
 end
 
-local function Layout()
-    if not frame then return end
-    local y = TITLE_H + 1
-    for _, r in ipairs(rows) do
-        if db.rows[r.key] then
-            r:ClearAllPoints()
-            r:SetPoint("TOPLEFT", 1, -y)
-            r:SetPoint("TOPRIGHT", -1, -y)
-            r:Show()
-            y = y + ROW_H + 1
-        else
-            r:Hide()
+local function TimeToLevel()
+    if not (IsLive() and db.showETA) or UnitLevel("player") >= MaxLevel() then return nil end
+    local rate = PerHour(s.xp)
+    if rate <= 0 then return nil end
+    return (UnitXPMax("player") - UnitXP("player")) / rate * 3600
+end
+
+Render = function()
+    if frame and s and frame:IsShown() then
+        local paused = IsLive() and db.session.paused
+        local total = s.coin + s.loot
+        if titleText then
+            local v = db.view
+            if db.collapsed then
+                titleText:SetText(Clock(s.elapsed) .. (paused and " |cffff5555II|r" or "") .. "   " .. Money(total, true)
+                    .. (v ~= "session" and ("  |cff888888" .. SegmentName(v) .. "|r") or ""))
+            elseif v == "session" then titleText:SetText("Session")
+            elseif v == "run" then titleText:SetText("|cff66ccff" .. s.name .. "|r")
+            else titleText:SetText("|cffbbbbbb" .. SegmentName(v) .. "  " .. Dur(s.elapsed) .. "|r") end
         end
+        if not db.collapsed then
+            local eta = TimeToLevel()
+            local v = {
+                time  = Clock(s.elapsed) .. (paused and " |cffff5555II|r" or ""),
+                xp    = Comma(s.xp) .. Rate(Short(PerHour(s.xp))) .. (eta and ("  |cff999999lvl " .. Dur(eta) .. "|r") or ""),
+                coin  = Money(s.coin) .. Rate(Money(PerHour(s.coin), true)),
+                loot  = Money(s.loot) .. "  |cff999999(" .. s.items .. ")|r",
+                total = Money(total) .. Rate(Money(PerHour(total), true)),
+            }
+            local rested = IsLive() and GetXPExhaustion and (GetXPExhaustion() or 0) > 0
+            for _, r in ipairs(rows) do
+                r.value:SetText(v[r.key])
+                if r.key == "xp" then r.label:SetText(rested and "XP |cff4da6ffrested|r" or "XP") end
+            end
+
+            local list = SubList()
+            local want = db.expanded and db.rows[db.expanded] and math.max(1, #list) or 0
+            if want ~= laidOutSubs then Layout(); return end
+            local money = db.expanded ~= "xp"
+            local whole = (db.expanded == "xp" and s.xp) or (db.expanded == "coin" and s.coin)
+                or (db.expanded == "loot" and s.loot) or total
+            local top = list[1] and list[1].v or 0
+            for i = 1, laidOutSubs do
+                local sr, e = subRows[i], list[i]
+                if e then
+                    sr.label:SetText(e.name)
+                    local pct = whole > 0 and string.format("  |cff999999%d%%|r", math.floor(e.v / whole * 100 + 0.5)) or ""
+                    sr.value:SetText((money and Money(e.v, true) or Short(e.v)) .. pct)
+                    sr.fill:SetWidth(math.max(1, (sr:GetWidth() or 200) * (top > 0 and e.v / top or 0)))
+                    sr.fill:Show()
+                else
+                    sr.label:SetText("|cff888888Nothing yet|r"); sr.value:SetText(""); sr.fill:Hide()
+                end
+            end
+        end
+        if pauseBtn then pauseBtn.text:SetText(db.session.paused and ">" or "II") end
     end
-    frame:SetHeight(y)
-    -- change size around the top-left corner, so the window stays where it is on screen
-    local es, l, top = frame:GetEffectiveScale(), frame:GetLeft(), frame:GetTop()
-    frame:SetScale(db.scale)
-    if l and top then
-        local ne = frame:GetEffectiveScale()
-        frame:ClearAllPoints()
-        frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l * es / ne, top * es / ne)
-    end
-    if SnapFrame then SnapFrame() end
-    bg:SetColorTexture(0.05, 0.05, 0.06, db.alpha)
+    if RenderSources then RenderSources() end
+end
+
+SetView = function(v)
+    if not ViewSeg(v) then v = "session" end
+    db.view = v
+    s = ViewSeg(v)
     Render()
 end
 
-local function TitleButton(parent, label, tip, onClick, xOff, texture)
-    local b = CreateFrame("Button", nil, parent)
-    b:SetSize(18, 16)
-    b:SetPoint("RIGHT", parent, "RIGHT", xOff, 0)
-    if texture then
-        local t = b:CreateTexture(nil, "ARTWORK")
-        t:SetSize(14, 14); t:SetPoint("CENTER"); t:SetTexture(texture)
-        b.icon = t
-    end
-    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    b.text:SetPoint("CENTER")
-    b.text:SetText(label or "")
-    local hl = b:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.15)
-    b:SetScript("OnClick", onClick)
-    b:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP"); GameTooltip:AddLine(tip); GameTooltip:Show()
-    end)
-    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    return b
-end
-
 -- Pixel snapping: thin 1-unit lines land on in-between screen pixels when the window sits at a
--- fractional position (or the UI scale isn't 1), and then they shift as it moves. Snap the window,
+-- fractional position (or the UI scale isn't 1), and then they shift as it moves. Snap the windows,
 -- and the drawn padlock, to whole screen pixels so the title bar never jitters.
 local function Snap(v, region)
     if PixelUtil and PixelUtil.GetNearestPixelSize then
@@ -201,15 +501,98 @@ local function PixelPoint(region, point, rel, relPoint, x, y)
     else region:SetPoint(point, rel, relPoint, x, y) end
 end
 
--- Re-anchor the window by its top-left corner on a whole screen pixel, and remember that spot.
+-- Re-anchor a window by its top-left corner on a whole screen pixel, and return that spot.
+local function SnapWindow(f)
+    local l, t = f:GetLeft(), f:GetTop()
+    if not (l and t) then return nil end
+    l, t = Snap(l, f), Snap(t, f)
+    f:ClearAllPoints()
+    f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l, t)
+    return { "TOPLEFT", "BOTTOMLEFT", l, t }
+end
+
 SnapFrame = function()
     if not frame then return end
-    local l, t = frame:GetLeft(), frame:GetTop()
-    if not (l and t) then return end
-    l, t = Snap(l, frame), Snap(t, frame)
-    frame:ClearAllPoints()
-    frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l, t)
-    db.pos = { "TOPLEFT", "BOTTOMLEFT", l, t }
+    db.pos = SnapWindow(frame) or db.pos
+    if srcFrame then db.sources.pos = SnapWindow(srcFrame) or db.sources.pos end
+end
+
+-- size a window around its top-left corner, so it stays where it is on screen
+local function ScaleWindow(f)
+    local es, l, top = f:GetEffectiveScale(), f:GetLeft(), f:GetTop()
+    f:SetScale(db.scale)
+    if l and top then
+        local ne = f:GetEffectiveScale()
+        f:ClearAllPoints()
+        f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l * es / ne, top * es / ne)
+    end
+end
+
+Layout = function()
+    if not frame then return end
+    local y = TITLE_H + 1
+    local subs = (db.expanded and db.rows[db.expanded]) and math.max(1, #SubList()) or 0
+    laidOutSubs = 0
+    for _, sr in ipairs(subRows) do sr:Hide() end
+    if db.collapsed then
+        for _, r in ipairs(rows) do r:Hide() end
+        y = TITLE_H
+    else
+        for _, r in ipairs(rows) do
+            if db.rows[r.key] then
+                r:ClearAllPoints()
+                r:SetPoint("TOPLEFT", 1, -y)
+                r:SetPoint("TOPRIGHT", -1, -y)
+                r:Show()
+                y = y + ROW_H + 1
+                if r.key == db.expanded then
+                    for i = 1, subs do
+                        local sr = subRows[i]
+                        sr:ClearAllPoints()
+                        sr:SetPoint("TOPLEFT", 10, -y)
+                        sr:SetPoint("TOPRIGHT", -1, -y)
+                        sr.fill:SetColorTexture(r.color[1], r.color[2], r.color[3], 0.25)
+                        sr:Show()
+                        y = y + SUB_H + 1
+                    end
+                    laidOutSubs = subs
+                end
+            else
+                r:Hide()
+            end
+        end
+    end
+    frame:SetHeight(y)
+    ScaleWindow(frame)
+    if srcFrame then ScaleWindow(srcFrame); srcFrame.bg:SetColorTexture(0.05, 0.05, 0.06, db.alpha) end
+    SnapFrame()
+    bg:SetColorTexture(0.05, 0.05, 0.06, db.alpha)
+    Render()
+end
+
+-- tip: a string, or a function returning title and description
+local function TitleButton(parent, label, tip, onClick, xOff, texture)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(18, 16)
+    b:SetPoint("RIGHT", parent, "RIGHT", xOff, 0)
+    if texture then
+        local t = b:CreateTexture(nil, "ARTWORK")
+        t:SetSize(14, 14); t:SetPoint("CENTER"); t:SetTexture(texture)
+        b.icon = t
+    end
+    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    b.text:SetPoint("CENTER")
+    b.text:SetText(label or "")
+    local hl = b:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.15)
+    b:SetScript("OnClick", onClick)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        if type(tip) == "function" then TipTitle(tip()) else TipTitle(tip) end
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return b
 end
 
 local function SavePos(self)
@@ -217,6 +600,16 @@ local function SavePos(self)
     -- keep the game's own layout cache out of it, so our saved spot is the only one used
     if self.SetUserPlaced then self:SetUserPlaced(false) end
     SnapFrame()
+end
+
+-- let a child (title, row, bar) drag its window when unlocked
+local function Draggable(child, win)
+    child:EnableMouse(true)
+    child:RegisterForDrag("LeftButton")
+    child:SetScript("OnDragStart", function(self)
+        if not db.locked then self.dragging = true; win:StartMoving() end
+    end)
+    child:SetScript("OnDragStop", function() SavePos(win) end)
 end
 
 local lockBtn, lockCheck
@@ -263,23 +656,48 @@ local function SetLocked(v)
     RefreshLock()
 end
 
-local ToggleOptions -- defined below
-
 local function SetShown(show)
     db.hidden = not show
-    if show then frame:Show() else frame:Hide() end
+    if show then frame:Show(); Render() else frame:Hide() end
+end
+
+-- keep the old session in the history list (if it ran at least a minute)
+local function ArchiveSession()
+    local ses = db.session
+    if not ses or ses.elapsed < 60 then return end
+    ses.ended = time()
+    ses.paused, ses.afkPaused = nil, nil
+    table.insert(db.sessions, 1, ses)
+    while #db.sessions > MAX_SESSIONS do table.remove(db.sessions) end
+    ShiftView("p")
 end
 
 local function Reset()
-    NewSession(); Render(); print(TAG .. "session reset.")
+    ArchiveSession(); NewSession(); print(TAG .. "session reset. The old one is in the list under the window title.")
 end
 
 -- Buttons ask first; typing /sst reset resets straight away.
 StaticPopupDialogs["SIMPLESESSIONTRACKER_RESET"] = {
-    text = "Reset your session?\nTime, XP, coin and loot go back to zero.",
+    text = "Reset your session?\nTime, XP, coin and loot go back to zero.\nThe old session and your dungeon runs stay in the history.",
     button1 = YES or "Yes",
     button2 = NO or "No",
     OnAccept = function() Reset() end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+StaticPopupDialogs["SIMPLESESSIONTRACKER_CLEARRUNS"] = {
+    text = "Delete all saved dungeon runs and past sessions?\nYour current session isn't touched.",
+    button1 = YES or "Yes",
+    button2 = NO or "No",
+    OnAccept = function()
+        wipe(db.history)
+        wipe(db.sessions)
+        SetView(db.view)
+        print(TAG .. "history cleared.")
+    end,
     timeout = 0,
     whileDead = true,
     hideOnEscape = true,
@@ -297,10 +715,7 @@ local function BuildFrame()
     frame:SetFrameStrata("MEDIUM")
     frame:SetClampedToScreen(true)
     frame:SetMovable(true)
-    frame:EnableMouse(true)
-    frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", function(self) if not db.locked then self:StartMoving() end end)
-    frame:SetScript("OnDragStop", SavePos)
+    Draggable(frame, frame)
 
     bg = frame:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints()
@@ -309,20 +724,54 @@ local function BuildFrame()
     title:SetPoint("TOPLEFT"); title:SetPoint("TOPRIGHT"); title:SetHeight(TITLE_H)
     local tbg = title:CreateTexture(nil, "ARTWORK")
     tbg:SetAllPoints(); tbg:SetColorTexture(0.12, 0.12, 0.14, 0.95)
-    local tt = title:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    tt:SetPoint("LEFT", 6, 0); tt:SetText("Session")
-    title:EnableMouse(true)
-    title:RegisterForDrag("LeftButton")
-    title:SetScript("OnDragStart", function() if not db.locked then frame:StartMoving() end end)
-    title:SetScript("OnDragStop", function() SavePos(frame) end)
+    Draggable(title, frame)
 
-    TitleButton(title, "x", "Hide  (minimap button or /sst show brings it back)", function() SetShown(false) end, -2)
-    TitleButton(title, "R", "Reset session", ConfirmReset, -22)
-    pauseBtn = TitleButton(title, "II", "Pause / resume timer", function() db.session.paused = not db.session.paused; Render() end, -42)
-    TitleButton(title, nil, "Settings", function() ToggleOptions() end, -62, "Interface\\Buttons\\UI-OptionsButton")
-    lockBtn = TitleButton(title, nil, "Lock / unlock window position", function() SetLocked(not db.locked) end, -82)
+    TitleButton(title, "x", { "Hide window", "Bring it back with the minimap button or /sst show." }, function() SetShown(false) end, -2)
+    TitleButton(title, "R", { "Reset session", "Sets the session's time, XP, coin and loot back to zero. Asks first. Dungeon runs are kept." }, ConfirmReset, -22)
+    pauseBtn = TitleButton(title, "II", { "Pause / resume", "Stops the session timer (and a dungeon run's timer) while you're away. XP and loot still count." },
+        function() db.session.paused = not db.session.paused; db.session.afkPaused = nil; Render() end, -42)
+    TitleButton(title, nil, { "Settings", "Rows, per-hour rates, size, opacity, dungeon runs, the sources window and more." },
+        function() ToggleOptions() end, -62, "Interface\\Buttons\\UI-OptionsButton")
+    lockBtn = TitleButton(title, nil, function()
+        if db.locked then return "Window locked", "Click to unlock, then drag the window to move it." end
+        return "Window unlocked", "Drag to move it. Click to lock it in place."
+    end, function() SetLocked(not db.locked) end, -82)
     MakeLockIcon(lockBtn)
     RefreshLock()
+
+    -- the title text is a button: click it for the session / dungeon run list
+    local tb = CreateFrame("Button", nil, title)
+    tb:SetPoint("TOPLEFT"); tb:SetPoint("BOTTOMRIGHT", lockBtn, "BOTTOMLEFT", -2, 0)
+    Draggable(tb, frame)
+    titleText = tb:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    titleText:SetPoint("LEFT", 6, 0); titleText:SetPoint("RIGHT", -2, 0)
+    titleText:SetJustifyH("LEFT"); titleText:SetWordWrap(false)
+    -- one click: the session / run list. Double-click: shrink to one line and back.
+    tb:SetScript("OnClick", function(self)
+        if self.dragging then self.dragging = nil; return end
+        if C_Timer and C_Timer.After then
+            self.pending = true
+            C_Timer.After(0.3, function()
+                if self.pending then self.pending = nil; ToggleMenu() end
+            end)
+        else
+            ToggleMenu()
+        end
+    end)
+    tb:SetScript("OnDoubleClick", function(self)
+        self.pending = nil
+        if menu then menu:Hide() end
+        db.collapsed = not db.collapsed
+        Layout()
+    end)
+    tb:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        TipTitle("Showing: " .. SegmentName(db.view), "Click to switch between the whole session, past sessions and your dungeon runs."
+            .. (db.recordDungeons and "" or " Turn on \"Record dungeon runs\" in settings to save runs."))
+        GameTooltip:AddLine(db.collapsed and "Double-click to show all rows again." or "Double-click to shrink the window to one line.", 0.6, 0.6, 0.6, true)
+        GameTooltip:Show()
+    end)
+    tb:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     for _, def in ipairs(ROWS) do
         local r = CreateFrame("Frame", nil, frame)
@@ -337,24 +786,347 @@ local function BuildFrame()
         r.value = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         r.value:SetPoint("RIGHT", -6, 0); r.value:SetJustifyH("RIGHT")
         r.key = def.key
+        r.color = def.color
+        Draggable(r, frame)
+        r:SetScript("OnEnter", RowTip)
+        r:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        -- click a row (not Time) to list where that XP or gold came from
+        r:SetScript("OnMouseUp", function(self, button)
+            if self.dragging then self.dragging = nil; return end
+            if button ~= "LeftButton" or self.key == "time" then return end
+            db.expanded = (db.expanded ~= self.key) and self.key or nil
+            Layout()
+            if GameTooltip:IsOwned(self) then RowTip(self) end
+        end)
         rows[#rows + 1] = r
     end
 
-    local acc = 0
-    frame:SetScript("OnUpdate", function(_, dt)
-        local real = db.session
-        if real and not real.paused then real.elapsed = real.elapsed + dt end
-        acc = acc + dt
-        if acc >= 1 then acc = 0; Render() end
-    end)
+    for i = 1, SUB_ROWS do
+        local sr = CreateFrame("Frame", nil, frame)
+        sr:SetHeight(SUB_H)
+        sr.fill = sr:CreateTexture(nil, "ARTWORK")
+        sr.fill:SetPoint("TOPLEFT"); sr.fill:SetPoint("BOTTOMLEFT")
+        sr.value = sr:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        sr.value:SetPoint("RIGHT", -6, 0); sr.value:SetJustifyH("RIGHT")
+        sr.label = sr:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        sr.label:SetPoint("LEFT", 4, 0); sr.label:SetPoint("RIGHT", sr.value, "LEFT", -6, 0)
+        sr.label:SetJustifyH("LEFT"); sr.label:SetWordWrap(false)
+        sr.label:SetTextColor(0.85, 0.85, 0.85)
+        Draggable(sr, frame)
+        sr:Hide()
+        subRows[i] = sr
+    end
 
     frame:ClearAllPoints()
     local p = db.pos
     if p then frame:SetPoint(p[1], UIParent, p[2] or p[1], p[3], p[4])
     else frame:SetPoint("RIGHT", UIParent, "RIGHT", -40, -120) end
     Layout()
-    SnapFrame()
+    SetView(db.view)
     if db.hidden then frame:Hide() end
+end
+
+------------------------------------------------------------------------
+-- session / dungeon run list (click the title), like Details! segments
+------------------------------------------------------------------------
+local function MenuItem(i)
+    menu.items = menu.items or {}
+    local b = menu.items[i]
+    if not b then
+        b = CreateFrame("Button", nil, menu)
+        b:SetHeight(16)
+        b.r = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        b.r:SetPoint("RIGHT", -6, 0); b.r:SetJustifyH("RIGHT")
+        b.l = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        b.l:SetPoint("LEFT", 6, 0); b.l:SetPoint("RIGHT", b.r, "LEFT", -6, 0)
+        b.l:SetJustifyH("LEFT"); b.l:SetWordWrap(false)
+        local hl = b:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.12)
+        b:SetScript("OnEnter", function(self)
+            if not self.seg then return end
+            GameTooltip:SetOwner(self, "ANCHOR_NONE")
+            local x = menu:GetCenter()
+            if x and x > UIParent:GetWidth() / 2 then GameTooltip:SetPoint("TOPRIGHT", menu, "TOPLEFT", -4, 0)
+            else GameTooltip:SetPoint("TOPLEFT", menu, "TOPRIGHT", 4, 0) end
+            SegmentTip(self.seg)
+            GameTooltip:AddLine(" "); GameTooltip:AddLine("Click to show it in the window.", 0.6, 0.6, 0.6)
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        menu.items[i] = b
+    end
+    return b
+end
+
+local function BuildMenu()
+    menu = CreateFrame("Frame", "SimpleSessionTrackerRuns", frame)
+    menu:SetFrameStrata("DIALOG")
+    menu:SetClampedToScreen(true)
+    menu:EnableMouse(true)
+    local mbg = menu:CreateTexture(nil, "BACKGROUND")
+    mbg:SetAllPoints(); mbg:SetColorTexture(0.06, 0.06, 0.07, 0.97)
+    if UISpecialFrames then table.insert(UISpecialFrames, "SimpleSessionTrackerRuns") end -- Esc closes it
+    menu:Hide()
+end
+
+local function FillMenu()
+    local list = {}
+    local function Add(e) list[#list + 1] = e end
+    local function Mark(v) return db.view == v and "|cffffd100> |r" or "" end
+
+    Add({ text = Mark("session") .. "Current session", right = Dur(db.session.elapsed), view = "session", seg = db.session })
+    if db.run then
+        Add({ text = Mark("run") .. "|cff66ccffNow: " .. db.run.name .. "|r", right = Dur(db.run.elapsed), view = "run", seg = db.run })
+    end
+    if not db.recordDungeons then
+        Add({ text = "|cff888888Dungeon runs are off (settings)|r" })
+    end
+    if #db.history > 0 then
+        Add({ text = "|cffffd100Dungeon runs|r" })
+        for i, h in ipairs(db.history) do
+            local v = "h:" .. i
+            Add({ text = Mark(v) .. h.name, right = Dur(h.elapsed) .. "  |cff888888" .. date("%b %d", h.ended or h.started) .. "|r", view = v, seg = h })
+        end
+    elseif db.recordDungeons and not db.run then
+        Add({ text = "|cff888888No runs yet: enter a dungeon|r" })
+    end
+    if #db.sessions > 0 then
+        Add({ text = "|cffffd100Past sessions|r" })
+        for i, p in ipairs(db.sessions) do
+            local v = "p:" .. i
+            Add({ text = Mark(v) .. "Session " .. date("%b %d  %H:%M", p.started), right = Dur(p.elapsed), view = v, seg = p })
+        end
+    end
+    if #db.history > 0 or #db.sessions > 0 then
+        Add({ text = "|cffff6666Delete history|r", clear = true })
+    end
+
+    local y = -4
+    for i, e in ipairs(list) do
+        local b = MenuItem(i)
+        b:ClearAllPoints()
+        b:SetPoint("TOPLEFT", 2, y); b:SetPoint("TOPRIGHT", -2, y)
+        b.l:SetText(e.text); b.r:SetText(e.right or "")
+        b.seg = e.seg
+        local clickable = e.view or e.clear
+        b:EnableMouse(clickable and true or false)
+        b:SetScript("OnClick", function()
+            menu:Hide()
+            if e.clear then StaticPopup_Show("SIMPLESESSIONTRACKER_CLEARRUNS") else SetView(e.view) end
+        end)
+        b:Show()
+        y = y - 16
+    end
+    for i = #list + 1, #(menu.items or {}) do menu.items[i]:Hide() end
+    menu:SetSize(WIDTH, -y + 4)
+end
+
+ToggleMenu = function()
+    if not menu then BuildMenu() end
+    if menu:IsShown() then menu:Hide(); return end
+    FillMenu()
+    menu:ClearAllPoints()
+    menu:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -TITLE_H)
+    menu:Show()
+end
+
+------------------------------------------------------------------------
+-- sources window: Details!-style bars of which mobs give the most XP or gold
+------------------------------------------------------------------------
+local MODES = {
+    xp = { label = "XP sources", color = { 0.62, 0.45, 1.00 } },
+    gold = { label = "Gold sources", color = { 1.00, 0.82, 0.00 } },
+}
+
+local function SourceList()
+    if db.sources.mode == "gold" then return Top(GoldBySource(s), MAX_BARS) end
+    return Top(s.src.xp, MAX_BARS, OtherXP(s))
+end
+
+local function BarTip(bar)
+    local e = bar.entry
+    if not e then return end
+    Anchor(bar)
+    local gold = db.sources.mode == "gold"
+    local total = gold and (s.coin + s.loot) or s.xp
+    TipTitle(e.name)
+    if gold then
+        TipLine("Total", Money(e.v))
+        TipLine("Coin", Money(s.src.coin[e.name] or 0))
+        TipLine("Items (vendor)", Money(s.src.loot[e.name] or 0))
+    else
+        TipLine("XP", Comma(e.v))
+    end
+    if total > 0 then TipLine("Share", string.format("%.1f%%", e.v / total * 100)) end
+    local kills = s.src.kills[e.name]
+    if kills and kills > 0 then
+        TipLine("Kills", Comma(kills))
+        TipLine(gold and "Per kill" or "XP per kill", gold and Money(e.v / kills) or Comma(e.v / kills))
+    end
+    if e.other then
+        GameTooltip:AddLine("XP that didn't come from a kill: quest turn-ins, discovering places and the like.", 0.8, 0.8, 0.8, true)
+    elseif e.name == SRC_GROUP then
+        GameTooltip:AddLine("Your share of coin another group member looted.", 0.8, 0.8, 0.8, true)
+    elseif e.name == SRC_OBJECT then
+        GameTooltip:AddLine("Chests, mining and herb nodes, fishing and other world objects.", 0.8, 0.8, 0.8, true)
+    elseif e.name == SRC_ITEM then
+        GameTooltip:AddLine("Things you opened from your bags, like clams and lockboxes.", 0.8, 0.8, 0.8, true)
+    elseif e.name == SRC_OTHER then
+        GameTooltip:AddLine("Loot whose source couldn't be told.", 0.8, 0.8, 0.8, true)
+    end
+    GameTooltip:Show()
+end
+
+local function BuildSources()
+    local f = CreateFrame("Frame", "SimpleSessionTrackerSources", UIParent)
+    srcFrame = f
+    f:SetWidth(WIDTH)
+    f:SetScale(db.scale)
+    f:SetFrameStrata("MEDIUM")
+    f:SetClampedToScreen(true)
+    f:SetMovable(true)
+    Draggable(f, f)
+    f.bg = f:CreateTexture(nil, "BACKGROUND")
+    f.bg:SetAllPoints(); f.bg:SetColorTexture(0.05, 0.05, 0.06, db.alpha)
+
+    local title = CreateFrame("Frame", nil, f)
+    title:SetPoint("TOPLEFT"); title:SetPoint("TOPRIGHT"); title:SetHeight(TITLE_H)
+    local tbg = title:CreateTexture(nil, "ARTWORK")
+    tbg:SetAllPoints(); tbg:SetColorTexture(0.12, 0.12, 0.14, 0.95)
+    Draggable(title, f)
+    f.title = title:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    f.title:SetPoint("LEFT", 6, 0); f.title:SetPoint("RIGHT", -64, 0)
+    f.title:SetJustifyH("LEFT"); f.title:SetWordWrap(false)
+    title:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        TipTitle("Sources", "Which mobs and places gave you the most XP or gold, for whatever the main window is showing (whole session or a dungeon run). Switch with XP / G.")
+        GameTooltip:Show()
+    end)
+    title:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+    TitleButton(title, "x", { "Hide sources", "Turn it back on in settings or with /sst sources." }, function() SetSourcesShown(false) end, -2)
+    f.goldBtn = TitleButton(title, "G", { "Gold sources", "Coin looted plus the vendor value of items, by mob or source." },
+        function() db.sources.mode = "gold"; RenderSources() end, -22)
+    f.xpBtn = TitleButton(title, "XP", { "XP sources", "XP by the mob you killed. Quests and exploring are grouped together." },
+        function() db.sources.mode = "xp"; RenderSources() end, -42)
+
+    f.bars = {}
+    for i = 1, MAX_BARS do
+        local b = CreateFrame("Frame", nil, f)
+        b:SetHeight(ROW_H)
+        b:SetPoint("TOPLEFT", 1, -(TITLE_H + 1 + (i - 1) * (ROW_H + 1)))
+        b:SetPoint("TOPRIGHT", -1, -(TITLE_H + 1 + (i - 1) * (ROW_H + 1)))
+        local back = b:CreateTexture(nil, "BACKGROUND")
+        back:SetAllPoints(); back:SetColorTexture(1, 1, 1, 0.04)
+        b.fill = b:CreateTexture(nil, "ARTWORK")
+        b.fill:SetPoint("TOPLEFT"); b.fill:SetPoint("BOTTOMLEFT")
+        b.value = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        b.value:SetPoint("RIGHT", -6, 0); b.value:SetJustifyH("RIGHT")
+        b.label = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        b.label:SetPoint("LEFT", 6, 0); b.label:SetPoint("RIGHT", b.value, "LEFT", -6, 0)
+        b.label:SetJustifyH("LEFT"); b.label:SetWordWrap(false)
+        Draggable(b, f)
+        b:SetScript("OnEnter", BarTip)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        f.bars[i] = b
+    end
+
+    f:ClearAllPoints()
+    local p = db.sources.pos
+    if p then f:SetPoint(p[1], UIParent, p[2] or p[1], p[3], p[4])
+    else f:SetPoint("TOPLEFT", frame, "BOTTOMLEFT", 0, -6) end
+    db.sources.pos = SnapWindow(f) or db.sources.pos
+end
+
+RenderSources = function()
+    local f = srcFrame
+    if not (f and f:IsShown() and s) then return end
+    local mode = MODES[db.sources.mode] and db.sources.mode or "xp"
+    local m = MODES[mode]
+    f.title:SetText(m.label .. "  |cff999999" .. SegmentName(db.view) .. "|r")
+    f.xpBtn.text:SetTextColor(mode == "xp" and 1 or 0.5, mode == "xp" and 0.82 or 0.5, mode == "xp" and 0 or 0.5)
+    f.goldBtn.text:SetTextColor(mode == "gold" and 1 or 0.5, mode == "gold" and 0.82 or 0.5, mode == "gold" and 0 or 0.5)
+
+    local list = SourceList()
+    local total = mode == "gold" and (s.coin + s.loot) or s.xp
+    local top = list[1] and list[1].v or 0
+    local width = f:GetWidth() - 2
+    local shown = math.max(1, #list)
+    for i, b in ipairs(f.bars) do
+        local e = list[i]
+        b.entry = e
+        if e then
+            b.label:SetText(i .. ". " .. e.name)
+            local pct = total > 0 and string.format("  |cff999999%d%%|r", math.floor(e.v / total * 100 + 0.5)) or ""
+            b.value:SetText((mode == "gold" and Money(e.v, true) or Short(e.v)) .. pct)
+            b.fill:SetWidth(math.max(1, width * (top > 0 and e.v / top or 0)))
+            b.fill:SetColorTexture(m.color[1], m.color[2], m.color[3], e.other and 0.15 or 0.35)
+            b.fill:Show(); b:Show()
+        elseif i == 1 then
+            b.label:SetText("|cff888888Nothing yet: kill or loot something|r"); b.value:SetText("")
+            b.fill:Hide(); b:Show()
+        else
+            b:Hide()
+        end
+    end
+    f:SetHeight(TITLE_H + 1 + shown * (ROW_H + 1))
+end
+
+SetSourcesShown = function(show)
+    db.sources.show = show and true or false
+    if show then
+        if not srcFrame then BuildSources() end
+        srcFrame:Show(); RenderSources()
+    elseif srcFrame then
+        srcFrame:Hide()
+    end
+end
+
+------------------------------------------------------------------------
+-- dungeon runs: recorded alongside the session while you're inside a dungeon or raid
+------------------------------------------------------------------------
+FinishRun = function()
+    local run = db.run
+    if not run then return end
+    db.run = nil
+    run.ended = time()
+    run.outsideSince = nil
+    local saved = run.elapsed >= 30
+    if saved then
+        table.insert(db.history, 1, run)
+        while #db.history > MAX_HISTORY do table.remove(db.history) end
+        print(TAG .. "saved dungeon run: " .. run.name .. " (" .. Dur(run.elapsed) .. "). Click the window title to see it.")
+    end
+    if db.view == "run" then
+        db.view = saved and "h:1" or "session"
+    elseif saved then
+        ShiftView("h")
+    end
+    SetView(db.view)
+end
+
+local function CheckZone()
+    if not db.recordDungeons then return end
+    local inInstance, kind = IsInInstance()
+    local run = db.run
+    if inInstance and (kind == "party" or kind == "raid") then
+        local name, _, _, _, _, _, _, id = GetInstanceInfo()
+        if run and run.id == id then
+            run.outsideSince = nil -- back from a corpse run, or logged back in inside
+        else
+            if run then FinishRun() end
+            db.run = NewSegment(name or "Dungeon")
+            db.run.id = id
+            print(TAG .. "recording dungeon run: " .. db.run.name)
+        end
+    elseif run and not run.outsideSince then
+        if UnitIsDeadOrGhost("player") then
+            run.outsideSince = time() -- died and released: keep the run open for the corpse run
+        else
+            FinishRun()
+        end
+    end
+    SetView(db.view)
 end
 
 ------------------------------------------------------------------------
@@ -409,11 +1181,13 @@ local function BuildMinimapButton()
     end)
     b:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
     b:SetScript("OnEnter", function(self)
+        local ses = db.session
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine(ADDON_TITLE)
-        GameTooltip:AddDoubleLine("Time", Clock(s.elapsed), 1, 1, 1, 1, 1, 1)
-        GameTooltip:AddDoubleLine("XP", Comma(s.xp), 1, 1, 1, 1, 1, 1)
-        GameTooltip:AddDoubleLine("Coin + loot", Money(s.coin + s.loot), 1, 1, 1, 1, 1, 1)
+        TipLine("Time", Clock(ses.elapsed))
+        TipLine("XP", Comma(ses.xp))
+        TipLine("Coin + loot", Money(ses.coin + ses.loot))
+        if db.run then TipLine("Dungeon run", db.run.name .. "  " .. Dur(db.run.elapsed)) end
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("Left-click: show / hide window", 0.7, 0.7, 0.7)
         GameTooltip:AddLine("Shift-click: reset session", 0.7, 0.7, 0.7)
@@ -430,7 +1204,7 @@ end
 ------------------------------------------------------------------------
 -- settings window
 ------------------------------------------------------------------------
-local function Checkbox(parent, label, y, get, set)
+local function Checkbox(parent, label, y, get, set, tip)
     local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
     cb:SetSize(24, 24)
     cb:SetPoint("TOPLEFT", 14, y)
@@ -438,6 +1212,12 @@ local function Checkbox(parent, label, y, get, set)
     t:SetPoint("LEFT", cb, "RIGHT", 4, 0); t:SetText(label)
     cb:SetScript("OnShow", function(self) self:SetChecked(get()) end)
     cb:SetScript("OnClick", function(self) set(self:GetChecked() and true or false) end)
+    if tip then
+        cb:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); TipTitle(label, tip); GameTooltip:Show()
+        end)
+        cb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    end
     return cb
 end
 
@@ -504,16 +1284,33 @@ local function BuildOptions()
         y = y - 24
     end
     y = y - 6
+    Section("Tracking")
+    Checkbox(o, "Reset session on login", y, function() return db.resetOnLogin end, function(v) db.resetOnLogin = v end,
+        "Start a fresh session each time you log in to this character. A /reload never resets it. Off: the session keeps going until you press Reset."); y = y - 24
+    Checkbox(o, "Record dungeon runs", y, function() return db.recordDungeons end, function(v)
+        db.recordDungeons = v
+        if v then CheckZone() else FinishRun() end
+    end, "Track each dungeon or raid run on its own (time, XP, coin, loot, kills) while the whole session keeps counting too. Runs are saved when you leave; click the window's title to see them."); y = y - 24
+    Checkbox(o, "Show sources window", y, function() return db.sources.show end, function(v) SetSourcesShown(v) end,
+        "A second window with Details-style bars: which mobs give you the most XP or gold."); y = y - 24
+    Checkbox(o, "Pause while AFK", y, function() return db.afkPause end, function(v) db.afkPause = v end,
+        "Pauses the timer when you go AFK and starts it again when you're back, so your per-hour rates stay honest. The game marks you AFK after about 5 minutes idle."); y = y - 24
+    Checkbox(o, "Show time to level", y, function() return db.showETA end, function(v) db.showETA = v; Render() end,
+        "Adds \"lvl 42m\" to the XP row: how long to your next level at your current XP per hour."); y = y - 24
+    y = y - 6
     Section("Window")
-    Checkbox(o, "Show per-hour rates", y, function() return db.perHour end, function(v) db.perHour = v; Render() end); y = y - 24
-    lockCheck = Checkbox(o, "Lock window position", y, function() return db.locked end, SetLocked); y = y - 24
+    Checkbox(o, "Show per-hour rates", y, function() return db.perHour end, function(v) db.perHour = v; Render() end,
+        "Adds rates like 87.0k/hr next to XP, coin and total."); y = y - 24
+    lockCheck = Checkbox(o, "Lock window position", y, function() return db.locked end, SetLocked,
+        "Stops the windows being dragged by accident. Same as the padlock in the title bar."); y = y - 24
     Checkbox(o, "Show minimap button", y, function() return db.minimap.show end, function(v)
         db.minimap.show = v
         if v then minimapBtn:Show() else minimapBtn:Hide() end
-    end); y = y - 30
+    end, "Left-click shows or hides the window, right-click opens settings, shift-click resets. /sst minimap brings it back."); y = y - 30
     Slider(o, "Size", y, 0.5, 2, 0.05, function() return db.scale end, function(v) db.scale = v; Layout() end, "%.2f"); y = y - 44
     Slider(o, "Background opacity", y, 0, 1, 0.05, function() return db.alpha end, function(v)
         db.alpha = v; bg:SetColorTexture(0.05, 0.05, 0.06, v)
+        if srcFrame then srcFrame.bg:SetColorTexture(0.05, 0.05, 0.06, v) end
     end, "%.2f"); y = y - 46
 
     local reset = CreateFrame("Button", nil, o, "UIPanelButtonTemplate")
@@ -537,11 +1334,56 @@ end
 -- events
 ------------------------------------------------------------------------
 local ev = CreateFrame("Frame")
-for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_XP_UPDATE", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY" }) do
+for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA",
+    "PLAYER_XP_UPDATE", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_COMBAT_XP_GAIN",
+    "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_FLAGS_CHANGED" }) do
     ev:RegisterEvent(e)
 end
 
-ev:SetScript("OnEvent", function(_, event, msg)
+-- The clock runs here rather than on the window, so it keeps counting while the window is hidden.
+local acc = 0
+ev:SetScript("OnUpdate", function(_, dt)
+    if not db then return end
+    local ses = db.session
+    if ses and not ses.paused then
+        ses.elapsed = ses.elapsed + dt
+        local run = db.run
+        if run and not run.outsideSince then run.elapsed = run.elapsed + dt end
+    end
+    acc = acc + dt
+    if acc >= 1 then
+        acc = 0
+        local run = db.run
+        if run and run.outsideSince and time() - run.outsideSince > RUN_GRACE then FinishRun() end
+        Render()
+    end
+end)
+
+local function OnLoot(msg)
+    local link, count = msg:match(LOOT_MULTI)
+    if not link then link = msg:match(LOOT_ONE); count = 1 end
+    if not link or not link:find("|Hitem:") then return end
+    count = tonumber(count) or 1
+    local _, _, quality, _, _, _, _, _, _, _, price = GetInfo(link)
+    local value = (price or 0) * count
+    local src = CurrentLootSource()
+    Each(function(t)
+        t.items = t.items + count
+        t.loot = t.loot + value
+        if quality then
+            AddTo(t.q, quality, value)
+            AddTo(t.qn, quality, count)
+        end
+        AddTo(t.src.loot, src, value)
+        if value > 0 then
+            table.insert(t.best, { link = link, v = value })
+            table.sort(t.best, function(a, b) return a.v > b.v end)
+            while #t.best > 3 do table.remove(t.best) end
+        end
+    end)
+end
+
+ev:SetScript("OnEvent", function(_, event, ...)
     if event == "PLAYER_LOGIN" then
         SimpleSessionTrackerDB = SimpleSessionTrackerDB or {}
         db = SimpleSessionTrackerDB
@@ -551,41 +1393,126 @@ ev:SetScript("OnEvent", function(_, event, msg)
             db.rows, db.perHour, db.scale, db.alpha = d.rows, d.perHour, d.scale, d.alpha
             db.demoSaved = nil
         end
-        -- The session only ends when you press reset. While logged out nothing counts,
-        -- so the timer is effectively paused and picks up where it left off.
+        -- The session only ends when you press reset (or log in, if that's turned on).
+        -- While logged out nothing counts, so the timer picks up where it left off.
         if db.session and db.session.coin then
-            s = db.session
+            Fill(db.session)
+            if db.run then Fill(db.run) end
+            for _, h in ipairs(db.history) do Fill(h) end
+            for _, p in ipairs(db.sessions) do Fill(p) end
+            if type(db.view) ~= "string" then db.view = "session" end
+            db.session.afkPaused = nil
             lastXP, lastMaxXP = UnitXP("player"), UnitXPMax("player")
+            s = db.session
         else
             NewSession()
         end
         BuildFrame()
         BuildMinimapButton()
+        if db.sources.show then SetSourcesShown(true) end
         print(TAG .. "loaded. " .. (db.hidden and "Window hidden: click the minimap button or type /sst show." or "/sst for commands."))
         return
     end
-    local t = db and db.session
-    if not t then return end
+    if not db or not db.session then return end
 
-    if event == "PLAYER_LOGOUT" then
+    if event == "PLAYER_ENTERING_WORLD" then
+        local isInitialLogin = ...
+        if isInitialLogin and db.resetOnLogin then
+            if db.run then FinishRun() end
+            ArchiveSession()
+            NewSession()
+            print(TAG .. "new session started (reset on login is on).")
+        end
+        if db.run and not db.recordDungeons then FinishRun() end
+        CheckZone()
+    elseif event == "ZONE_CHANGED_NEW_AREA" then
+        CheckZone()
+    elseif event == "PLAYER_LOGOUT" then
         db.lastSeen = time()
     elseif event == "PLAYER_XP_UPDATE" then
         local cur, max = UnitXP("player"), UnitXPMax("player")
-        if cur >= lastXP then t.xp = t.xp + (cur - lastXP)
-        else t.xp = t.xp + (lastMaxXP - lastXP) + cur end -- leveled up
+        local gain
+        if cur >= lastXP then gain = cur - lastXP
+        else gain = (lastMaxXP - lastXP) + cur end -- leveled up
         lastXP, lastMaxXP = cur, max
+        if gain > 0 then Each(function(t) t.xp = t.xp + gain end) end
+    elseif event == "CHAT_MSG_COMBAT_XP_GAIN" then
+        local mob, amount = (...):match(KILL_P)
+        amount = tonumber(amount)
+        if mob and amount then
+            Each(function(t)
+                t.kills = t.kills + 1
+                t.killXP = t.killXP + amount
+                AddTo(t.src.xp, mob, amount)
+                AddTo(t.src.kills, mob, 1)
+            end)
+        end
     elseif event == "CHAT_MSG_MONEY" then
         -- "You loot 1 Gold, 2 Silver" or "Your share of the loot is ...": only your own coin
-        t.coin = t.coin + CoinFromMessage(msg)
+        local msg = ...
+        local coin = CoinFromMessage(msg)
+        if coin > 0 then
+            local src = (msg:sub(1, #SPLIT_PREFIX) == SPLIT_PREFIX) and SRC_GROUP or CurrentLootSource()
+            Each(function(t)
+                t.coin = t.coin + coin
+                AddTo(t.src.coin, src, coin)
+            end)
+        end
     elseif event == "CHAT_MSG_LOOT" then
-        local link, count = msg:match(LOOT_MULTI)
-        if not link then link = msg:match(LOOT_ONE); count = 1 end
-        if not link or not link:find("|Hitem:") then return end
-        count = tonumber(count) or 1
-        t.items = t.items + count
-        t.loot = t.loot + (select(11, GetInfo(link)) or 0) * count
+        OnLoot((...))
+    elseif event == "LOOT_OPENED" then
+        FindLootSource()
+    elseif event == "LOOT_CLOSED" then
+        if lootSource then lootSourceTime = GetTime() end -- chat lines can arrive just after the window closes
+    elseif event == "PLAYER_TARGET_CHANGED" then
+        RememberUnit("target")
+    elseif event == "UPDATE_MOUSEOVER_UNIT" then
+        RememberUnit("mouseover")
+    elseif event == "PLAYER_FLAGS_CHANGED" then
+        if ... ~= "player" then return end
+        local ses = db.session
+        if UnitIsAFK("player") then
+            if db.afkPause and not ses.paused then
+                ses.paused, ses.afkPaused = true, true
+                print(TAG .. "paused while you're AFK.")
+            end
+        elseif ses.afkPaused then
+            ses.paused, ses.afkPaused = false, nil
+            print(TAG .. "welcome back: timer running again.")
+        end
+        Render()
     end
 end)
+
+------------------------------------------------------------------------
+-- /sst report: one line to chat
+------------------------------------------------------------------------
+local CHANNELS = { say = "SAY", party = "PARTY", raid = "RAID", guild = "GUILD", yell = "YELL" }
+
+local function ReportLine()
+    local total = s.coin + s.loot
+    local parts = {}
+    if s.xp > 0 then parts[#parts + 1] = Comma(s.xp) .. " XP (" .. Short(PerHour(s.xp)) .. "/hr)" end
+    parts[#parts + 1] = PlainMoney(total) .. " looted (" .. PlainMoney(PerHour(total)) .. "/hr)"
+    if s.kills > 0 then parts[#parts + 1] = Comma(s.kills) .. " kills" end
+    return SegmentName(db.view) .. " " .. Dur(s.elapsed) .. ": " .. table.concat(parts, ", ")
+end
+
+local function Report(where)
+    local chan = CHANNELS[where or ""]
+    if not chan then
+        if (IsInRaid and IsInRaid()) then chan = "RAID"
+        elseif (IsInGroup and IsInGroup()) or (GetNumPartyMembers and GetNumPartyMembers() > 0) then chan = "PARTY" end
+    end
+    local line = ReportLine()
+    if not chan then
+        print(TAG .. line)
+        print(TAG .. "not in a group, so it's only shown to you. Post it with /sst report say or /sst report guild.")
+        return
+    end
+    if chan == "GUILD" and not IsInGuild() then print(TAG .. "you're not in a guild."); return end
+    SendChatMessage(line, chan)
+end
 
 ------------------------------------------------------------------------
 -- slash commands
@@ -608,13 +1535,19 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         SetShown(true)
     elseif cmd == "options" or cmd == "config" or cmd == "settings" then
         ToggleOptions()
+    elseif cmd == "runs" or cmd == "history" then
+        SetShown(true); ToggleMenu()
+    elseif cmd == "sources" then
+        SetSourcesShown(not db.sources.show)
+    elseif cmd == "report" then
+        Report(arg)
     elseif cmd == "minimap" then
         db.minimap.show = not db.minimap.show
         if db.minimap.show then minimapBtn:Show() else minimapBtn:Hide() end
     elseif cmd == "scale" and tonumber(arg) then
         db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
     else
-        print(TAG .. "/sst reset | pause | lock | hide | show | options | minimap | scale <0.5-2>")
+        print(TAG .. "/sst reset | pause | lock | hide | show | options | runs | sources | report [say|party|raid|guild] | minimap | scale <0.5-2>")
     end
     Render()
 end

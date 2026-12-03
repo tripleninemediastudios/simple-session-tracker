@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Dungeon runs (setting, off by default): each dungeon or raid run is tracked on its own while the session keeps counting. Runs are saved when you leave (a corpse run keeps the run open for 10 minutes)
+- Session history: resetting keeps the old session. Click the window title to switch between the current session, past sessions and dungeon runs; hover one for a full summary
+- Sources: click the XP, Coin, Loot or Total row to list which mobs and sources it came from, or turn on the sources window for Details-style XP and gold bars
+- XP row: time to next level, and a "rested" tag while you have rested XP
+- Hover any row for details: XP per hour, kills and XP per kill, kills to level, quest vs kill XP, loot by quality, best drops
+- Hover explanations on every button and setting
+- Double-click the title to shrink the window to one line
+- Pause while AFK (setting, on by default)
+- Reset session on login (setting, off by default)
+- /sst report [say|party|raid|guild]: post a one-line summary to chat
+- Fixed: hiding the window stopped the timer
+
 ## 1.0.0
 
 First release.
