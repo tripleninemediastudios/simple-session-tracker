@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Graph: drag it from anywhere (the chart or the toolbar), not just the title bar
-
+- Graph: its own padlock in its title bar, separate from the main window's. Both start unlocked
 - Crafting: time spent making things with your professions (Create or Create All) is a new Crafting line in the Time breakdown, and a new optional Crafting row shows the time and how many you made per profession, per hour too. Hover it for what you made
 - Time on mount and camping: the Time row's breakdown now has Mounted, Sleeping bag and At a campfire lines
 - Eating & drinking time works again on WoW Forever (it now reads the Food, Drink and Refreshment buffs the new way)

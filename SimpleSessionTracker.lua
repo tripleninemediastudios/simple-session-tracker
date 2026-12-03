@@ -42,7 +42,8 @@ local DEFAULTS = {
     collapsed = false,
     sources = { show = false, mode = "xp" },
     days = {},
-    graph = { show = false, metric = "gold", perHour = false, offset = 0, group = "day", char = "me", style = "auto", running = false,
+    locked = false, -- both windows start unlocked; each has its own padlock
+    graph = { show = false, locked = false, metric = "gold", perHour = false, offset = 0, group = "day", char = "me", style = "auto", running = false,
         range = 14, view = "history", compare = "none", split = true, avg = true },
 }
 
@@ -1828,11 +1829,14 @@ local function SavePos(self)
 end
 
 -- let a child (title, row, bar) drag its window when unlocked
-local function Draggable(child, win)
+-- (isLocked: the window's own lock, for the graph; the main window's lock otherwise)
+local function Draggable(child, win, isLocked)
     child:EnableMouse(true)
     child:RegisterForDrag("LeftButton")
     child:SetScript("OnDragStart", function(self)
-        if not db.locked then self.dragging = true; win:StartMoving() end
+        local locked
+        if isLocked then locked = isLocked() else locked = db.locked end
+        if not locked then self.dragging = true; win:StartMoving() end
     end)
     child:SetScript("OnDragStop", function() SavePos(win) end)
 end
@@ -1862,9 +1866,9 @@ local function MakeLockIcon(b)
     b.lockParts = { body = body, left = left, right = right, all = parts }
 end
 
-local function RefreshLock()
-    if lockBtn and lockBtn.lockParts then
-        local p, locked = lockBtn.lockParts, db.locked
+function spend.PaintLock(b, locked)
+    if b and b.lockParts then
+        local p = b.lockParts
         -- locked: both legs sit on the body. unlocked: the right leg is taller and the left leg floats above the body.
         PixelSize(p.right, 1, locked and 4 or 6)
         p.left:ClearAllPoints()
@@ -1873,6 +1877,11 @@ local function RefreshLock()
         if locked then r, g, bl = 1, 0.25, 0.25 end -- locked: red
         for _, t in ipairs(p.all) do t:SetColorTexture(r, g, bl, 1) end
     end
+end
+
+local function RefreshLock()
+    spend.PaintLock(lockBtn, db.locked)
+    spend.PaintLock(spend.graphLock, db.graph and db.graph.locked)
     if lockCheck then lockCheck:SetChecked(db.locked) end
 end
 
@@ -2935,7 +2944,8 @@ function G.Build()
     f:SetResizable(true)
     if f.SetResizeBounds then f:SetResizeBounds(G.MINW, G.MINH, G.MAXW, G.MAXH)
     elseif f.SetMinResize then f:SetMinResize(G.MINW, G.MINH); f:SetMaxResize(G.MAXW, G.MAXH) end
-    Draggable(f, f)
+    G.Locked = function() return db.graph.locked end -- the graph has its own lock (padlock in its title bar)
+    Draggable(f, f, G.Locked)
     f:SetScript("OnHide", function() db.graph.show = false; f.pick:Hide() end)
     f.bg = f:CreateTexture(nil, "BACKGROUND")
     f.bg:SetAllPoints(); f.bg:SetColorTexture(0.05, 0.05, 0.06, math.max(db.alpha, 0.6))
@@ -2947,18 +2957,24 @@ function G.Build()
     title:SetPoint("TOPLEFT"); title:SetPoint("TOPRIGHT"); title:SetHeight(TITLE_H)
     local tbg = title:CreateTexture(nil, "ARTWORK")
     tbg:SetAllPoints(); tbg:SetColorTexture(0.12, 0.12, 0.14, 0.95)
-    Draggable(title, f)
+    Draggable(title, f, G.Locked)
     f.title = title:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     f.title:SetPoint("LEFT", 6, 0)
     f.info = title:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    f.info:SetPoint("RIGHT", -24, 0); f.info:SetJustifyH("RIGHT")
+    f.info:SetPoint("RIGHT", -44, 0); f.info:SetJustifyH("RIGHT")
     f.title:SetPoint("RIGHT", f.info, "LEFT", -8, 0); f.title:SetJustifyH("LEFT"); f.title:SetWordWrap(false)
     TitleButton(title, "X", { "Close", "Open it again from the title list, settings, or /sst days." }, function() SetGraphShown(false) end, -2)
+    spend.graphLock = TitleButton(title, nil, function()
+        if db.graph.locked then return "Graph locked", "Click to unlock, then drag the graph to move it or the corner to resize it. The main window has its own lock." end
+        return "Graph unlocked", "Drag it to move, or the corner to resize. Click to lock it in place. The main window has its own lock."
+    end, function() db.graph.locked = not db.graph.locked; RefreshLock() end, -22)
+    MakeLockIcon(spend.graphLock)
+    RefreshLock()
 
     -- toolbar
     f.tool = CreateFrame("Frame", nil, f)
     f.tool:SetPoint("TOPLEFT", 0, -(TITLE_H + 2)); f.tool:SetPoint("TOPRIGHT", 0, -(TITLE_H + 2))
-    Draggable(f.tool, f) -- the gaps between the toolbar buttons move the window too
+    Draggable(f.tool, f, G.Locked) -- the gaps between the toolbar buttons move the window too
     f.tool.buttons = {}
     local line = f.tool:CreateTexture(nil, "BACKGROUND")
     line:SetPoint("BOTTOMLEFT", 0, -3); line:SetPoint("BOTTOMRIGHT", 0, -3); line:SetHeight(1)
@@ -3057,7 +3073,7 @@ function G.Build()
     -- hover: a guide line and a marker on the nearest point; click a day to open it in the main window
     f.hover = CreateFrame("Frame", nil, f)
     f.hover:SetAllPoints(f.plot)
-    Draggable(f.hover, f) -- drag anywhere on the chart to move the window (a plain click still opens the day)
+    Draggable(f.hover, f, G.Locked) -- drag anywhere on the chart to move the window (a plain click still opens the day)
     f.guide = f.hover:CreateTexture(nil, "OVERLAY")
     f.guide:SetWidth(1); f.guide:SetColorTexture(1, 1, 1, 0.35)
     f.mark = f.hover:CreateTexture(nil, "OVERLAY")
@@ -3086,7 +3102,7 @@ function G.Build()
     grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
-    grip:SetScript("OnMouseDown", function() if not db.locked then f:StartSizing("BOTTOMRIGHT") end end)
+    grip:SetScript("OnMouseDown", function() if not db.graph.locked then f:StartSizing("BOTTOMRIGHT") end end)
     grip:SetScript("OnMouseUp", function()
         f:StopMovingOrSizing()
         db.graph.size = { math.floor(f:GetWidth() + 0.5), math.floor(f:GetHeight() + 0.5) }
