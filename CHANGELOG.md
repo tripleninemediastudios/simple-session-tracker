@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Graph window rebuilt: resize it from the bottom-right corner (size is remembered), numbers down the side with light gridlines, and a toolbar of labeled buttons under the title
+- Graph: pick the range (last 7, 14, 30 or 90 days, weeks or months, or all time)
+- Graph: dashed average line, plus your gold or XP per hour goal line when per hour is on (Avg / goal button)
+- Graph: "This session" view: XP, gold, net gold, kills and more minute by minute through the current session; with per hour on it shows your rate over the last 10 minutes
+- Graph: Compare draws a second line: the previous period, or another stat on its own scale (numbers on the right)
+- Graph: with All characters, Split shows one line per character (or stacked bars), colored by class, with a legend
+- Graph: hover anywhere on the plot for a guide line and a marker on the nearest point
+
 ## 1.2.0
 
 - The resume (play) button is now a solid triangle matching the pause button
