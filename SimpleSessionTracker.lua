@@ -22,6 +22,7 @@ local DEFAULTS = {
     rows = { time = true, xp = true, value = true, net = true,
         skills = false, gather = false, pvp = false, rep = false, exp = false, quests = false, combat = false },
     goals = { gold = 0, xp = 0 },
+    lootOpen = { coin = false, items = false },
     pvpShow = { hk = true, honor = true, kb = true, deaths = false, wl = false, rank = false },
     perHour = true, locked = false, hidden = false, scale = 1, alpha = 0.75,
     minimap = { show = true, angle = 220 },
@@ -158,6 +159,7 @@ local SEGMENT = {
     elapsed = 0, xp = 0, coin = 0, loot = 0, items = 0, kills = 0, killXP = 0,
     q = {}, qn = {}, best = {}, skills = {}, levels = 0, gather = {},
     hk = 0, honor = 0, kb = 0, deaths = 0, wins = 0, losses = 0, rep = {},
+    itemV = {}, itemN = {}, itemQ = {},
     inc = {}, exp = {}, quests = 0, questXP = 0, questGold = 0, combat = 0, fights = 0,
     src = { xp = {}, kills = {}, coin = {}, loot = {} },
 }
@@ -787,11 +789,25 @@ local function SubList()
     if db.collapsed or not k or not db.rows[k] or not s then return {} end
     if k == "xp" then return Top(s.src.xp, SUB_MAX, OtherXP(s)) end
     if k == "value" then
-        -- coin always first, then the vendor value of items by where they dropped
-        local list = Top(s.src.loot, SUB_MAX - 2)
-        for _, e in ipairs(list) do e.name = "   " .. e.name end -- item value by where it dropped, under the vendor line
-        table.insert(list, 1, { name = "|cff4dd959Vendor value|r  |cff999999(" .. s.items .. (s.items == 1 and " item)" or " items)") .. "|r", v = s.loot, pinned = true })
-        table.insert(list, 1, { name = "|cffffd100Gold looted|r", v = s.coin, pinned = true })
+        -- two parts, each opens on click: gold looted (by source) and vendor value (by item)
+        local open = db.lootOpen
+        local list = { { name = (open.coin and "- " or "+ ") .. "|cffffd100Gold looted|r", v = s.coin, header = "coin" } }
+        if open.coin then
+            for _, e in ipairs(Top(s.src.coin, SUB_MAX)) do e.name = "     " .. e.name; e.child = true; list[#list + 1] = e end
+        end
+        list[#list + 1] = { name = (open.items and "- " or "+ ") .. "|cff4dd959Vendor value|r  |cff999999("
+            .. s.items .. (s.items == 1 and " item)" or " items)") .. "|r", v = s.loot, header = "items" }
+        if open.items then
+            local items = {}
+            for name, n in pairs(s.itemN) do items[#items + 1] = { name = name, n = n, v = s.itemV[name] or 0 } end
+            table.sort(items, function(a, b) if a.v ~= b.v then return a.v > b.v end return a.n > b.n end)
+            for i = 1, math.min(#items, SUB_MAX) do
+                local it = items[i]
+                local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[s.itemQ[it.name] or 1]
+                local hex = c and c.hex or "|cffffffff"
+                list[#list + 1] = { name = "     " .. hex .. it.name .. "|r  |cff999999x" .. it.n .. "|r", v = it.v, child = true }
+            end
+        end
         return list
     end
     if k == "net" then
@@ -912,6 +928,7 @@ Render = function()
                 local sr, e = subRows[i], list[i + off]
                 if e then
                     sr.label:SetText(e.name)
+                    sr.entry = e
                     local pct = whole > 0 and string.format("  |cff999999%d%%|r", math.floor(e.v / whole * 100 + 0.5)) or ""
                     if e.skill then sr.value:SetText("+" .. e.v)
                     elseif e.rep then sr.value:SetText(Signed(e.v))
@@ -926,6 +943,7 @@ Render = function()
                     sr.fill:Show()
                 else
                     sr.label:SetText("|cff888888Nothing yet|r"); sr.value:SetText(""); sr.fill:Hide()
+                    sr.entry = nil
                 end
             end
         end
@@ -1307,6 +1325,14 @@ local function BuildFrame()
         sr.label:SetJustifyH("LEFT"); sr.label:SetWordWrap(false)
         sr.label:SetTextColor(0.85, 0.85, 0.85)
         Draggable(sr, frame)
+        sr:SetScript("OnMouseUp", function(self, button)
+            if self.dragging then self.dragging = nil; return end
+            local e = self.entry
+            if button == "LeftButton" and e and e.header then
+                db.lootOpen[e.header] = not db.lootOpen[e.header]
+                Render()
+            end
+        end)
         sr:EnableMouseWheel(true)
         sr:SetScript("OnMouseWheel", function(_, delta)
             subRows.offset = (subRows.offset or 0) - delta
@@ -2338,6 +2364,9 @@ local function OnLoot(msg)
             AddTo(t.qn, quality, count)
         end
         AddTo(t.src.loot, src, value)
+        AddTo(t.itemV, itemName, value)
+        AddTo(t.itemN, itemName, count)
+        if quality then t.itemQ[itemName] = quality end
         if prof then
             local g = t.gather[prof]
             if not g then g = { n = 0, v = 0, items = {} }; t.gather[prof] = g end
