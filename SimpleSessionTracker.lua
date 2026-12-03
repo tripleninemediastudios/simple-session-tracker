@@ -2267,7 +2267,7 @@ local function BuildOptions()
     end
     PvPOpt("Honorable kills", "hk", "Kills that gave honor (HK).")
     PvPOpt("Honor", "honor", "Estimated honor from kills and bonus honor. The final weekly honor can differ.")
-    PvPOpt("Killing blows", "kb", "Players you landed the killing blow on (KB).")
+    PvPOpt("Killing blows", "kb", "Players you landed the killing blow on in battlegrounds (KB), read from the scoreboard.")
     PvPOpt("Deaths", "deaths", "How many times you died (D).")
     PvPOpt("Battlegrounds won / lost", "wl", "Shown as wins-losses, e.g. 3-1.")
     PvPOpt("Rank", "rank", "Your current PvP rank. Hover the row for progress to the next one.")
@@ -2326,7 +2326,7 @@ for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "
     "PLAYER_XP_UPDATE", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_COMBAT_XP_GAIN",
     "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_FLAGS_CHANGED",
     "CHAT_MSG_SKILL", "PLAYER_LEVEL_UP", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_START",
-    "CHAT_MSG_COMBAT_HONOR_GAIN", "PLAYER_DEAD", "COMBAT_LOG_EVENT_UNFILTERED", "UPDATE_BATTLEFIELD_STATUS",
+    "CHAT_MSG_COMBAT_HONOR_GAIN", "PLAYER_DEAD", "UPDATE_BATTLEFIELD_SCORE", "UPDATE_BATTLEFIELD_STATUS",
     "CHAT_MSG_COMBAT_FACTION_CHANGE", "PLAYER_MONEY", "QUEST_TURNED_IN", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
     "MAIL_SHOW", "MAIL_CLOSED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "UPDATE_INVENTORY_DURABILITY",
@@ -2335,7 +2335,7 @@ for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "
 end
 
 -- The clock runs here rather than on the window, so it keeps counting while the window is hidden.
-local acc, syncAcc = 0, 0
+local acc, syncAcc, bgKB = 0, 0, nil
 ev:SetScript("OnUpdate", function(_, dt)
     if not db then return end
     local ses = db.session
@@ -2352,6 +2352,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         local run = db.run
         if run and run.outsideSince and time() - run.outsideSince > RUN_GRACE then FinishRun() end
         syncAcc = syncAcc + 1
+        if bgKB and syncAcc % 15 == 0 and RequestBattlefieldScoreData then RequestBattlefieldScoreData() end
         if syncAcc >= 60 then syncAcc = 0; SyncAccount(false) end
         Render()
     end
@@ -2392,7 +2393,7 @@ end
 -- diagnostics: when the game blocks something and blames this addon, keep a note of what and when
 local recentEvents = {}
 ev:SetScript("OnEvent", function(_, event, ...)
-    if event ~= "COMBAT_LOG_EVENT_UNFILTERED" then
+    if event ~= "UPDATE_BATTLEFIELD_SCORE" then
         table.insert(recentEvents, 1, date("%H:%M:%S") .. " " .. event)
         recentEvents[13] = nil
     end
@@ -2470,6 +2471,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
         end
         if db.run and not (db.run.pvp and db.recordPvP or not db.run.pvp and db.recordDungeons) then FinishRun() end
         CheckZone()
+        local _, kind = IsInInstance()
+        bgKB = (kind == "pvp") and 0 or nil -- a new battleground starts at 0 killing blows
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         CheckZone()
     elseif event == "PLAYER_LOGOUT" then
@@ -2517,12 +2520,21 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
         local unit, _, spellID = ...
         if unit == "player" then NoteGatherCast(spellID) end
-    elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
-        -- only killing blows on players; everything else returns straight away
-        if not CombatLogGetCurrentEventInfo then return end
-        local _, sub, _, srcGUID, _, _, _, dstGUID = CombatLogGetCurrentEventInfo()
-        if sub == "PARTY_KILL" and srcGUID == UnitGUID("player") and dstGUID and dstGUID:sub(1, 6) == "Player" then
-            Each(function(t) t.kb = t.kb + 1 end)
+    elseif event == "UPDATE_BATTLEFIELD_SCORE" then
+        -- killing blows come from the battleground scoreboard (this client doesn't let addons read the combat log)
+        if not (GetNumBattlefieldScores and GetBattlefieldScore) then return end
+        local me = UnitName("player")
+        for i = 1, GetNumBattlefieldScores() do
+            local name, kb = GetBattlefieldScore(i)
+            if name and (name == me or name:match("^([^-]+)") == me) then
+                kb = tonumber(kb) or 0
+                if bgKB and kb > bgKB then
+                    local d = kb - bgKB
+                    Each(function(t) t.kb = t.kb + d end)
+                end
+                bgKB = kb
+                break
+            end
         end
     elseif event == "CHAT_MSG_COMBAT_HONOR_GAIN" then
         local msg = ...
