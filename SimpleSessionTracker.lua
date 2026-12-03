@@ -260,6 +260,11 @@ local function CopyTable(t)
     return c
 end
 
+local function RefreshOptions()
+    -- the settings window reads its values when shown, so re-show it after a demo changes them
+    if options and options:IsShown() then options:Hide(); options:Show() end
+end
+
 local function DemoOff()
     local saved = db.demoSaved
     if saved then
@@ -268,6 +273,7 @@ local function DemoOff()
     end
     s = db.session
     Layout()
+    RefreshOptions()
 end
 
 local function Demo(n)
@@ -279,6 +285,7 @@ local function Demo(n)
     s = CopyTable(d.s); s.paused = false; s.demo = true
     db.rows, db.perHour, db.scale, db.alpha = CopyTable(d.view.rows), d.view.perHour, d.view.scale, d.view.alpha
     Layout()
+    RefreshOptions()
     print(TAG .. "demo " .. n .. " (sample numbers). /sst demo off to go back.")
 end
 
