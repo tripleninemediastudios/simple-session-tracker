@@ -356,6 +356,19 @@ local function Eating()
     return false
 end
 
+-- your buff number i: name and spell ID (newer clients dropped UnitBuff for C_UnitAuras)
+local function BuffAt(i)
+    if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
+        local a = C_UnitAuras.GetBuffDataByIndex("player", i)
+        if a then return a.name, a.spellId end
+        return nil
+    end
+    if UnitBuff then
+        local name, _, _, _, _, _, _, _, _, id = UnitBuff("player", i)
+        return name, id
+    end
+end
+
 local function Activity()
     if UnitIsDeadOrGhost("player") then return "dead" end
     if UnitOnTaxi and UnitOnTaxi("player") then return "flight" end
@@ -365,7 +378,7 @@ local function Activity()
     -- WoW Forever camping: the sleeping bag gives a "Resting" buff, the campfire "Welcoming Campfire"
     local fire
     for i = 1, 40 do
-        local name = UnitBuff("player", i)
+        local name = BuffAt(i)
         if not name then break end
         local n = name:lower()
         if n == "resting" then return "sleep" end
@@ -4223,7 +4236,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     if cmd == "auras" then -- lists your buffs with their spell IDs (used to add new things to track)
         print(TAG .. "your buffs" .. (IsResting() and " (resting)" or "") .. ":")
         for i = 1, 40 do
-            local name, _, _, _, _, _, _, _, _, id = UnitBuff("player", i)
+            local name, id = BuffAt(i)
             if not name then break end
             print("  " .. name .. "  |cff999999" .. tostring(id) .. "|r")
         end
