@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
 - Net gold opens into two parts like Loot value: Gained (income by source) and Spent (expenses by type), each clickable
 - Time row opens on click: how the time was spent, each with time and % of the session: In combat (fights), Dead (deaths), Flight paths, Eating & drinking, In town / inn, Out and about
