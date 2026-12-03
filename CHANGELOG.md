@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Dungeon runs (setting, off by default): each dungeon or raid run is tracked on its own while the session keeps counting. The window switches to the run (titled with the dungeon name) while you are inside, and back to the session when you leave. Runs are saved when you leave (a corpse run keeps the run open for 10 minutes)
+- Dungeon runs (setting, on by default): each dungeon or raid run is tracked on its own while the session keeps counting. The window switches to the run (titled with the dungeon name) while you are inside, and back to the session when you leave. Runs are saved when you leave (a corpse run keeps the run open for 10 minutes)
 - Session history: resetting keeps the old session. Click the window title to switch between the current session, past sessions and dungeon runs; hover one for a full summary
 - Sources: click the XP, Coin, Loot or Total row to list which mobs and sources it came from, or turn on the sources window for Details-style XP and gold bars
 - XP row: time to next level, and a "rested" tag while you have rested XP
@@ -16,7 +16,7 @@
 - Gathering row (off by default): what you got from mining, herbalism, skinning and fishing, with counts per item and vendor value
 - Daily stats: every day is recorded on its own and kept. A Daily graph window shows 14 days at a time (page back with < >) of XP, gold or time played (optionally per hour); hover a bar for that day, click it to show the day in the main window
 - PvP row (off by default): choose any of honorable kills, estimated honor, killing blows, deaths, wins-losses and rank; the hover shows them all
-- Record battlegrounds (setting, off by default): each battleground or arena is tracked and saved like a dungeon run, with win or loss
+- Record battlegrounds (setting, on by default): each battleground or arena is tracked and saved like a dungeon run, with win or loss
 - Reputation row (off by default): reputation gained per faction, with current standing on hover
 - All history is kept (runs, past sessions, days); the title list shows 15 at a time with older/newer links
 - Settings window is now two columns: rows and window on the left, tracking, PvP and reputation on the right

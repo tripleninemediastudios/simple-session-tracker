@@ -23,8 +23,8 @@ local DEFAULTS = {
     perHour = true, locked = false, hidden = false, scale = 1, alpha = 0.75,
     minimap = { show = true, angle = 220 },
     resetOnLogin = false,
-    recordDungeons = false,
-    recordPvP = false,
+    recordDungeons = true,
+    recordPvP = true,
     history = {},
     sessions = {},
     view = "session",
@@ -1913,6 +1913,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
         SimpleSessionTrackerDB = SimpleSessionTrackerDB or {}
         db = SimpleSessionTrackerDB
         ApplyDefaults(db, DEFAULTS)
+        if (db.defaultsVersion or 0) < 2 then -- run recording became on by default
+            db.recordDungeons, db.recordPvP = true, true
+            db.defaultsVersion = 2
+        end
         if db.demoSaved then -- settings left over from a pre-release test build
             local d = db.demoSaved
             db.rows, db.perHour, db.scale, db.alpha = d.rows, d.perHour, d.scale, d.alpha
