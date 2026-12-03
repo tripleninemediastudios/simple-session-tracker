@@ -12,6 +12,8 @@
 - Pause while AFK (setting, on by default)
 - Reset session on login (setting, off by default)
 - /sst report [say|party|raid|guild]: post a one-line summary to chat
+- Skill-ups row (off by default): skill points gained in each profession and weapon skill (Engineering 210 > 225 = +15); levels gained show in the XP hover
+- Gathering row (off by default): what you got from mining, herbalism, skinning and fishing, with counts per item and vendor value
 - Fixed: hiding the window stopped the timer
 
 ## 1.0.0

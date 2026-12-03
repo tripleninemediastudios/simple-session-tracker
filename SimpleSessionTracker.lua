@@ -19,7 +19,7 @@ local SRC_ITEM = "Opened containers"
 local SRC_OTHER = "Other"
 
 local DEFAULTS = {
-    rows = { time = true, xp = true, coin = true, loot = true, total = true },
+    rows = { time = true, xp = true, coin = true, loot = true, total = true, skills = false, gather = false },
     perHour = true, locked = false, hidden = false, scale = 1, alpha = 0.75,
     minimap = { show = true, angle = 220 },
     resetOnLogin = false,
@@ -100,6 +100,8 @@ end
 local LOOT_MULTI = Pattern(LOOT_ITEM_SELF_MULTIPLE or "You receive loot: %sx%d.")
 local LOOT_ONE = Pattern(LOOT_ITEM_SELF or "You receive loot: %s.")
 -- "Boar dies, you gain 45 experience." (a rested bonus may follow, so only the start is matched)
+-- "Your skill in Engineering has increased to 215."
+local SKILL_P = Pattern(SKILL_RANK_UP or "Your skill in %s has increased to %d.")
 local KILL_P = Pattern(((COMBATLOG_XPGAIN_FIRSTPERSON or "%s dies, you gain %d experience."):match("^(.-%%d)")) or "%s dies, you gain %d", true)
 local SPLIT_PREFIX = (LOOT_MONEY_SPLIT or "Your share of the loot is %s."):match("^(.-)%%s") or "Your share of the loot is"
 
@@ -136,7 +138,7 @@ end
 
 local SEGMENT = {
     elapsed = 0, xp = 0, coin = 0, loot = 0, items = 0, kills = 0, killXP = 0,
-    q = {}, qn = {}, best = {},
+    q = {}, qn = {}, best = {}, skills = {}, levels = 0, gather = {},
     src = { xp = {}, kills = {}, coin = {}, loot = {} },
 }
 
@@ -201,6 +203,22 @@ local function MaxLevel()
     return (GetMaxPlayerLevel and GetMaxPlayerLevel()) or MAX_PLAYER_LEVEL or 60
 end
 
+-- skill-ups: name -> { from, to }
+local function SkillTotal(seg)
+    local total, n = 0, 0
+    for _, v in pairs(seg.skills) do total = total + (v.to - v.from); n = n + 1 end
+    return total, n
+end
+
+local function SkillList(seg)
+    local list = {}
+    for name, v in pairs(seg.skills) do
+        list[#list + 1] = { name = name .. "  |cff999999" .. v.from .. " > " .. v.to .. "|r", v = v.to - v.from, skill = true }
+    end
+    table.sort(list, function(a, b) return a.v > b.v end)
+    return list
+end
+
 local function PlainMoney(c)
     c = math.floor(math.max(0, c) + 0.5)
     local g, sv, cp = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
@@ -213,6 +231,7 @@ end
 -- where loot comes from (mob name, chest/node, container), remembered for a few seconds
 ------------------------------------------------------------------------
 local guidNames, guidCount = {}, 0
+local lootGather -- the gathering profession behind the open loot window, if any
 local lootSource, lootSourceTime = nil, 0
 
 local function RememberUnit(unit)
@@ -233,8 +252,36 @@ local function SourceFromGUID(guid)
     return nil
 end
 
+-- gathering: a Mining / Herb Gathering / Skinning / Fishing cast just before the loot window
+local GATHER_SPELLS = { 2575, 2366, 8613, 7620 } -- names are read from the game, so any language works
+local gatherNames, gatherProf, gatherTime = nil, nil, 0
+
+local function GatherName(spellID)
+    if not gatherNames then
+        gatherNames = {}
+        for _, id in ipairs(GATHER_SPELLS) do
+            local n = GetSpellInfo(id)
+            if n then gatherNames[n] = n end
+        end
+    end
+    local n = spellID and GetSpellInfo(spellID)
+    return n and gatherNames[n]
+end
+
+local function NoteGatherCast(spellID)
+    local prof = GatherName(spellID)
+    if prof then gatherProf, gatherTime = prof, GetTime() end
+end
+
 local function FindLootSource()
     local src
+    -- fishing loot can come up to ~25 s after the cast, the others right after
+    if gatherProf and GetTime() - gatherTime < 25 then
+        lootSource, lootSourceTime, lootGather = gatherProf, GetTime(), gatherProf
+        gatherProf = nil
+        return
+    end
+    lootGather = nil
     if GetLootSourceInfo and GetNumLootItems then
         for slot = 1, GetNumLootItems() do
             src = SourceFromGUID((GetLootSourceInfo(slot)))
@@ -246,8 +293,26 @@ local function FindLootSource()
 end
 
 local function CurrentLootSource()
-    if lootSource and GetTime() - lootSourceTime < 3 then return lootSource end
-    return SRC_OTHER
+    if lootSource and GetTime() - lootSourceTime < 3 then return lootSource, lootGather end
+    return SRC_OTHER, nil
+end
+
+local function GatherTotals(seg)
+    local n, v = 0, 0
+    for _, g in pairs(seg.gather) do n = n + g.n; v = v + g.v end
+    return n, v
+end
+
+-- gathered items, most first: { name = "Thorium Ore", v = 18 }
+local function GatherItems(seg, prof)
+    local list = {}
+    for p, g in pairs(seg.gather) do
+        if not prof or p == prof then
+            for item, c in pairs(g.items) do list[#list + 1] = { name = item, v = c, gathered = true } end
+        end
+    end
+    table.sort(list, function(a, b) return a.v > b.v end)
+    return list
 end
 
 ------------------------------------------------------------------------
@@ -307,6 +372,17 @@ local function SegmentTip(seg)
     TipLine("Loot (vendor)", Money(seg.loot) .. "  |cff999999(" .. seg.items .. ")|r")
     TipLine("Total", Money(seg.coin + seg.loot) .. "  |cff999999" .. Money(PerHourOf(seg, seg.coin + seg.loot), true) .. "/hr|r")
     TipLine("Kills", Comma(seg.kills))
+    if (seg.levels or 0) > 0 then TipLine("Levels gained", seg.levels) end
+    local sk = SkillList(seg)
+    local gn, gv = GatherTotals(seg)
+    if gn > 0 then
+        GameTooltip:AddLine(" "); GameTooltip:AddLine("Gathering", 0.3, 0.8, 0.75)
+        for prof, g in pairs(seg.gather) do TipLine(prof, g.n .. " items  " .. Money(g.v)) end
+    end
+    if #sk > 0 then
+        GameTooltip:AddLine(" "); GameTooltip:AddLine("Skill-ups", 0.95, 0.55, 0.25)
+        for _, e in ipairs(sk) do TipLine(e.name, "+" .. e.v) end
+    end
     local xpTop = Top(seg.src.xp, 3)
     if #xpTop > 0 then
         GameTooltip:AddLine(" "); GameTooltip:AddLine("Most XP", 0.62, 0.45, 1)
@@ -356,6 +432,7 @@ local function RowTip(r)
             local rested = GetXPExhaustion and GetXPExhaustion()
             if rested and rested > 0 then TipLine("Rested XP", Comma(rested)) end
         end
+        if (s.levels or 0) > 0 then TipLine("Levels gained", s.levels) end
     elseif k == "coin" then
         TipTitle("Coin looted", "Coin you looted yourself, including your share of group loot. Quest rewards, vendor sales, the auction house and mail don't count.")
         TipLine("Per hour", Money(PerHour(s.coin)))
@@ -374,6 +451,22 @@ local function RowTip(r)
             GameTooltip:AddLine(" "); GameTooltip:AddLine("Best drops", 1, 0.82, 0)
             for _, b in ipairs(s.best) do TipLine(b.link, Money(b.v)) end
         end
+    elseif k == "gather" then
+        TipTitle("Gathering", "What you got from mining, herbalism, skinning and fishing. The value is what it sells for at a vendor; the number in brackets is how many items.")
+        local any = false
+        for prof, g in pairs(s.gather) do
+            any = true
+            GameTooltip:AddLine(" ")
+            GameTooltip:AddDoubleLine(prof, g.n .. " items  " .. Money(g.v), 0.3, 0.8, 0.75, 1, 1, 1)
+            local list = GatherItems(s, prof)
+            for i = 1, math.min(5, #list) do TipLine("  " .. list[i].name, "x" .. list[i].v) end
+        end
+        if not any then GameTooltip:AddLine("Nothing gathered yet.", 0.6, 0.6, 0.6) end
+    elseif k == "skills" then
+        TipTitle("Skill-ups", "Skill points gained in professions, weapon skills and the like (Engineering 210 > 225 counts as +15).")
+        local sk = SkillList(s)
+        if #sk == 0 then GameTooltip:AddLine("None yet.", 0.6, 0.6, 0.6) end
+        for _, e in ipairs(sk) do TipLine(e.name, "+" .. e.v) end
     elseif k == "total" then
         TipTitle("Total", "Coin looted plus the vendor value of your loot. Auction house prices aren't included.")
         TipLine("Per hour", Money(PerHour(s.coin + s.loot)))
@@ -395,6 +488,8 @@ local ROWS = {
     { key = "coin",  label = "Coin looted",   color = { 1.00, 0.82, 0.00 } },
     { key = "loot",  label = "Loot (vendor)", color = { 0.30, 0.85, 0.35 } },
     { key = "total", label = "Total",         color = { 0.90, 0.90, 0.90 } },
+    { key = "skills", label = "Skill-ups",    color = { 0.95, 0.55, 0.25 } },
+    { key = "gather", label = "Gathering",    color = { 0.30, 0.80, 0.75 } },
 }
 
 local function Rate(text)
@@ -412,6 +507,16 @@ local function SubList()
     if k == "coin" then return Top(s.src.coin, SUB_ROWS) end
     if k == "loot" then return Top(s.src.loot, SUB_ROWS) end
     if k == "total" then return Top(GoldBySource(s), SUB_ROWS) end
+    if k == "gather" then
+        local list = GatherItems(s)
+        for i = #list, SUB_ROWS + 1, -1 do list[i] = nil end
+        return list
+    end
+    if k == "skills" then
+        local list = SkillList(s)
+        for i = #list, SUB_ROWS + 1, -1 do list[i] = nil end
+        return list
+    end
     return {}
 end
 
@@ -444,6 +549,16 @@ Render = function()
                 coin  = Money(s.coin) .. Rate(Money(PerHour(s.coin), true)),
                 loot  = Money(s.loot) .. "  |cff999999(" .. s.items .. ")|r",
                 total = Money(total) .. Rate(Money(PerHour(total), true)),
+                gather = (function()
+                    local n, gv = GatherTotals(s)
+                    if n == 0 then return "|cff888888none yet|r" end
+                    return Money(gv, true) .. "  |cff999999(" .. n .. ")|r"
+                end)(),
+                skills = (function()
+                    local g, n = SkillTotal(s)
+                    if n == 0 then return "|cff888888none yet|r" end
+                    return "+" .. g .. "  |cff999999(" .. n .. (n == 1 and " skill)" or " skills)") .. "|r"
+                end)(),
             }
             local rested = IsLive() and GetXPExhaustion and (GetXPExhaustion() or 0) > 0
             for _, r in ipairs(rows) do
@@ -454,16 +569,19 @@ Render = function()
             local list = SubList()
             local want = db.expanded and db.rows[db.expanded] and math.max(1, #list) or 0
             if want ~= laidOutSubs then Layout(); return end
-            local money = db.expanded ~= "xp"
+            local money = db.expanded ~= "xp" and db.expanded ~= "skills" and db.expanded ~= "gather"
             local whole = (db.expanded == "xp" and s.xp) or (db.expanded == "coin" and s.coin)
-                or (db.expanded == "loot" and s.loot) or total
+                or (db.expanded == "loot" and s.loot) or (db.expanded == "skills" and SkillTotal(s))
+                or (db.expanded == "gather" and GatherTotals(s)) or total
             local top = list[1] and list[1].v or 0
             for i = 1, laidOutSubs do
                 local sr, e = subRows[i], list[i]
                 if e then
                     sr.label:SetText(e.name)
                     local pct = whole > 0 and string.format("  |cff999999%d%%|r", math.floor(e.v / whole * 100 + 0.5)) or ""
-                    sr.value:SetText((money and Money(e.v, true) or Short(e.v)) .. pct)
+                    if e.skill then sr.value:SetText("+" .. e.v)
+                    elseif e.gathered then sr.value:SetText("x" .. e.v .. pct)
+                    else sr.value:SetText((money and Money(e.v, true) or Short(e.v)) .. pct) end
                     sr.fill:SetWidth(math.max(1, (sr:GetWidth() or 200) * (top > 0 and e.v / top or 0)))
                     sr.fill:Show()
                 else
@@ -1338,7 +1456,8 @@ end
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA",
     "PLAYER_XP_UPDATE", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_COMBAT_XP_GAIN",
-    "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_FLAGS_CHANGED" }) do
+    "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_FLAGS_CHANGED",
+    "CHAT_MSG_SKILL", "PLAYER_LEVEL_UP", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_START" }) do
     ev:RegisterEvent(e)
 end
 
@@ -1366,9 +1485,10 @@ local function OnLoot(msg)
     if not link then link = msg:match(LOOT_ONE); count = 1 end
     if not link or not link:find("|Hitem:") then return end
     count = tonumber(count) or 1
-    local _, _, quality, _, _, _, _, _, _, _, price = GetInfo(link)
+    local itemName, _, quality, _, _, _, _, _, _, _, price = GetInfo(link)
     local value = (price or 0) * count
-    local src = CurrentLootSource()
+    local src, prof = CurrentLootSource()
+    itemName = itemName or link:match("%[(.-)%]") or link
     Each(function(t)
         t.items = t.items + count
         t.loot = t.loot + value
@@ -1377,6 +1497,13 @@ local function OnLoot(msg)
             AddTo(t.qn, quality, count)
         end
         AddTo(t.src.loot, src, value)
+        if prof then
+            local g = t.gather[prof]
+            if not g then g = { n = 0, v = 0, items = {} }; t.gather[prof] = g end
+            g.n = g.n + count
+            g.v = g.v + value
+            AddTo(g.items, itemName, count)
+        end
         if value > 0 then
             table.insert(t.best, { link = link, v = value })
             table.sort(t.best, function(a, b) return a.v > b.v end)
@@ -1470,6 +1597,20 @@ ev:SetScript("OnEvent", function(_, event, ...)
         RememberUnit("target")
     elseif event == "UPDATE_MOUSEOVER_UNIT" then
         RememberUnit("mouseover")
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
+        local unit, _, spellID = ...
+        if unit == "player" then NoteGatherCast(spellID) end
+    elseif event == "CHAT_MSG_SKILL" then
+        local name, rank = (...):match(SKILL_P)
+        rank = tonumber(rank)
+        if name and rank then
+            Each(function(t)
+                local e = t.skills[name]
+                if e then e.to = math.max(e.to, rank) else t.skills[name] = { from = rank - 1, to = rank } end
+            end)
+        end
+    elseif event == "PLAYER_LEVEL_UP" then
+        Each(function(t) t.levels = (t.levels or 0) + 1 end)
     elseif event == "PLAYER_FLAGS_CHANGED" then
         if ... ~= "player" then return end
         local ses = db.session
