@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.0
 
 - Graph window rebuilt: resize it from the bottom-right corner (size is remembered), numbers down the side with light gridlines
 - Graph: pick the range (last 7, 14, 30 or 90 days, weeks or months, or all time)
