@@ -4210,7 +4210,14 @@ SLASH_SIMPLESESSIONTRACKER2 = "/simplesessiontracker"
 SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     if not db then return end
     local cmd, arg = (input or ""):lower():match("^(%S*)%s*(.-)$")
-    if cmd == "week" or cmd == "weekly" then
+    if cmd == "auras" then -- lists your buffs with their spell IDs (used to add new things to track)
+        print(TAG .. "your buffs" .. (IsResting() and " (resting)" or "") .. ":")
+        for i = 1, 40 do
+            local name, _, _, _, _, _, _, _, _, id = UnitBuff("player", i)
+            if not name then break end
+            print("  " .. name .. "  |cff999999" .. tostring(id) .. "|r")
+        end
+    elseif cmd == "week" or cmd == "weekly" then
         spend.WeeklyRecap(true)
     elseif cmd == "defaults" then
         RestoreDefaults(); print(TAG .. "settings restored to the defaults.")
