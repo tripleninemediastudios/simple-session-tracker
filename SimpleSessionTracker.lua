@@ -431,7 +431,8 @@ Render = function()
             if db.collapsed then
                 titleText:SetText(Clock(s.elapsed) .. (paused and " |cffff5555II|r" or "") .. "   " .. Money(total, true)
                     .. (v ~= "session" and ("  |cff888888" .. SegmentName(v) .. "|r") or ""))
-            elseif v == "session" then titleText:SetText("Session")
+            elseif v == "session" then
+                titleText:SetText(db.run and not db.run.outsideSince and ("Session  |cff66ccff(" .. db.run.name .. ")|r") or "Session")
             elseif v == "run" then titleText:SetText("|cff66ccff" .. s.name .. "|r")
             else titleText:SetText("|cffbbbbbb" .. SegmentName(v) .. "  " .. Dur(s.elapsed) .. "|r") end
         end
@@ -1098,7 +1099,7 @@ FinishRun = function()
         print(TAG .. "saved dungeon run: " .. run.name .. " (" .. Dur(run.elapsed) .. "). Click the window title to see it.")
     end
     if db.view == "run" then
-        db.view = saved and "h:1" or "session"
+        db.view = "session" -- back to the whole session; the run is in the list
     elseif saved then
         ShiftView("h")
     end
@@ -1117,7 +1118,8 @@ local function CheckZone()
             if run then FinishRun() end
             db.run = NewSegment(name or "Dungeon")
             db.run.id = id
-            print(TAG .. "recording dungeon run: " .. db.run.name)
+            print(TAG .. "recording dungeon run: " .. db.run.name .. ". Your whole session keeps counting too.")
+            if db.view == "session" then db.view = "run" end -- show the run while you're in it
         end
     elseif run and not run.outsideSince then
         if UnitIsDeadOrGhost("player") then

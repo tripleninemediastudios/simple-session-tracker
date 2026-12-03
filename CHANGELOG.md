@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Dungeon runs (setting, off by default): each dungeon or raid run is tracked on its own while the session keeps counting. Runs are saved when you leave (a corpse run keeps the run open for 10 minutes)
+- Dungeon runs (setting, off by default): each dungeon or raid run is tracked on its own while the session keeps counting. The window switches to the run (titled with the dungeon name) while you are inside, and back to the session when you leave. Runs are saved when you leave (a corpse run keeps the run open for 10 minutes)
 - Session history: resetting keeps the old session. Click the window title to switch between the current session, past sessions and dungeon runs; hover one for a full summary
 - Sources: click the XP, Coin, Loot or Total row to list which mobs and sources it came from, or turn on the sources window for Details-style XP and gold bars
 - XP row: time to next level, and a "rested" tag while you have rested XP
