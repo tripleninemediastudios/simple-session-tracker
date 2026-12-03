@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 - Graph: drag it from anywhere (the chart or the toolbar), not just the title bar
 - Graph: its own padlock in its title bar, separate from the main window's. Both start unlocked
