@@ -2566,7 +2566,8 @@ function G.Build()
     local size = db.graph.size
     f:SetSize(size and size[1] or G.W, size and size[2] or G.H)
     f:SetScale(db.scale)
-    f:SetFrameStrata("MEDIUM")
+    f:SetFrameStrata("HIGH")
+    f:SetToplevel(true)
     f:SetClampedToScreen(true)
     f:SetMovable(true)
     f:SetResizable(true)
@@ -3088,7 +3089,7 @@ SetGraphShown = function(show)
     if show then
         if not graphFrame then G.Build() end
         db.graph.show = true
-        graphFrame:Show(); RenderGraph(true)
+        graphFrame:Show(); graphFrame:Raise(); RenderGraph(true)
     elseif graphFrame then
         graphFrame:Hide()
     end
@@ -3219,7 +3220,8 @@ local function BuildOptions()
     options = o
     o:SetSize(540, 400)
     o:SetPoint("CENTER")
-    o:SetFrameStrata("DIALOG")
+    o:SetFrameStrata("HIGH") -- same layer as the graph: whichever you click or open last is on top
+    o:SetToplevel(true)
     o:SetClampedToScreen(true)
     o:SetMovable(true)
     o:EnableMouse(true)
@@ -3395,7 +3397,7 @@ end
 
 ToggleOptions = function()
     if not options then BuildOptions() end
-    if options:IsShown() then options:Hide() else options:Show() end
+    if options:IsShown() then options:Hide() else options:Show(); options:Raise() end
 end
 end -- settings window
 
