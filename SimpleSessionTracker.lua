@@ -1565,7 +1565,7 @@ Render = function()
         if not db.collapsed then
             local eta = TimeToLevel()
             local v = {
-                time  = spend.FlightText() .. Clock(s.elapsed) .. mark,
+                time  = Clock(s.elapsed) .. mark,
                 xp    = Comma(s.xp) .. GoalRate(Short(PerHour(s.xp)), PerHour(s.xp), db.goals.xp) .. (eta and ("  |cff999999lvl " .. Dur(eta) .. "|r") or ""),
                 value = Money(total) .. GoalRate(Money(PerHour(total), true), PerHour(total), db.goals.gold * 10000),
                 net = (function()
@@ -1622,9 +1622,10 @@ Render = function()
             for _, r in ipairs(rows) do
                 r.value:SetText(v[r.key])
                 if r.key == "xp" then r.label:SetText(rested and "XP |cff4da6ffrested|r" or "XP") end
-                if r.key == "time" then spend.FlightRow(r) end
             end
 
+            if (db.rows.time and spend.FlightNow() ~= nil or false) ~= (spend.flightLaid or false) then Layout(); return end
+            spend.FlightRow()
             local list = SubList()
             local want = db.expanded and db.rows[db.expanded] and math.max(1, math.min(#list, SUB_ROWS)) or 0
             if want ~= laidOutSubs then Layout(); return end
@@ -1743,6 +1744,8 @@ Layout = function()
     local y = TITLE_H + 1
     local subs = (db.expanded and db.rows[db.expanded]) and math.max(1, math.min(#SubList(), SUB_ROWS)) or 0
     laidOutSubs = 0
+    spend.flightLaid = false
+    if spend.flightRow then spend.flightRow:Hide() end
     for _, sr in ipairs(subRows) do sr:Hide() end
     if subRows.thumb then subRows.thumb:Hide() end
     if db.collapsed then
@@ -1756,6 +1759,16 @@ Layout = function()
                 r:SetPoint("TOPRIGHT", -1, -y)
                 r:Show()
                 y = y + ROW_H + 1
+                if r.key == "time" and spend.FlightNow() then
+                    -- on a flight path: its own bar right under the Time row
+                    local fr = spend.FlightRowFrame()
+                    fr:ClearAllPoints()
+                    fr:SetPoint("TOPLEFT", 10, -y)
+                    fr:SetPoint("TOPRIGHT", -1, -y)
+                    fr:Show()
+                    spend.flightLaid = true
+                    y = y + SUB_H + 1
+                end
                 if r.key == db.expanded then
                     for i = 1, subs do
                         local sr = subRows[i]
@@ -3690,7 +3703,7 @@ local function BuildOptions()
         db.flightTimer = v
         if not v and spend.flightBar then spend.flightBar:Hide() end
         Render()
-    end, "While you're on a flight path, the Time row shows where you're going and the time left, with a thin progress line under it. Each route is learned the first time you fly it (for all your characters).")
+    end, "While you're on a flight path, a bar under the Time row shows where you're going and the time left. Each route is learned the first time you fly it (for all your characters).")
     Box("Flight timer: separate bar too", function() return db.flightBar end, function(v)
         db.flightBar = v
         if not v and spend.flightBar then spend.flightBar:Hide() end
@@ -3890,27 +3903,48 @@ function spend.FlightNow()
     if not (f and not f.unknown and db.flightTimer and db.view == "session") then return nil end
     return f, GetTime() - f.start
 end
-function spend.FlightText()
+function spend.FlightRowFrame()
+    if spend.flightRow then return spend.flightRow end
+    local fr = CreateFrame("Frame", nil, frame)
+    fr:SetHeight(SUB_H)
+    local bg = fr:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(); bg:SetColorTexture(0.30, 0.65, 1.00, 0.08)
+    fr.fill = fr:CreateTexture(nil, "ARTWORK")
+    fr.fill:SetPoint("TOPLEFT"); fr.fill:SetPoint("BOTTOMLEFT")
+    fr.fill:SetColorTexture(0.30, 0.65, 1.00, 0.35)
+    fr.value = fr:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    fr.value:SetPoint("RIGHT", -6, 0); fr.value:SetJustifyH("RIGHT")
+    fr.label = fr:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    fr.label:SetPoint("LEFT", 4, 0); fr.label:SetPoint("RIGHT", fr.value, "LEFT", -6, 0)
+    fr.label:SetJustifyH("LEFT"); fr.label:SetWordWrap(false)
+    Draggable(fr, frame)
+    fr:SetScript("OnEnter", function(self)
+        local f = spend.flight.cur
+        if not f then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        TipTitle("Flight: " .. (f.from or "?") .. " to " .. (f.to or "?"), f.len and ("This route takes about " .. Dur(f.len) .. ".")
+            or "First time on this route: it's being timed now, so next time you'll see a countdown.")
+        GameTooltip:Show()
+    end)
+    fr:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    spend.flightRow = fr
+    return fr
+end
+function spend.FlightRow()
+    local fr = spend.flightRow
     local f, t = spend.FlightNow()
-    if not f then return "" end
+    if not (fr and f and spend.flightLaid) then return end
     if f.len then
         local left = math.max(0, f.len - t)
-        return string.format("|cff66ccff(Flying to %s %d:%02d)|r  ", f.to, math.floor(left / 60), math.floor(left % 60))
+        fr.label:SetText("|cff99ccffFlying to|r " .. f.to)
+        fr.value:SetText(string.format("|cff66ccff%d:%02d|r", math.floor(left / 60), math.floor(left % 60)))
+        fr.fill:SetWidth(math.max(1, (fr:GetWidth() or 200) * math.min(1, t / f.len)))
+        fr.fill:Show()
+    else
+        fr.label:SetText("|cff99ccffFlying to|r " .. f.to .. "  |cff888888(timing)|r")
+        fr.value:SetText(string.format("|cff7799aa%d:%02d|r", math.floor(t / 60), math.floor(t % 60)))
+        fr.fill:Hide()
     end
-    -- first time on this route: no countdown yet, so it counts up while it learns the route
-    return string.format("|cff7799aa(Flying to %s, timing %d:%02d)|r  ", f.to, math.floor(t / 60), math.floor(t % 60))
-end
-function spend.FlightRow(r)
-    local f, t = spend.FlightNow()
-    if not r.flightLine then
-        r.flightLine = r:CreateTexture(nil, "OVERLAY")
-        r.flightLine:SetPoint("BOTTOMLEFT", 3, 0); r.flightLine:SetHeight(2)
-        r.flightLine:SetColorTexture(0.30, 0.65, 1.00, 0.95)
-    end
-    if not (f and f.len) then r.flightLine:Hide(); return end
-    local full = (r:GetWidth() or 200) - 3
-    r.flightLine:SetWidth(math.max(1, full * math.min(1, t / f.len)))
-    r.flightLine:Show()
 end
 
 -- once a second: notice take-off and landing
