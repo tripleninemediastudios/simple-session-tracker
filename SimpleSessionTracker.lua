@@ -1192,6 +1192,10 @@ local function RowTip(r)
             local need = UnitXPMax("player") - UnitXP("player")
             GameTooltip:AddLine(" ")
             TipLine("To next level", Comma(need))
+            local lt = db.lvlTime
+            if lt and lt.level == UnitLevel("player") then
+                TipLine("Time on this level", Dur(lt.t) .. (lt.exact and "" or "  |cff999999(counted since install; /played makes it exact)|r"))
+            end
             local rate = PerHour(s.xp)
             if rate > 0 then TipLine("Time to level", "~" .. Dur(need / rate * 3600)) end
             if s.kills > 0 and s.killXP > 0 then TipLine("Kills to level", "~" .. Comma(math.ceil(need / (s.killXP / s.kills)))) end
@@ -3690,7 +3694,7 @@ end -- settings window
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA",
     "PLAYER_XP_UPDATE", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_COMBAT_XP_GAIN",
-    "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_FLAGS_CHANGED",
+    "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_FLAGS_CHANGED", "TIME_PLAYED_MSG",
     "CHAT_MSG_SKILL", "PLAYER_LEVEL_UP", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_START",
     "CHAT_MSG_COMBAT_HONOR_GAIN", "PLAYER_DEAD", "UPDATE_BATTLEFIELD_SCORE", "UPDATE_BATTLEFIELD_STATUS",
     "CHAT_MSG_COMBAT_FACTION_CHANGE", "PLAYER_MONEY", "QUEST_TURNED_IN", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ACCEPTED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
@@ -3804,6 +3808,21 @@ function spend.FlightTick()
     end
 end
 
+-- time played on the current level (all play, pauses included): counted here, made exact by /played
+function spend.LevelTick()
+    local now = GetTime()
+    local dt = now - (spend.lvlLast or now)
+    spend.lvlLast = now
+    local lvl = UnitLevel("player")
+    local lt = db.lvlTime
+    if not lt or lt.level ~= lvl then
+        -- seen the level-up happen: the count starts exactly at 0
+        db.lvlTime = { level = lvl, t = 0, exact = lt and lt.level == lvl - 1 or false }
+        return
+    end
+    if dt > 0 and dt < 10 then lt.t = lt.t + dt end
+end
+
 local function AddTime(seg, dt)
     seg.elapsed = seg.elapsed + dt
     if activity ~= "combat" then -- combat time comes from the combat events
@@ -3829,6 +3848,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         if run and run.outsideSince and time() - run.outsideSince > RUN_GRACE then FinishRun() end
         if ses and not ses.paused then spend.Sample(ses) end -- one timeline point a minute for the session graph
         spend.AfkCheck()
+        spend.LevelTick()
         spend.FlightTick()
         spend.ZoneTick(1)
         spend.BrokerText()
@@ -4144,6 +4164,9 @@ ev:SetScript("OnEvent", function(_, event, ...)
         end
     elseif event == "PLAYER_LEVEL_UP" then
         Each(function(t) t.levels = (t.levels or 0) + 1 end)
+    elseif event == "TIME_PLAYED_MSG" then
+        local _, atLevel = ...
+        if tonumber(atLevel) then db.lvlTime = { level = UnitLevel("player"), t = tonumber(atLevel), exact = true } end
     elseif event == "PLAYER_FLAGS_CHANGED" then
         spend.AfkCheck()
     end
