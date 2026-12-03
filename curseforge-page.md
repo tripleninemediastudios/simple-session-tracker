@@ -53,7 +53,7 @@
 | `/sst scale 1.2` | Resize (0.5 to 2) |
 
 **Good to know**
-- A `/reload` or a quick relog (within 15 minutes) keeps your session going.
+- Your session never resets on its own: it only resets when you press reset. Logging out pauses it, and it picks up where you left off next time you log in.
 - Each character keeps its own session.
 - It's lightweight: no libraries, no dependencies, one small Lua file.
 - Read-only: it listens to normal game events and draws text. It automates nothing.

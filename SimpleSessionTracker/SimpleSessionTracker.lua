@@ -5,7 +5,6 @@
 
 local ADDON_TITLE = "Simple Session Tracker"
 local TAG = "|cff4da6ffSimple Session Tracker|r "
-local RESUME_WINDOW = 15 * 60 -- a /reload or relog within 15 min keeps the session
 local ROW_H, WIDTH, TITLE_H = 18, 250, 20
 
 local DEFAULTS = {
@@ -461,7 +460,9 @@ ev:SetScript("OnEvent", function(_, event, msg)
         SimpleSessionTrackerDB = SimpleSessionTrackerDB or {}
         db = SimpleSessionTrackerDB
         ApplyDefaults(db, DEFAULTS)
-        if db.session and db.session.coin and db.lastSeen and (time() - db.lastSeen) < RESUME_WINDOW then
+        -- The session only ends when you press reset. While logged out nothing counts,
+        -- so the timer is effectively paused and picks up where it left off.
+        if db.session and db.session.coin then
             s = db.session
             lastXP, lastMaxXP = UnitXP("player"), UnitXPMax("player")
         else
