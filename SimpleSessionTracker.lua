@@ -2958,6 +2958,7 @@ function G.Build()
     -- toolbar
     f.tool = CreateFrame("Frame", nil, f)
     f.tool:SetPoint("TOPLEFT", 0, -(TITLE_H + 2)); f.tool:SetPoint("TOPRIGHT", 0, -(TITLE_H + 2))
+    Draggable(f.tool, f) -- the gaps between the toolbar buttons move the window too
     f.tool.buttons = {}
     local line = f.tool:CreateTexture(nil, "BACKGROUND")
     line:SetPoint("BOTTOMLEFT", 0, -3); line:SetPoint("BOTTOMRIGHT", 0, -3); line:SetHeight(1)
@@ -3056,7 +3057,7 @@ function G.Build()
     -- hover: a guide line and a marker on the nearest point; click a day to open it in the main window
     f.hover = CreateFrame("Frame", nil, f)
     f.hover:SetAllPoints(f.plot)
-    f.hover:EnableMouse(true)
+    Draggable(f.hover, f) -- drag anywhere on the chart to move the window (a plain click still opens the day)
     f.guide = f.hover:CreateTexture(nil, "OVERLAY")
     f.guide:SetWidth(1); f.guide:SetColorTexture(1, 1, 1, 0.35)
     f.mark = f.hover:CreateTexture(nil, "OVERLAY")
@@ -3068,7 +3069,8 @@ function G.Build()
         if i and i ~= f.hoverI then f.hoverI = i; G.ShowHover(f, i) end
     end)
     f.hover:SetScript("OnLeave", function() f.hoverI = nil; f.guide:Hide(); f.mark:Hide(); GameTooltip:Hide() end)
-    f.hover:SetScript("OnMouseUp", function()
+    f.hover:SetScript("OnMouseUp", function(self)
+        if self.dragging then self.dragging = nil; return end
         local d, i = f.data, f.hoverI
         if not (d and i) or d.session then return end
         local key = d.keys[i] and d.keys[i][1]
@@ -3967,12 +3969,6 @@ function spend.FlightTick()
         else
             fl.cur = { unknown = true, start = GetTime() }
         end
-    elseif fl.cur and fl.cur.test then
-        -- /sst testflight: a pretend flight that ends on its own and saves nothing
-        if GetTime() - fl.cur.start > fl.cur.len + 2 then
-            fl.cur = nil
-            if spend.flightBar then spend.flightBar:Hide() end
-        end
     elseif not onTaxi and fl.cur then
         local f = fl.cur
         fl.cur = nil
@@ -4396,17 +4392,6 @@ SLASH_SIMPLESESSIONTRACKER2 = "/simplesessiontracker"
 SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     if not db then return end
     local cmd, arg = (input or ""):lower():match("^(%S*)%s*(.-)$")
-    if cmd == "testflight" then -- a pretend 90-second flight, to see the flight timer without flying
-        spend.flight.cur = { from = "Stormwind", to = "Ironforge", start = GetTime(), len = 90, test = true }
-        if db.flightTimer and db.flightBar then
-            local b = spend.FlightBar()
-            b.text:SetText("Ironforge"); b:Show()
-        end
-        if db.view ~= "session" then SetView("session") end
-        Render()
-        print(TAG .. "Test flight to Ironforge: 90 seconds. Nothing is saved.")
-        return
-    end
     if cmd == "auras" then -- lists your buffs with their spell IDs (used to add new things to track)
         print(TAG .. "your buffs" .. (IsResting() and " (resting)" or "") .. ":")
         for i = 1, 40 do
