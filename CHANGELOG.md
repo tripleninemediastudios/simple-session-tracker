@@ -2,7 +2,6 @@
 
 ## Unreleased
 
-- Fix: an error at login on clients without the old enchanting window event, which also stopped the events after it (money, honor, deaths, quests, vendors, mail, auction house) from being tracked
 - Crafting: time spent making things with your professions (Create or Create All) is a new Crafting line in the Time breakdown, and a new optional Crafting row shows the time and how many you made per profession, per hour too. Hover it for what you made
 - Time on mount and camping: the Time row's breakdown now has Mounted, Sleeping bag and At a campfire lines
 - Eating & drinking time works again on WoW Forever (it now reads the Food, Drink and Refreshment buffs the new way)
