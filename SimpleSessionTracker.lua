@@ -19,11 +19,12 @@ local SRC_ITEM = "Opened containers"
 local SRC_OTHER = "Other"
 
 local DEFAULTS = {
-    rows = { time = true, xp = true, coin = true, loot = true, total = true, skills = false, gather = false },
+    rows = { time = true, xp = true, coin = true, loot = true, total = true, skills = false, gather = false, pvp = false },
     perHour = true, locked = false, hidden = false, scale = 1, alpha = 0.75,
     minimap = { show = true, angle = 220 },
     resetOnLogin = false,
     recordDungeons = false,
+    recordPvP = false,
     history = {},
     sessions = {},
     view = "session",
@@ -31,6 +32,8 @@ local DEFAULTS = {
     showETA = true,
     collapsed = false,
     sources = { show = false, mode = "xp" },
+    days = {},
+    graph = { show = false, metric = "gold", perHour = false },
 }
 
 local db, s                    -- s = the segment the windows are showing
@@ -38,6 +41,8 @@ local lastXP, lastMaxXP
 local frame, bg, rows, pauseBtn, titleText = nil, nil, {}, nil, nil
 local minimapBtn, options, menu, srcFrame
 local SnapFrame, SetView, Render, RenderSources, FinishRun, ToggleOptions, ToggleMenu, SetSourcesShown
+local graphFrame, RenderGraph, SetGraphShown
+local MAX_DAYS, GRAPH_DAYS = 31, 14
 
 ------------------------------------------------------------------------
 -- formatting
@@ -101,6 +106,10 @@ local LOOT_MULTI = Pattern(LOOT_ITEM_SELF_MULTIPLE or "You receive loot: %sx%d."
 local LOOT_ONE = Pattern(LOOT_ITEM_SELF or "You receive loot: %s.")
 -- "Boar dies, you gain 45 experience." (a rested bonus may follow, so only the start is matched)
 -- "Your skill in Engineering has increased to 215."
+-- honor: "Name dies, honorable kill Rank: Private (Estimated Honor Points: 12)" and bonus honor
+local HONOR_KILL_P = COMBATLOG_HONORGAIN and Pattern(COMBATLOG_HONORGAIN)
+local HONOR_KILL_NR_P = COMBATLOG_HONORGAIN_NO_RANK and Pattern(COMBATLOG_HONORGAIN_NO_RANK)
+local HONOR_AWARD_P = Pattern(COMBATLOG_HONORAWARD or "You have been awarded %d honor points.")
 local SKILL_P = Pattern(SKILL_RANK_UP or "Your skill in %s has increased to %d.")
 local KILL_P = Pattern(((COMBATLOG_XPGAIN_FIRSTPERSON or "%s dies, you gain %d experience."):match("^(.-%%d)")) or "%s dies, you gain %d", true)
 local SPLIT_PREFIX = (LOOT_MONEY_SPLIT or "Your share of the loot is %s."):match("^(.-)%%s") or "Your share of the loot is"
@@ -139,6 +148,7 @@ end
 local SEGMENT = {
     elapsed = 0, xp = 0, coin = 0, loot = 0, items = 0, kills = 0, killXP = 0,
     q = {}, qn = {}, best = {}, skills = {}, levels = 0, gather = {},
+    hk = 0, honor = 0, kb = 0, deaths = 0, wins = 0, losses = 0,
     src = { xp = {}, kills = {}, coin = {}, loot = {} },
 }
 
@@ -159,9 +169,36 @@ local function NewSession()
     if SetView then SetView(db.view) else s = db.session end
 end
 
--- Everything that happens counts into the session, and into the dungeon run while you're inside it.
+-- one segment per calendar day ("2026-12-02"), the last MAX_DAYS kept
+local function DayLabel(key, fmt)
+    local y, m, d = key:match("^(%d+)-(%d+)-(%d+)$")
+    if not y then return key end
+    return date(fmt or "%a %b %d", time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 12 }))
+end
+
+local function PruneDays()
+    local keys = {}
+    for k in pairs(db.days) do keys[#keys + 1] = k end
+    table.sort(keys)
+    for i = 1, #keys - MAX_DAYS do db.days[keys[i]] = nil end
+end
+
+local function Today()
+    local k = date("%Y-%m-%d")
+    local d = db.days[k]
+    if not d then
+        d = NewSegment(DayLabel(k))
+        d.day = k
+        db.days[k] = d
+        PruneDays()
+    end
+    return d
+end
+
+-- Everything that happens counts into the session, today, and the dungeon run while you're inside it.
 local function Each(fn)
     fn(db.session)
+    fn(Today())
     local run = db.run
     if run and not run.outsideSince then fn(run) end
 end
@@ -175,6 +212,7 @@ local function ViewSeg(v)
     if v == "session" then return db.session end
     if v == "run" then return db.run end
     if type(v) == "string" then
+        if v:sub(1, 2) == "d:" then return db.days[v:sub(3)] end
         local kind, i = v:match("^(%a):(%d+)$")
         i = tonumber(i)
         if kind == "h" then return db.history[i] end
@@ -190,6 +228,7 @@ local function SegmentName(v)
     local seg = ViewSeg(v)
     if not seg or v == "session" then return "Session" end
     if v:sub(1, 2) == "p:" then return "Session " .. date("%b %d", seg.ended or seg.started) end
+    if v:sub(1, 2) == "d:" then return DayLabel(v:sub(3)) end
     return seg.name or "Dungeon"
 end
 
@@ -297,6 +336,19 @@ local function CurrentLootSource()
     return SRC_OTHER, nil
 end
 
+local function PvPText(seg)
+    if seg.hk + seg.honor + seg.kb + seg.deaths + seg.wins + seg.losses == 0 then return nil end
+    return seg.hk .. " HK  " .. Comma(seg.honor) .. " hon  " .. seg.kb .. " KB"
+end
+
+local function RankText()
+    local rank = UnitPVPRank and UnitPVPRank("player") or 0
+    if rank < 5 then return "No rank yet" end -- ranks start at 5 in the Classic numbering
+    local name = GetPVPRankInfo and GetPVPRankInfo(rank) or ("Rank " .. (rank - 4))
+    local progress = GetPVPRankProgress and GetPVPRankProgress()
+    return name .. (progress and string.format("  |cff999999(%d%% to next)|r", progress * 100) or "")
+end
+
 local function GatherTotals(seg)
     local n, v = 0, 0
     for _, g in pairs(seg.gather) do n = n + g.n; v = v + g.v end
@@ -374,6 +426,12 @@ local function SegmentTip(seg)
     TipLine("Kills", Comma(seg.kills))
     if (seg.levels or 0) > 0 then TipLine("Levels gained", seg.levels) end
     local sk = SkillList(seg)
+    if PvPText(seg) then
+        GameTooltip:AddLine(" "); GameTooltip:AddLine("PvP", 0.9, 0.25, 0.25)
+        TipLine("HK / honor", seg.hk .. " / " .. Comma(seg.honor))
+        TipLine("Killing blows / deaths", seg.kb .. " / " .. seg.deaths)
+        if seg.result then TipLine("Result", seg.result) end
+    end
     local gn, gv = GatherTotals(seg)
     if gn > 0 then
         GameTooltip:AddLine(" "); GameTooltip:AddLine("Gathering", 0.3, 0.8, 0.75)
@@ -407,7 +465,11 @@ local function RowTip(r)
         elseif db.view:sub(1, 2) == "p:" then
             TipTitle("Time: past session", "A session from before your last reset.")
         else
-            TipTitle("Time: " .. s.name, "A finished dungeon run.")
+            if db.view:sub(1, 2) == "d:" then
+                TipTitle("Time: " .. SegmentName(db.view), "Everything you did on this day, across all sessions. Time counts only while logged in and not paused.")
+            else
+                TipTitle("Time: " .. s.name, "A finished dungeon run.")
+            end
         end
         TipLine("Started", When(s.started))
         if s.ended then TipLine("Ended", When(s.ended)) end
@@ -451,6 +513,16 @@ local function RowTip(r)
             GameTooltip:AddLine(" "); GameTooltip:AddLine("Best drops", 1, 0.82, 0)
             for _, b in ipairs(s.best) do TipLine(b.link, Money(b.v)) end
         end
+    elseif k == "pvp" then
+        TipTitle("PvP", "Honorable kills (HK), estimated honor, killing blows (KB) and deaths. Honor is the game's own estimate; the final weekly honor can differ.")
+        TipLine("Honorable kills", Comma(s.hk))
+        TipLine("Honor (estimated)", Comma(s.honor))
+        TipLine("Killing blows", Comma(s.kb))
+        TipLine("Deaths", Comma(s.deaths))
+        if s.deaths > 0 then TipLine("KB per death", string.format("%.1f", s.kb / s.deaths)) end
+        if s.wins + s.losses > 0 then TipLine("Battlegrounds won / lost", s.wins .. " / " .. s.losses) end
+        if s.result then TipLine("Result", s.result) end
+        if IsLive() then TipLine("Rank", RankText()) end
     elseif k == "gather" then
         TipTitle("Gathering", "What you got from mining, herbalism, skinning and fishing. The value is what it sells for at a vendor; the number in brackets is how many items.")
         local any = false
@@ -490,6 +562,7 @@ local ROWS = {
     { key = "total", label = "Total",         color = { 0.90, 0.90, 0.90 } },
     { key = "skills", label = "Skill-ups",    color = { 0.95, 0.55, 0.25 } },
     { key = "gather", label = "Gathering",    color = { 0.30, 0.80, 0.75 } },
+    { key = "pvp",    label = "PvP",          color = { 0.90, 0.25, 0.25 } },
 }
 
 local function Rate(text)
@@ -549,6 +622,7 @@ Render = function()
                 coin  = Money(s.coin) .. Rate(Money(PerHour(s.coin), true)),
                 loot  = Money(s.loot) .. "  |cff999999(" .. s.items .. ")|r",
                 total = Money(total) .. Rate(Money(PerHour(total), true)),
+                pvp = PvPText(s) or "|cff888888none yet|r",
                 gather = (function()
                     local n, gv = GatherTotals(s)
                     if n == 0 then return "|cff888888none yet|r" end
@@ -592,6 +666,7 @@ Render = function()
         if pauseBtn then pauseBtn.text:SetText(db.session.paused and ">" or "II") end
     end
     if RenderSources then RenderSources() end
+    if RenderGraph then RenderGraph() end
 end
 
 SetView = function(v)
@@ -634,6 +709,7 @@ SnapFrame = function()
     if not frame then return end
     db.pos = SnapWindow(frame) or db.pos
     if srcFrame then db.sources.pos = SnapWindow(srcFrame) or db.sources.pos end
+    if graphFrame then db.graph.pos = SnapWindow(graphFrame) or db.graph.pos end
 end
 
 -- size a window around its top-left corner, so it stays where it is on screen
@@ -684,6 +760,7 @@ Layout = function()
     frame:SetHeight(y)
     ScaleWindow(frame)
     if srcFrame then ScaleWindow(srcFrame); srcFrame.bg:SetColorTexture(0.05, 0.05, 0.06, db.alpha) end
+    if graphFrame then ScaleWindow(graphFrame); graphFrame.bg:SetColorTexture(0.05, 0.05, 0.06, math.max(db.alpha, 0.6)) end
     SnapFrame()
     bg:SetColorTexture(0.05, 0.05, 0.06, db.alpha)
     Render()
@@ -1001,10 +1078,11 @@ local function FillMenu()
         Add({ text = "|cff888888Dungeon runs are off (settings)|r" })
     end
     if #db.history > 0 then
-        Add({ text = "|cffffd100Dungeon runs|r" })
+        Add({ text = "|cffffd100Dungeon & battleground runs|r" })
         for i, h in ipairs(db.history) do
             local v = "h:" .. i
-            Add({ text = Mark(v) .. h.name, right = Dur(h.elapsed) .. "  |cff888888" .. date("%b %d", h.ended or h.started) .. "|r", view = v, seg = h })
+            local tag = (h.result == "Win" and "  |cff66ff66W|r") or (h.result == "Loss" and "  |cffff6666L|r") or ""
+            Add({ text = Mark(v) .. h.name .. tag, right = Dur(h.elapsed) .. "  |cff888888" .. date("%b %d", h.ended or h.started) .. "|r", view = v, seg = h })
         end
     elseif db.recordDungeons and not db.run then
         Add({ text = "|cff888888No runs yet: enter a dungeon|r" })
@@ -1016,6 +1094,7 @@ local function FillMenu()
             Add({ text = Mark(v) .. "Session " .. date("%b %d  %H:%M", p.started), right = Dur(p.elapsed), view = v, seg = p })
         end
     end
+    Add({ text = "|cffffd100Daily graph...|r", action = function() SetGraphShown(true) end })
     if #db.history > 0 or #db.sessions > 0 then
         Add({ text = "|cffff6666Delete history|r", clear = true })
     end
@@ -1027,11 +1106,13 @@ local function FillMenu()
         b:SetPoint("TOPLEFT", 2, y); b:SetPoint("TOPRIGHT", -2, y)
         b.l:SetText(e.text); b.r:SetText(e.right or "")
         b.seg = e.seg
-        local clickable = e.view or e.clear
+        local clickable = e.view or e.clear or e.action
         b:EnableMouse(clickable and true or false)
         b:SetScript("OnClick", function()
             menu:Hide()
-            if e.clear then StaticPopup_Show("SIMPLESESSIONTRACKER_CLEARRUNS") else SetView(e.view) end
+            if e.clear then StaticPopup_Show("SIMPLESESSIONTRACKER_CLEARRUNS")
+            elseif e.action then e.action()
+            else SetView(e.view) end
         end)
         b:Show()
         y = y - 16
@@ -1214,7 +1295,7 @@ FinishRun = function()
     if saved then
         table.insert(db.history, 1, run)
         while #db.history > MAX_HISTORY do table.remove(db.history) end
-        print(TAG .. "saved dungeon run: " .. run.name .. " (" .. Dur(run.elapsed) .. "). Click the window title to see it.")
+        print(TAG .. "saved " .. (run.pvp and "battleground" or "dungeon run") .. ": " .. run.name .. (run.result and (" (" .. run.result .. ", ") or " (") .. Dur(run.elapsed) .. "). Click the window title to see it.")
     end
     if db.view == "run" then
         db.view = "session" -- back to the whole session; the run is in the list
@@ -1225,10 +1306,11 @@ FinishRun = function()
 end
 
 local function CheckZone()
-    if not db.recordDungeons then return end
+    if not (db.recordDungeons or db.recordPvP) then return end
     local inInstance, kind = IsInInstance()
     local run = db.run
-    if inInstance and (kind == "party" or kind == "raid") then
+    local pvpZone = kind == "pvp" or kind == "arena"
+    if inInstance and ((db.recordDungeons and (kind == "party" or kind == "raid")) or (db.recordPvP and pvpZone)) then
         local name, _, _, _, _, _, _, id = GetInstanceInfo()
         if run and run.id == id then
             run.outsideSince = nil -- back from a corpse run, or logged back in inside
@@ -1236,7 +1318,8 @@ local function CheckZone()
             if run then FinishRun() end
             db.run = NewSegment(name or "Dungeon")
             db.run.id = id
-            print(TAG .. "recording dungeon run: " .. db.run.name .. ". Your whole session keeps counting too.")
+            db.run.pvp = pvpZone or nil
+            print(TAG .. "recording " .. (pvpZone and "battleground: " or "dungeon run: ") .. db.run.name .. ". Your whole session keeps counting too.")
             if db.view == "session" then db.view = "run" end -- show the run while you're in it
         end
     elseif run and not run.outsideSince then
@@ -1247,6 +1330,158 @@ local function CheckZone()
         end
     end
     SetView(db.view)
+end
+
+------------------------------------------------------------------------
+-- daily graph: one bar per day for the last two weeks
+------------------------------------------------------------------------
+local METRICS = {
+    xp   = { label = "XP",   color = { 0.62, 0.45, 1.00 }, get = function(d) return d.xp end,
+             fmt = function(v) return Short(v) end },
+    gold = { label = "Gold", color = { 1.00, 0.82, 0.00 }, get = function(d) return d.coin + d.loot end,
+             fmt = function(v) return Money(v, true) end },
+    time = { label = "Time", color = { 0.30, 0.65, 1.00 }, get = function(d) return d.elapsed end,
+             fmt = function(v) return Dur(v) end },
+}
+
+local function GraphValue(d, metric)
+    if not d then return 0 end
+    local v = METRICS[metric].get(d)
+    if db.graph.perHour and metric ~= "time" then v = PerHourOf(d, v) end
+    return v
+end
+
+local function BuildGraph()
+    local f = CreateFrame("Frame", "SimpleSessionTrackerDaily", UIParent)
+    graphFrame = f
+    f:SetSize(340, 170)
+    f:SetScale(db.scale)
+    f:SetFrameStrata("MEDIUM")
+    f:SetClampedToScreen(true)
+    f:SetMovable(true)
+    Draggable(f, f)
+    if UISpecialFrames then table.insert(UISpecialFrames, "SimpleSessionTrackerDaily") end -- Esc closes it
+    f:SetScript("OnHide", function() db.graph.show = false end)
+    f.bg = f:CreateTexture(nil, "BACKGROUND")
+    f.bg:SetAllPoints(); f.bg:SetColorTexture(0.05, 0.05, 0.06, math.max(db.alpha, 0.6))
+
+    local title = CreateFrame("Frame", nil, f)
+    title:SetPoint("TOPLEFT"); title:SetPoint("TOPRIGHT"); title:SetHeight(TITLE_H)
+    local tbg = title:CreateTexture(nil, "ARTWORK")
+    tbg:SetAllPoints(); tbg:SetColorTexture(0.12, 0.12, 0.14, 0.95)
+    Draggable(title, f)
+    f.title = title:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    f.title:SetPoint("LEFT", 6, 0)
+
+    TitleButton(title, "x", { "Close", "Open it again from the title list, settings, or /sst days." }, function() SetGraphShown(false) end, -2)
+    f.rateBtn = TitleButton(title, "/h", { "Per hour", "Show XP and gold per hour played that day instead of the day's total." },
+        function() db.graph.perHour = not db.graph.perHour; RenderGraph() end, -22)
+    f.btns = {}
+    f.btns.time = TitleButton(title, "T", { "Time played", "Hours played each day." }, function() db.graph.metric = "time"; RenderGraph() end, -46)
+    f.btns.gold = TitleButton(title, "G", { "Gold", "Coin looted plus vendor value of loot, each day." }, function() db.graph.metric = "gold"; RenderGraph() end, -66)
+    f.btns.xp = TitleButton(title, "XP", { "XP", "XP gained each day." }, function() db.graph.metric = "xp"; RenderGraph() end, -86)
+
+    f.maxText = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    f.maxText:SetPoint("TOPLEFT", 6, -(TITLE_H + 4))
+    f.sumText = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    f.sumText:SetPoint("TOPRIGHT", -6, -(TITLE_H + 4))
+
+    local left, right, top, bottom = 6, 6, TITLE_H + 20, 16
+    local plotW = 340 - left - right
+    local colW = plotW / GRAPH_DAYS
+    local plotH = 170 - top - bottom
+    f.plotH = plotH
+    local axis = f:CreateTexture(nil, "ARTWORK")
+    axis:SetPoint("BOTTOMLEFT", left, bottom); axis:SetPoint("BOTTOMRIGHT", -right, bottom)
+    axis:SetHeight(1); axis:SetColorTexture(1, 1, 1, 0.2)
+
+    f.cols = {}
+    for i = 1, GRAPH_DAYS do
+        local c = CreateFrame("Button", nil, f)
+        c:SetSize(colW, plotH + bottom)
+        c:SetPoint("BOTTOMLEFT", left + (i - 1) * colW, 0)
+        c.bar = c:CreateTexture(nil, "ARTWORK")
+        c.bar:SetPoint("BOTTOMLEFT", 2, bottom); c.bar:SetPoint("BOTTOMRIGHT", -2, bottom)
+        c.day = c:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        c.day:SetPoint("BOTTOM", 0, 3)
+        local hl = c:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetPoint("TOPLEFT", 0, 0); hl:SetPoint("BOTTOMRIGHT", 0, bottom)
+        hl:SetColorTexture(1, 1, 1, 0.08)
+        c:RegisterForDrag("LeftButton")
+        c:SetScript("OnDragStart", function() if not db.locked then f:StartMoving() end end)
+        c:SetScript("OnDragStop", function() SavePos(f) end)
+        c:SetScript("OnEnter", function(self)
+            Anchor(self)
+            local d = db.days[self.key]
+            if not d then
+                TipTitle(DayLabel(self.key), "Nothing recorded this day.")
+            else
+                SegmentTip(d)
+                GameTooltip:AddLine(" "); GameTooltip:AddLine("Click to show this day in the main window.", 0.6, 0.6, 0.6)
+            end
+            GameTooltip:Show()
+        end)
+        c:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        c:SetScript("OnClick", function(self)
+            if db.days[self.key] then SetShown(true); SetView("d:" .. self.key) end
+        end)
+        f.cols[i] = c
+    end
+
+    f:ClearAllPoints()
+    local p = db.graph.pos
+    if p then f:SetPoint(p[1], UIParent, p[2] or p[1], p[3], p[4]) else f:SetPoint("CENTER") end
+    db.graph.pos = SnapWindow(f) or db.graph.pos
+end
+
+RenderGraph = function()
+    local f = graphFrame
+    if not (f and f:IsShown()) then return end
+    local metric = METRICS[db.graph.metric] and db.graph.metric or "gold"
+    local m = METRICS[metric]
+    local rate = db.graph.perHour and metric ~= "time"
+    f.title:SetText("Daily " .. m.label .. (rate and " per hour" or "") .. "  |cff999999last " .. GRAPH_DAYS .. " days|r")
+    for k, b in pairs(f.btns) do
+        local on = k == metric
+        b.text:SetTextColor(on and 1 or 0.5, on and 0.82 or 0.5, on and 0 or 0.5)
+    end
+    f.rateBtn.text:SetTextColor(rate and 1 or 0.5, rate and 0.82 or 0.5, rate and 0 or 0.5)
+
+    local now, keys, vals, maxV, sum, played = time(), {}, {}, 0, 0, 0
+    for i = 1, GRAPH_DAYS do
+        local key = date("%Y-%m-%d", now - (GRAPH_DAYS - i) * 86400)
+        keys[i] = key
+        local v = GraphValue(db.days[key], metric)
+        vals[i] = v
+        if v > maxV then maxV = v end
+        if db.days[key] then
+            sum = sum + (rate and 0 or v)
+            if db.days[key].elapsed >= 60 then played = played + 1 end
+        end
+    end
+    f.maxText:SetText(maxV > 0 and ("best day: " .. m.fmt(maxV)) or "nothing recorded yet")
+    f.sumText:SetText(rate and (played .. " days played") or ("14-day total: " .. m.fmt(sum)))
+    local today = date("%Y-%m-%d", now)
+    for i, c in ipairs(f.cols) do
+        c.key = keys[i]
+        local h = maxV > 0 and math.floor(f.plotH * vals[i] / maxV + 0.5) or 0
+        if h < 1 then c.bar:Hide() else
+            c.bar:SetHeight(h)
+            c.bar:SetColorTexture(m.color[1], m.color[2], m.color[3], keys[i] == today and 0.9 or 0.55)
+            c.bar:Show()
+        end
+        c.day:SetText((keys[i] == today and "|cffffffff" or "") .. tonumber(keys[i]:sub(9, 10)) .. (keys[i] == today and "|r" or ""))
+    end
+end
+
+SetGraphShown = function(show)
+    if show then
+        if not graphFrame then BuildGraph() end
+        db.graph.show = true
+        graphFrame:Show(); RenderGraph()
+    elseif graphFrame then
+        graphFrame:Hide()
+    end
 end
 
 ------------------------------------------------------------------------
@@ -1409,8 +1644,12 @@ local function BuildOptions()
         "Start a fresh session each time you log in to this character. A /reload never resets it. Off: the session keeps going until you press Reset."); y = y - 24
     Checkbox(o, "Record dungeon runs", y, function() return db.recordDungeons end, function(v)
         db.recordDungeons = v
-        if v then CheckZone() else FinishRun() end
+        if v then CheckZone() elseif db.run and not db.run.pvp then FinishRun() end
     end, "Track each dungeon or raid run on its own (time, XP, coin, loot, kills) while the whole session keeps counting too. Runs are saved when you leave; click the window's title to see them."); y = y - 24
+    Checkbox(o, "Record battlegrounds", y, function() return db.recordPvP end, function(v)
+        db.recordPvP = v
+        if v then CheckZone() elseif db.run and db.run.pvp then FinishRun() end
+    end, "Track each battleground or arena on its own (honor, kills, deaths, win or loss) while the whole session keeps counting too. Turn on the PvP row under Rows to see the numbers."); y = y - 24
     Checkbox(o, "Show sources window", y, function() return db.sources.show end, function(v) SetSourcesShown(v) end,
         "A second window with Details-style bars: which mobs give you the most XP or gold."); y = y - 24
     Checkbox(o, "Pause while AFK", y, function() return db.afkPause end, function(v) db.afkPause = v end,
@@ -1441,6 +1680,11 @@ local function BuildOptions()
     show:SetSize(110, 22); show:SetPoint("LEFT", reset, "RIGHT", 8, 0)
     show:SetText("Show window")
     show:SetScript("OnClick", function() SetShown(true) end)
+    y = y - 28
+    local graph = CreateFrame("Button", nil, o, "UIPanelButtonTemplate")
+    graph:SetSize(238, 22); graph:SetPoint("TOPLEFT", 14, y)
+    graph:SetText("Daily graph")
+    graph:SetScript("OnClick", function() SetGraphShown(true) end)
 
     o:SetHeight(-y + 34)
 end
@@ -1457,7 +1701,8 @@ local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA",
     "PLAYER_XP_UPDATE", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_COMBAT_XP_GAIN",
     "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_FLAGS_CHANGED",
-    "CHAT_MSG_SKILL", "PLAYER_LEVEL_UP", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_START" }) do
+    "CHAT_MSG_SKILL", "PLAYER_LEVEL_UP", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_START",
+    "CHAT_MSG_COMBAT_HONOR_GAIN", "PLAYER_DEAD", "COMBAT_LOG_EVENT_UNFILTERED", "UPDATE_BATTLEFIELD_STATUS" }) do
     ev:RegisterEvent(e)
 end
 
@@ -1470,6 +1715,8 @@ ev:SetScript("OnUpdate", function(_, dt)
         ses.elapsed = ses.elapsed + dt
         local run = db.run
         if run and not run.outsideSince then run.elapsed = run.elapsed + dt end
+        local day = Today()
+        day.elapsed = day.elapsed + dt
     end
     acc = acc + dt
     if acc >= 1 then
@@ -1529,6 +1776,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
             if db.run then Fill(db.run) end
             for _, h in ipairs(db.history) do Fill(h) end
             for _, p in ipairs(db.sessions) do Fill(p) end
+            for k, d in pairs(db.days) do Fill(d); d.day = k end
             if type(db.view) ~= "string" then db.view = "session" end
             db.session.afkPaused = nil
             lastXP, lastMaxXP = UnitXP("player"), UnitXPMax("player")
@@ -1539,6 +1787,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         BuildFrame()
         BuildMinimapButton()
         if db.sources.show then SetSourcesShown(true) end
+        if db.graph.show then SetGraphShown(true) end
         print(TAG .. "loaded. " .. (db.hidden and "Window hidden: click the minimap button or type /sst show." or "/sst for commands."))
         return
     end
@@ -1552,7 +1801,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
             NewSession()
             print(TAG .. "new session started (reset on login is on).")
         end
-        if db.run and not db.recordDungeons then FinishRun() end
+        if db.run and not (db.run.pvp and db.recordPvP or not db.run.pvp and db.recordDungeons) then FinishRun() end
         CheckZone()
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         CheckZone()
@@ -1600,6 +1849,38 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
         local unit, _, spellID = ...
         if unit == "player" then NoteGatherCast(spellID) end
+    elseif event == "COMBAT_LOG_EVENT_UNFILTERED" then
+        -- only killing blows on players; everything else returns straight away
+        if not CombatLogGetCurrentEventInfo then return end
+        local _, sub, _, srcGUID, _, _, _, dstGUID = CombatLogGetCurrentEventInfo()
+        if sub == "PARTY_KILL" and srcGUID == UnitGUID("player") and dstGUID and dstGUID:sub(1, 6) == "Player" then
+            Each(function(t) t.kb = t.kb + 1 end)
+        end
+    elseif event == "CHAT_MSG_COMBAT_HONOR_GAIN" then
+        local msg = ...
+        local award = tonumber(msg:match(HONOR_AWARD_P))
+        if award then
+            Each(function(t) t.honor = t.honor + award end)
+        else
+            local pts
+            if HONOR_KILL_P then pts = select(3, msg:match(HONOR_KILL_P)) end
+            if not pts and HONOR_KILL_NR_P then pts = select(2, msg:match(HONOR_KILL_NR_P)) end
+            pts = tonumber(pts) or tonumber(msg:match("(%d+)%D*$")) or 0
+            Each(function(t) t.hk = t.hk + 1; t.honor = t.honor + pts end)
+        end
+    elseif event == "PLAYER_DEAD" then
+        Each(function(t) t.deaths = t.deaths + 1 end)
+    elseif event == "UPDATE_BATTLEFIELD_STATUS" then
+        -- a finished battleground: record win or loss once
+        local run = db.run
+        local winner = GetBattlefieldWinner and GetBattlefieldWinner()
+        if winner and run and run.pvp and not run.result then
+            local mine = UnitFactionGroup("player") == "Alliance" and 1 or 0
+            local won = winner == mine
+            run.result = won and "Win" or "Loss"
+            local function Count(t) if won then t.wins = t.wins + 1 else t.losses = t.losses + 1 end end
+            Count(db.session); Count(Today()); Count(run)
+        end
     elseif event == "CHAT_MSG_SKILL" then
         local name, rank = (...):match(SKILL_P)
         rank = tonumber(rank)
@@ -1682,6 +1963,8 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         SetShown(true); ToggleMenu()
     elseif cmd == "sources" then
         SetSourcesShown(not db.sources.show)
+    elseif cmd == "days" or cmd == "daily" or cmd == "graph" then
+        SetGraphShown(not db.graph.show)
     elseif cmd == "report" then
         Report(arg)
     elseif cmd == "minimap" then
@@ -1690,7 +1973,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "scale" and tonumber(arg) then
         db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
     else
-        print(TAG .. "/sst reset | pause | lock | hide | show | options | runs | sources | report [say|party|raid|guild] | minimap | scale <0.5-2>")
+        print(TAG .. "/sst reset | pause | lock | hide | show | options | runs | sources | days | report [say|party|raid|guild] | minimap | scale <0.5-2>")
     end
     Render()
 end
