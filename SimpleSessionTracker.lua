@@ -21,7 +21,7 @@ local SRC_OTHER = "Other"
 
 local DEFAULTS = {
     rows = { time = true, xp = true, value = true, net = true,
-        skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, quests = false, combat = false },
+        skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, quests = false, combat = false },
     goals = { gold = 0, xp = 0 },
     lootOpen = { coin = false, items = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
     ahBids = {}, -- bids placed and not yet won or outbid
@@ -29,6 +29,7 @@ local DEFAULTS = {
     perHour = true, locked = false, hidden = false, scale = 1, alpha = 0.75,
     minimap = { show = true, angle = 220 },
     resetOnLogin = false,
+    weeklyRecap = true,
     recordDungeons = true,
     recordPvP = true,
     history = {},
@@ -168,6 +169,7 @@ local SEGMENT = {
     hk = 0, honor = 0, kb = 0, deaths = 0, wins = 0, losses = 0, rep = {},
     itemV = {}, itemN = {}, itemQ = {},
     ahSold = {}, ahSoldN = {}, ahBuy = {}, ahBuyN = {}, ahDep = {}, ahPost = {}, ahExp = {}, ahCan = {}, ahCut = 0, ahOutbid = 0,
+    zones = {},
     inc = {}, exp = {}, quests = 0, questXP = 0, questGold = 0, combat = 0, fights = 0, tm = {},
     src = { xp = {}, kills = {}, coin = {}, loot = {} },
 }
@@ -662,6 +664,141 @@ local function SetMoneyContext(ctx, open)
     end
 end
 
+-- time to max level: XP left (the rest of this level plus every level after it) at your recent XP per hour
+spend.LEVEL_XP = { 400, 900, 1400, 2100, 2800, 3600, 4500, 5400, 6500, 7600, 8800, 10100, 11400, 12900, 14400, 16000,
+    17700, 19400, 21300, 23200, 25200, 27300, 29400, 31700, 34000, 36400, 38900, 41400, 44300, 47400, 50800, 54500, 58600,
+    62800, 67100, 71600, 76100, 80800, 85700, 90700, 95800, 101000, 106300, 111800, 117500, 123200, 129100, 135100, 141200,
+    147500, 153900, 160400, 167100, 173900, 180800, 187900, 195000, 202300, 209800 } -- XP from level i to i + 1
+function spend.ToMax()
+    local lvl, max = UnitLevel("player"), MaxLevel()
+    if lvl >= max then return nil end
+    local left = UnitXPMax("player") - UnitXP("player")
+    for l = lvl + 1, max - 1 do left = left + (spend.LEVEL_XP[l] or 0) end
+    -- rate: the last 7 days you played (at least 10 minutes), else this session
+    local xp, t, src = 0, 0, "last 7 days"
+    for i = 0, 6 do
+        local d = db.days[date("%Y-%m-%d", time() - i * 86400)]
+        if d then xp, t = xp + (d.xp or 0), t + (d.elapsed or 0) end
+    end
+    if t < 600 then xp, t, src = db.session.xp, db.session.elapsed, "this session" end
+    if t < 600 or xp <= 0 then return left end
+    local rate = xp / t * 3600
+    return left, rate, left / rate * 3600, src
+end
+
+-- stats by zone: once a second, whatever the session gained goes to the zone you're in
+function spend.ZoneTick(dt)
+    local ses = db.session
+    if not ses then return end
+    local z = GetRealZoneText and GetRealZoneText() or ""
+    if z == "" then z = "Unknown" end
+    local cur = { ses = ses, xp = ses.xp, gold = ses.coin + ses.loot, kills = ses.kills }
+    local last = spend.zlast
+    spend.zlast = cur
+    if not last or last.ses ~= ses then return end
+    local dxp, dgold, dkills = math.max(0, cur.xp - last.xp), math.max(0, cur.gold - last.gold), math.max(0, cur.kills - last.kills)
+    local counting = not ses.paused
+    if not counting and dxp + dgold + dkills == 0 then return end
+    Each(function(t)
+        t.zones = t.zones or {}
+        local e = t.zones[z]
+        if not e then e = { t = 0, xp = 0, gold = 0, kills = 0 }; t.zones[z] = e end
+        if counting then e.t = e.t + dt end
+        e.xp, e.gold, e.kills = e.xp + dxp, e.gold + dgold, e.kills + dkills
+    end)
+end
+
+-- zones of a segment, most time first: { name, t, xp, gold, kills }
+function spend.ZoneList(seg)
+    local list = {}
+    for name, e in pairs(seg.zones or {}) do
+        if e.t >= 30 or e.xp > 0 or e.gold > 0 then
+            list[#list + 1] = { name = name, t = e.t, xp = e.xp, gold = e.gold, kills = e.kills }
+        end
+    end
+    table.sort(list, function(a, b) return a.t > b.t end)
+    return list
+end
+
+function spend.ZoneRates(e)
+    if e.t < 60 then return "|cff888888under a minute|r" end
+    return Short(e.xp / e.t * 3600) .. " XP  " .. Money(e.gold / e.t * 3600, true) .. "  |cff999999/hr|r"
+end
+
+-- weekly summary: last week (Monday to Sunday) once, the first time you log in on a new week
+function spend.WeekKeys(back)
+    local now = time()
+    local wd = tonumber(date("%w", now))
+    local monday = now - ((wd + 6) % 7) * 86400 - back * 7 * 86400
+    local keys = {}
+    for i = 0, 6 do keys[#keys + 1] = date("%Y-%m-%d", monday + i * 86400) end
+    return keys, monday
+end
+
+function spend.WeekLine(back, label)
+    local keys, monday = spend.WeekKeys(back)
+    local w = { t = 0, xp = 0, gold = 0, net = 0, kills = 0, quests = 0 }
+    local best
+    for _, k in ipairs(keys) do
+        local d = db.days[k]
+        if d and (d.elapsed or 0) >= 60 then
+            w.t, w.xp, w.gold = w.t + d.elapsed, w.xp + d.xp, w.gold + d.coin + d.loot
+            w.net, w.kills, w.quests = w.net + NetOf(d), w.kills + d.kills, w.quests + (d.quests or 0)
+            local score = d.xp + (d.coin + d.loot) / 10
+            if not best or score > best.score then best = { score = score, key = k, d = d } end
+        end
+    end
+    local range = date("%b %d", monday) .. " - " .. date("%b %d", monday + 6 * 86400)
+    if w.t < 60 then return TAG .. label .. " (" .. range .. "): nothing played." end
+    local line = TAG .. label .. " (" .. range .. "): " .. Dur(w.t) .. " played, " .. Short(w.xp) .. " XP, "
+        .. Money(w.gold, true) .. " looted, net " .. SignedMoney(w.net, true) .. ", " .. w.kills .. " kills, " .. w.quests .. " quests."
+    if best then
+        line = line .. " Best day: " .. DayLabel(best.key, "%A") .. " (" .. Dur(best.d.elapsed) .. ", " .. Short(best.d.xp) .. " XP, "
+            .. Money(best.d.coin + best.d.loot, true) .. ")."
+    end
+    return line
+end
+
+function spend.WeeklyRecap(force)
+    local _, monday = spend.WeekKeys(0)
+    local key = date("%Y-%m-%d", monday)
+    if not force then
+        if not db.weeklyRecap or db.weekShown == key then return end
+        db.weekShown = key
+    end
+    print(spend.WeekLine(1, "Last week"))
+    if force then print(spend.WeekLine(0, "This week so far")) end
+end
+
+-- data broker feed (Titan Panel, ElvUI, Bazooka...): only when one of them already loaded LibDataBroker
+function spend.Broker()
+    local ldb = LibStub and LibStub("LibDataBroker-1.1", true)
+    if not ldb or spend.ldb then return end
+    spend.ldb = ldb:NewDataObject("SimpleSessionTracker", {
+        type = "data source", label = "Session", text = "-", icon = "Interface\AddOns\SimpleSessionTracker\icon",
+        OnClick = function(_, button)
+            if button == "RightButton" then SlashCmdList.SIMPLESESSIONTRACKER("options")
+            else SlashCmdList.SIMPLESESSIONTRACKER(db.hidden and "show" or "hide") end
+        end,
+        OnTooltipShow = function(tip)
+            local ses = db.session
+            tip:AddLine("Simple Session Tracker")
+            tip:AddDoubleLine("Time", Dur(ses.elapsed), 1, 1, 1, 1, 1, 1)
+            tip:AddDoubleLine("XP", Comma(ses.xp) .. "  (" .. Short(PerHourOf(ses, ses.xp)) .. "/hr)", 1, 1, 1, 1, 1, 1)
+            tip:AddDoubleLine("Loot value", Money(ses.coin + ses.loot, true) .. "  (" .. Money(PerHourOf(ses, ses.coin + ses.loot), true) .. "/hr)", 1, 1, 1, 1, 1, 1)
+            tip:AddDoubleLine("Net gold", SignedMoney(NetOf(ses), true), 1, 1, 1, 1, 1, 1)
+            tip:AddLine("Click: show or hide.  Right-click: settings.", 0.6, 0.6, 0.6)
+        end,
+    })
+end
+
+function spend.BrokerText()
+    local o, ses = spend.ldb, db.session
+    if not (o and ses) then return end
+    local lvl = UnitLevel("player") < MaxLevel()
+    o.text = (lvl and (Short(PerHourOf(ses, ses.xp)) .. " XP/hr  ") or "") .. Money(PerHourOf(ses, ses.coin + ses.loot), true) .. "/hr"
+end
+
 local function MoneyContext()
     if moneyCtx and (ctxOpen or GetTime() < ctxUntil) then return moneyCtx end
     return nil
@@ -895,6 +1032,11 @@ local function RowTip(r)
             local rate = PerHour(s.xp)
             if rate > 0 then TipLine("Time to level", "~" .. Dur(need / rate * 3600)) end
             if s.kills > 0 and s.killXP > 0 then TipLine("Kills to level", "~" .. Comma(math.ceil(need / (s.killXP / s.kills)))) end
+            local left, rate, secs, src = spend.ToMax()
+            if left then
+                TipLine("XP to " .. MaxLevel(), Comma(left))
+                if secs then TipLine("Time to " .. MaxLevel(), "~" .. Dur(secs) .. " played  |cff999999(" .. Short(rate) .. "/hr, " .. src .. ")|r") end
+            end
             local rested = GetXPExhaustion and GetXPExhaustion()
             if rested and rested > 0 then TipLine("Rested XP", Comma(rested)) end
         end
@@ -923,6 +1065,14 @@ local function RowTip(r)
         local sk = SkillList(s)
         if #sk == 0 then GameTooltip:AddLine("None yet.", 0.6, 0.6, 0.6) end
         for _, e in ipairs(sk) do TipLine(e.name, "+" .. e.v) end
+    elseif k == "zones" then
+        TipTitle("Zones", "Time spent in each zone, with XP and gold (loot) per hour there, to find the best place to level or farm.")
+        local list = spend.ZoneList(s)
+        if #list == 0 then GameTooltip:AddLine("None yet.", 0.6, 0.6, 0.6) end
+        for i = 1, math.min(#list, 12) do
+            local e = list[i]
+            TipLine(e.name .. "  |cff999999" .. Dur(e.t) .. "|r", spend.ZoneRates(e))
+        end
     elseif k == "ah" then
         TipTitle("Auction house", "Your auction house trading. Sales and expired auctions count when you take them from the mailbox; sales are after the auction house cut.")
         local sold, bought, dep, nSold, nFail = spend.ah.Totals(s)
@@ -961,6 +1111,7 @@ local ROWS = {
     { key = "net",    label = "Net gold",      color = { 0.95, 0.75, 0.20 } },
     { key = "exp",    label = "Expenses",      color = { 0.85, 0.35, 0.35 } },
     { key = "ah",     label = "Auction house", color = { 0.90, 0.60, 0.25 } },
+    { key = "zones",  label = "Zones",         color = { 0.45, 0.80, 0.55 } },
     { key = "gather", label = "Gathering",     color = { 0.30, 0.80, 0.75 } },
     { key = "skills", label = "Skill-ups",     color = { 0.95, 0.55, 0.25 } },
     { key = "rep",    label = "Reputation",    color = { 0.35, 0.75, 0.95 } },
@@ -1041,6 +1192,13 @@ local function SubList()
         return list
     end
     if k == "exp" then return Top(s.exp, SUB_MAX) end
+    if k == "zones" then
+        local list = {}
+        for _, e in ipairs(spend.ZoneList(s)) do
+            list[#list + 1] = { name = e.name .. "  |cff999999" .. Dur(e.t) .. "|r", v = e.t, vtext = spend.ZoneRates(e) }
+        end
+        return list
+    end
     if k == "ah" then
         -- four parts, each opens on click: sold, bought, deposits & fees, failed auctions
         local open, list = db.lootOpen, {}
@@ -1128,6 +1286,11 @@ Render = function()
                     if e == 0 then return "|cff888888none yet|r" end
                     return "|cffff6666-|r" .. Money(e) .. Rate(Money(PerHour(e), true))
                 end)(),
+                zones = (function()
+                    local list = spend.ZoneList(s)
+                    if #list == 0 then return "|cff888888none yet|r" end
+                    return list[1].name .. (#list > 1 and ("  |cff999999(" .. #list .. " zones)|r") or "")
+                end)(),
                 ah = (function()
                     local sold, bought, dep, nSold, nFail = spend.ah.Totals(s)
                     if sold + bought + dep + nFail + (s.ahOutbid or 0) == 0 and next(s.ahPost) == nil then return "|cff888888none yet|r" end
@@ -1169,7 +1332,7 @@ Render = function()
             local money = db.expanded ~= "xp" and db.expanded ~= "skills" and db.expanded ~= "gather" and db.expanded ~= "rep"
             local whole = (db.expanded == "xp" and s.xp) or (db.expanded == "time" and s.elapsed) or (db.expanded == "skills" and SkillTotal(s))
                 or (db.expanded == "gather" and GatherTotals(s))
-                or (db.expanded == "rep" and 0) or (db.expanded == "net" and 0) or (db.expanded == "ah" and 0)
+                or (db.expanded == "rep" and 0) or (db.expanded == "net" and 0) or (db.expanded == "ah" and 0) or (db.expanded == "zones" and 0)
                 or (db.expanded == "exp" and SumTbl(s.exp)) or total
             local top = 0
             for _, e in ipairs(list) do if e.v > top then top = e.v end end
@@ -1459,7 +1622,7 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "scale", "alpha", "collapsed" }) do
+    for _, k in ipairs({ "perHour", "showETA", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -3105,6 +3268,7 @@ local function BuildOptions()
         value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted and vendor value at the top, then items by where they dropped.",
         net = "Your real gold change: all income minus all expenses. Hover for the breakdown.",
         exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots.",
+        zones = "Time in each zone with XP and gold per hour there, to find the best place to level or farm.",
         ah = "Auction house trading: gold made and spent per item, deposits, and expired or cancelled auctions. Click the row for the lists.",
         gather = "Items from mining, herbalism, skinning and fishing.",
         skills = "Skill points gained in professions and weapon skills.",
@@ -3158,6 +3322,8 @@ local function BuildOptions()
         "Pauses the timer when you go AFK and starts it again when you're back, so your per-hour rates stay honest.")
     Box("Reset session on login", function() return db.resetOnLogin end, function(v) db.resetOnLogin = v end,
         "Start a fresh session each time you log in to this character (the old one is kept in the history). A /reload never resets it.")
+    Box("Weekly summary", function() return db.weeklyRecap end, function(v) db.weeklyRecap = v end,
+        "The first time you log in on a new week, post a short recap of last week in your chat window (only you see it). /sst week shows it any time.")
     y = y - 6
     Section("PvP")
     RowBox("pvp", "Show PvP row", "Adds a PvP row. Pick what it shows below; hovering the row always shows everything.")
@@ -3259,6 +3425,8 @@ ev:SetScript("OnUpdate", function(_, dt)
         local run = db.run
         if run and run.outsideSince and time() - run.outsideSince > RUN_GRACE then FinishRun() end
         if ses and not ses.paused then spend.Sample(ses) end -- one timeline point a minute for the session graph
+        spend.ZoneTick(1)
+        spend.BrokerText()
         syncAcc = syncAcc + 1
         if bgKB and syncAcc % 15 == 0 and RequestBattlefieldScoreData then RequestBattlefieldScoreData() end
         if syncAcc >= 60 then syncAcc = 0; SyncAccount(false) end
@@ -3385,6 +3553,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
         end
         if db.sources.show then SetSourcesShown(true) end
         if db.graph.show then SetGraphShown(true) end
+        spend.Broker()
+        if C_Timer and C_Timer.After then C_Timer.After(6, function() spend.WeeklyRecap(false) end) else spend.WeeklyRecap(false) end
         print(TAG .. "loaded. " .. (db.hidden and "Window hidden: click the minimap button or type /sst show." or "/sst for commands."))
         return
     end
@@ -3612,7 +3782,9 @@ SLASH_SIMPLESESSIONTRACKER2 = "/simplesessiontracker"
 SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     if not db then return end
     local cmd, arg = (input or ""):lower():match("^(%S*)%s*(.-)$")
-    if cmd == "defaults" then
+    if cmd == "week" or cmd == "weekly" then
+        spend.WeeklyRecap(true)
+    elseif cmd == "defaults" then
         RestoreDefaults(); print(TAG .. "settings restored to the defaults.")
     elseif cmd == "reset" then
         Reset()
@@ -3650,7 +3822,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "scale" and tonumber(arg) then
         db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
     else
-        print(TAG .. "/sst reset | defaults | pause | lock | hide | show | options | runs | sources | days | goal | report [say|party|raid|guild] | minimap | scale <0.5-2>")
+        print(TAG .. "/sst reset | defaults | week | pause | lock | hide | show | options | runs | sources | days | goal | report [say|party|raid|guild] | minimap | scale <0.5-2>")
     end
     Render()
 end

@@ -9,6 +9,10 @@
 - Graph: Compare draws a second line: the previous period, or another stat on its own scale (numbers on the right)
 - Graph: with All characters, Split shows one line per character (or stacked bars), colored by class, with a legend
 - Graph: hover anywhere on the plot for a guide line and a marker on the nearest point
+- Time to 60: hover the XP row to see the XP left to max level and about how long it will take at your last 7 days' XP per hour
+- New optional Zones row: time in each zone with XP and gold per hour there
+- Weekly summary: the first time you log in on a new week, a one-line recap of last week goes in your chat window (only you see it). Turn it off in settings; `/sst week` shows it any time
+- Data broker feed for Titan Panel, ElvUI, Bazooka and similar bars: XP and gold per hour, hover for more, click to show or hide (only if one of those is installed)
 
 ## 1.2.0
 
