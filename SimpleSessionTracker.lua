@@ -182,10 +182,38 @@ local function SavePos(self)
 end
 
 local lockBtn, lockCheck
+
+-- A small flat padlock drawn from plain rectangles, in the same gold as the other title-bar buttons.
+-- Locked: shackle closed. Unlocked: shackle lifted on the left, and grey.
+local function MakeLockIcon(b)
+    local parts = {}
+    local function Rect(w, h)
+        local t = b:CreateTexture(nil, "ARTWORK")
+        t:SetSize(w, h)
+        parts[#parts + 1] = t
+        return t
+    end
+    local body = Rect(10, 7)
+    body:SetPoint("CENTER", b, "CENTER", 0, -2)
+    local right = Rect(2, 5)
+    right:SetPoint("BOTTOMRIGHT", body, "TOPRIGHT", -2, 0)
+    local left = Rect(2, 5)
+    local top = Rect(6, 2)
+    top:SetPoint("TOPLEFT", left, "TOPLEFT")
+    top:SetPoint("TOPRIGHT", right, "TOPRIGHT")
+    b.lockParts = { body = body, left = left, right = right, all = parts }
+end
+
 local function RefreshLock()
-    if lockBtn then
-        lockBtn.icon:SetTexture(db.locked and "Interface\\Buttons\\LockButton-Locked-Up" or "Interface\\Buttons\\LockButton-Unlocked-Up")
-        lockBtn.icon:SetVertexColor(db.locked and 1 or 0.6, db.locked and 0.82 or 0.6, db.locked and 0 or 0.6)
+    if lockBtn and lockBtn.lockParts then
+        local p, locked = lockBtn.lockParts, db.locked
+        -- locked: both legs sit on the body. unlocked: the right leg is taller and the left leg floats above the body.
+        p.right:SetHeight(locked and 5 or 8)
+        p.left:ClearAllPoints()
+        p.left:SetPoint("BOTTOMLEFT", p.body, "TOPLEFT", 2, locked and 0 or 3)
+        local r, g, bl = 1, 0.82, 0
+        if not locked then r, g, bl = 0.7, 0.7, 0.7 end
+        for _, t in ipairs(p.all) do t:SetColorTexture(r, g, bl, 1) end
     end
     if lockCheck then lockCheck:SetChecked(db.locked) end
 end
@@ -288,8 +316,8 @@ local function BuildFrame()
     TitleButton(title, "R", "Reset session", Reset, -22)
     pauseBtn = TitleButton(title, "II", "Pause / resume timer", function() db.session.paused = not db.session.paused; Render() end, -42)
     TitleButton(title, nil, "Settings", function() ToggleOptions() end, -62, "Interface\\Buttons\\UI-OptionsButton")
-    lockBtn = TitleButton(title, nil, "Lock / unlock window position", function() SetLocked(not db.locked) end, -82,
-        "Interface\\Buttons\\LockButton-Unlocked-Up")
+    lockBtn = TitleButton(title, nil, "Lock / unlock window position", function() SetLocked(not db.locked) end, -82)
+    MakeLockIcon(lockBtn)
     RefreshLock()
 
     for _, def in ipairs(ROWS) do
