@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The resume (play) button is now a solid triangle matching the pause button
 - /sst defaults: put the rows and options back to the defaults (same as the Restore defaults button, which now also resets the graph choices)
 - Graph: pick from 16 things to graph (XP, gold, gold looted, vendor value, net gold, income, expenses, auction house, time played, time in combat, kills, quests, deaths, levels, honorable kills, honor) from the menu in the title bar
 - Graph: line graphs that read left to right. Auto style uses a line for gold, XP and honor trends, per-hour rates and running totals, and bars for counts and time; click the style button to force Line or Bars

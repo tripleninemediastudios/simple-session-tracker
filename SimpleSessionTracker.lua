@@ -1202,7 +1202,11 @@ Render = function()
                 end
             end
         end
-        if pauseBtn then pauseBtn.text:SetText(db.session.paused and ">" or "II") end
+        if pauseBtn then
+            local paused = db.session.paused
+            pauseBtn.text:SetText(paused and "" or "II")
+            for _, t in ipairs(pauseBtn.play or {}) do t:SetShown(paused and true or false) end
+        end
     end
     if RenderSources then RenderSources() end
     if RenderGraph then RenderGraph() end
@@ -1496,6 +1500,17 @@ local function BuildFrame()
     TitleButton(title, "R", { "Reset session", "Sets the session's time, XP, coin and loot back to zero. Asks first. Dungeon runs are kept." }, ConfirmReset, -22)
     pauseBtn = TitleButton(title, "II", { "Pause / resume", "Stops the session timer (and a dungeon run's timer) while you're away. XP and loot still count." },
         function() db.session.paused = not db.session.paused; db.session.afkPaused = nil; Render() end, -42)
+    -- the resume (play) icon: a solid triangle drawn from 1-pixel columns, in the same gold as the "II"
+    pauseBtn.play = {}
+    for i = 0, 4 do
+        local t = pauseBtn:CreateTexture(nil, "ARTWORK")
+        PixelSize(t, 1, 9 - 2 * i)
+        PixelPoint(t, "BOTTOMLEFT", pauseBtn, "BOTTOMLEFT", 7 + i, 3 + i)
+        if t.SetSnapToPixelGrid then t:SetSnapToPixelGrid(true); t:SetTexelSnappingBias(0) end
+        t:SetColorTexture(1, 0.82, 0, 1)
+        t:Hide()
+        pauseBtn.play[#pauseBtn.play + 1] = t
+    end
     TitleButton(title, nil, { "Settings", "Rows, per-hour rates, size, opacity, dungeon runs, the sources window and more." },
         function() ToggleOptions() end, -62, "Interface\\Buttons\\UI-OptionsButton")
     lockBtn = TitleButton(title, nil, function()
