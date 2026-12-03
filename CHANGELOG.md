@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Time on mount: the Time row's breakdown now has a Mounted line
+- Time on mount and camping: the Time row's breakdown now has Mounted and Camping (at a campfire / in a sleeping bag) lines
 - XP row hover: time played on your current level (exact after a level-up or once you type /played)
 - Loot value: quest rewards (gold and items) get their own group in the breakdown, shown once you've had one, so Gold looted and Vendor value only count what you looted. The row's total is unchanged
 - Flight timer: while you're on a flight path, a small bar counts down the time left. Each route is learned the first time you fly it and remembered for all your characters. Drag the bar to move it; turn it off in settings

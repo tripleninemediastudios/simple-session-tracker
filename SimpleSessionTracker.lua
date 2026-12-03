@@ -328,8 +328,8 @@ local function SpellName(id)
 end
 
 -- what you're doing right now, for the Time breakdown (combat is timed from its own events)
-local TIME_LABEL = { dead = "Dead", flight = "Flight paths", mount = "Mounted", food = "Eating & drinking", town = "In town / inn", other = "Out and about" }
-local TIME_ORDER = { "combat", "dead", "flight", "mount", "food", "town", "other" }
+local TIME_LABEL = { dead = "Dead", flight = "Flight paths", mount = "Mounted", camp = "Camping (campfire / sleeping bag)", food = "Eating & drinking", town = "In town / inn", other = "Out and about" }
+local TIME_ORDER = { "combat", "dead", "flight", "mount", "camp", "food", "town", "other" }
 local foodNames
 local function Eating()
     if not foodNames then
@@ -362,6 +362,12 @@ local function Activity()
     if UnitAffectingCombat("player") then return "combat" end
     if Eating() then return "food" end
     if IsMounted and IsMounted() then return "mount" end
+    -- WoW Forever camping: the campfire's buff (the sleeping bag beside it makes you "resting" too)
+    for i = 1, 40 do
+        local name = UnitBuff("player", i)
+        if not name then break end
+        if name:lower():find("campfire") then return "camp" end
+    end
     if IsResting and IsResting() then return "town" end
     return "other"
 end
