@@ -21,7 +21,7 @@ local SRC_OTHER = "Other"
 
 local DEFAULTS = {
     rows = { time = true, xp = true, value = true, net = true,
-        skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, quests = false, combat = false },
+        skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, crafting = false, quests = false, combat = false },
     goals = { gold = 0, xp = 0 },
     lootOpen = { coin = false, items = false, quest = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
     ahBids = {}, -- bids placed and not yet won or outbid
@@ -170,7 +170,7 @@ local SEGMENT = {
     hk = 0, honor = 0, kb = 0, deaths = 0, wins = 0, losses = 0, rep = {},
     itemV = {}, itemN = {}, itemQ = {}, qItemV = {}, qItemN = {},
     ahSold = {}, ahSoldN = {}, ahBuy = {}, ahBuyN = {}, ahDep = {}, ahPost = {}, ahExp = {}, ahCan = {}, ahCut = 0, ahOutbid = 0,
-    zones = {},
+    zones = {}, crafts = {},
     inc = {}, exp = {}, quests = 0, questXP = 0, questGold = 0, combat = 0, fights = 0, tm = {},
     src = { xp = {}, kills = {}, coin = {}, loot = {} },
 }
@@ -328,8 +328,8 @@ local function SpellName(id)
 end
 
 -- what you're doing right now, for the Time breakdown (combat is timed from its own events)
-local TIME_LABEL = { dead = "Dead", flight = "Flight paths", mount = "Mounted", sleep = "Sleeping bag", camp = "At a campfire", food = "Eating & drinking", town = "In town / inn", other = "Out and about" }
-local TIME_ORDER = { "combat", "dead", "flight", "mount", "sleep", "camp", "food", "town", "other" }
+local TIME_LABEL = { dead = "Dead", flight = "Flight paths", craft = "Crafting", mount = "Mounted", sleep = "Sleeping bag", camp = "At a campfire", food = "Eating & drinking", town = "In town / inn", other = "Out and about" }
+local TIME_ORDER = { "combat", "dead", "flight", "craft", "mount", "sleep", "camp", "food", "town", "other" }
 -- your buff number i: name and spell ID (newer clients dropped UnitBuff for C_UnitAuras)
 local function BuffAt(i)
     if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
@@ -624,6 +624,8 @@ function spend.Install()
     local ah = spend.ah
     -- remember the item put in the auction slot (the slot can be empty again by the time the post goes through)
     spend.Hook("TakeTaxiNode", function(index) spend.FlightTaken(index) end)
+    spend.Hook("DoTradeSkill", function(index) spend.CraftStart(GetTradeSkillInfo and (GetTradeSkillInfo(index))) end)
+    spend.Hook("DoCraft", function(index) spend.CraftStart(GetCraftInfo and (GetCraftInfo(index))) end)
     spend.Hook("ClickAuctionSellItemButton", function()
         local name = GetAuctionSellItemInfo and GetAuctionSellItemInfo()
         if name then ah.sellName = name end
@@ -751,6 +753,63 @@ end
 function spend.ZoneRates(e)
     if e.t < 60 then return "|cff888888under a minute|r" end
     return Short(e.xp / e.t * 3600) .. " XP  " .. Money(e.gold / e.t * 3600, true) .. "  |cff999999/hr|r"
+end
+
+-- crafting: time with a profession window open while making something, and what you made, per profession
+spend.craft = {}
+function spend.CraftOpen(kind)
+    local c = spend.craft
+    if kind == "trade" then c.prof = GetTradeSkillLine and GetTradeSkillLine() or nil
+    elseif kind == "craft" then c.prof = (GetCraftDisplaySkillLine and GetCraftDisplaySkillLine()) or (GetCraftName and GetCraftName()) or nil
+    else c.prof, c.want = nil, nil end
+    if c.prof == "UNKNOWN" or c.prof == "" then c.prof = nil end
+end
+-- the recipe you clicked (Create or Create All), so only that spell counts as a craft
+function spend.CraftStart(name)
+    if name then spend.craft.want, spend.craft.last = name, GetTime() end
+end
+function spend.CraftDone(spellID)
+    local c = spend.craft
+    local name = spellID and SpellName(spellID)
+    if not (c.prof and c.want and name and name == c.want) then return end
+    c.last = GetTime()
+    local prof = c.prof
+    Each(function(t)
+        t.crafts = t.crafts or {}
+        local e = t.crafts[prof]
+        if not e then e = { t = 0, n = 0, items = {} }; t.crafts[prof] = e end
+        e.n = e.n + 1
+        e.items[name] = (e.items[name] or 0) + 1
+    end)
+end
+-- what you're doing now: crafting wins over everything but dead, flying and combat
+function spend.CraftAct(act)
+    local c = spend.craft
+    if not (c.prof and c.want) or act == "dead" or act == "flight" or act == "combat" then return act end
+    local casting = (UnitCastingInfo and UnitCastingInfo("player")) or (CastingInfo and CastingInfo())
+    if casting or GetTime() - (c.last or 0) < 4 then return "craft" end
+    return act
+end
+function spend.CraftTick(dt, act)
+    local ses, prof = db.session, spend.craft.prof
+    if not (ses and not ses.paused and act == "craft" and prof) then return end
+    Each(function(t)
+        t.crafts = t.crafts or {}
+        local e = t.crafts[prof]
+        if not e then e = { t = 0, n = 0, items = {} }; t.crafts[prof] = e end
+        e.t = e.t + dt
+    end)
+end
+function spend.CraftList(seg)
+    local list = {}
+    for name, e in pairs(seg.crafts or {}) do
+        if e.t >= 1 or e.n > 0 then list[#list + 1] = { name = name, t = e.t, n = e.n, items = e.items or {} } end
+    end
+    table.sort(list, function(a, b) return a.t > b.t end)
+    return list
+end
+function spend.CraftMade(e)
+    return e.n .. " made" .. (e.t >= 60 and e.n > 0 and ("  |cff999999(" .. Short(e.n / e.t * 3600) .. "/hr)|r") or "")
 end
 
 -- weekly summary: last week (Monday to Sunday) once, the first time you log in on a new week
@@ -1253,6 +1312,17 @@ local function RowTip(r)
         local sk = SkillList(s)
         if #sk == 0 then GameTooltip:AddLine("None yet.", 0.6, 0.6, 0.6) end
         for _, e in ipairs(sk) do TipLine(e.name, "+" .. e.v) end
+    elseif k == "crafting" then
+        TipTitle("Crafting", "Time spent making things with your professions (Create or Create All), and what you made.")
+        local list = spend.CraftList(s)
+        if #list == 0 then GameTooltip:AddLine("None yet.", 0.6, 0.6, 0.6) end
+        for _, e in ipairs(list) do
+            TipLine(e.name .. "  |cff999999" .. Dur(e.t) .. "|r", spend.CraftMade(e))
+            local items = {}
+            for name, c in pairs(e.items) do items[#items + 1] = { name = name, c = c } end
+            table.sort(items, function(a, b) return a.c > b.c end)
+            for i = 1, math.min(#items, 5) do TipLine("     |cffbbbbbb" .. items[i].name .. "|r", "x" .. items[i].c) end
+        end
     elseif k == "zones" then
         TipTitle("Zones", "Time spent in each zone, with XP and gold (loot) per hour there, to find the best place to level or farm.")
         local list = spend.ZoneList(s)
@@ -1300,6 +1370,7 @@ local ROWS = {
     { key = "exp",    label = "Expenses",      color = { 0.85, 0.35, 0.35 } },
     { key = "ah",     label = "Auction house", color = { 0.90, 0.60, 0.25 } },
     { key = "zones",  label = "Zones",         color = { 0.45, 0.80, 0.55 } },
+    { key = "crafting", label = "Crafting",    color = { 0.80, 0.60, 0.95 } },
     { key = "gather", label = "Gathering",     color = { 0.30, 0.80, 0.75 } },
     { key = "skills", label = "Skill-ups",     color = { 0.95, 0.55, 0.25 } },
     { key = "rep",    label = "Reputation",    color = { 0.35, 0.75, 0.95 } },
@@ -1403,6 +1474,13 @@ local function SubList()
         return list
     end
     if k == "exp" then return Top(s.exp, SUB_MAX) end
+    if k == "crafting" then
+        local list = {}
+        for _, e in ipairs(spend.CraftList(s)) do
+            list[#list + 1] = { name = e.name .. "  |cff999999" .. Dur(e.t) .. "|r", v = e.t, vtext = spend.CraftMade(e) }
+        end
+        return list
+    end
     if k == "zones" then
         local list = {}
         for _, e in ipairs(spend.ZoneList(s)) do
@@ -1499,6 +1577,12 @@ Render = function()
                     if e == 0 then return "|cff888888none yet|r" end
                     return "|cffff6666-|r" .. Money(e) .. Rate(Money(PerHour(e), true))
                 end)(),
+                crafting = (function()
+                    local list, t, n = spend.CraftList(s), 0, 0
+                    if #list == 0 then return "|cff888888none yet|r" end
+                    for _, e in ipairs(list) do t, n = t + e.t, n + e.n end
+                    return Dur(t) .. "  |cff999999(" .. n .. " made)|r"
+                end)(),
                 zones = (function()
                     local list = spend.ZoneList(s)
                     if #list == 0 then return "|cff888888none yet|r" end
@@ -1545,7 +1629,7 @@ Render = function()
             local money = db.expanded ~= "xp" and db.expanded ~= "skills" and db.expanded ~= "gather" and db.expanded ~= "rep"
             local whole = (db.expanded == "xp" and s.xp) or (db.expanded == "time" and s.elapsed) or (db.expanded == "skills" and SkillTotal(s))
                 or (db.expanded == "gather" and GatherTotals(s))
-                or (db.expanded == "rep" and 0) or (db.expanded == "net" and 0) or (db.expanded == "ah" and 0) or (db.expanded == "zones" and 0)
+                or (db.expanded == "rep" and 0) or (db.expanded == "net" and 0) or (db.expanded == "ah" and 0) or (db.expanded == "zones" and 0) or (db.expanded == "crafting" and 0)
                 or (db.expanded == "exp" and SumTbl(s.exp)) or total
             local top = 0
             for _, e in ipairs(list) do if e.v > top then top = e.v end end
@@ -3574,6 +3658,7 @@ local function BuildOptions()
         value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted and vendor value at the top, then items by where they dropped.",
         net = "Your real gold change: all income minus all expenses. Hover for the breakdown.",
         exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots.",
+        crafting = "Time spent crafting with each profession, and what you made.",
         zones = "Time in each zone with XP and gold per hour there, to find the best place to level or farm.",
         ah = "Auction house trading: gold made and spent per item, deposits, and expired or cancelled auctions. Click the row for the lists.",
         gather = "Items from mining, herbalism, skinning and fishing.",
@@ -3713,7 +3798,7 @@ local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA",
     "PLAYER_XP_UPDATE", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_COMBAT_XP_GAIN",
     "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_FLAGS_CHANGED", "TIME_PLAYED_MSG",
-    "CHAT_MSG_SKILL", "PLAYER_LEVEL_UP", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_START",
+    "CHAT_MSG_SKILL", "PLAYER_LEVEL_UP", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_START", "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "CRAFT_SHOW", "CRAFT_CLOSE",
     "CHAT_MSG_COMBAT_HONOR_GAIN", "PLAYER_DEAD", "UPDATE_BATTLEFIELD_SCORE", "UPDATE_BATTLEFIELD_STATUS",
     "CHAT_MSG_COMBAT_FACTION_CHANGE", "PLAYER_MONEY", "QUEST_TURNED_IN", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ACCEPTED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
@@ -3861,7 +3946,7 @@ ev:SetScript("OnUpdate", function(_, dt)
     acc = acc + dt
     if acc >= 1 then
         acc = 0
-        activity = Activity()
+        activity = spend.CraftAct(Activity())
         local run = db.run
         if run and run.outsideSince and time() - run.outsideSince > RUN_GRACE then FinishRun() end
         if ses and not ses.paused then spend.Sample(ses) end -- one timeline point a minute for the session graph
@@ -3869,6 +3954,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         spend.LevelTick()
         spend.FlightTick()
         spend.ZoneTick(1)
+        spend.CraftTick(1, activity)
         spend.BrokerText()
         syncAcc = syncAcc + 1
         if bgKB and syncAcc % 15 == 0 and RequestBattlefieldScoreData then RequestBattlefieldScoreData() end
@@ -4074,7 +4160,13 @@ ev:SetScript("OnEvent", function(_, event, ...)
         RememberUnit("mouseover")
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
         local unit, _, spellID = ...
-        if unit == "player" then NoteGatherCast(spellID) end
+        if unit == "player" then NoteGatherCast(spellID); spend.CraftDone(spellID) end
+    elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_UPDATE" then
+        spend.CraftOpen("trade")
+    elseif event == "CRAFT_SHOW" then
+        spend.CraftOpen("craft")
+    elseif event == "TRADE_SKILL_CLOSE" or event == "CRAFT_CLOSE" then
+        spend.CraftOpen(nil)
     elseif event == "UPDATE_BATTLEFIELD_SCORE" then
         -- killing blows come from the battleground scoreboard (this client doesn't let addons read the combat log)
         if not (GetNumBattlefieldScores and GetBattlefieldScore) then return end
