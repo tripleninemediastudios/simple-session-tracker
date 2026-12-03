@@ -215,6 +215,9 @@ local function Each(fn)
     fn(Today())
     local run = db.run
     if run and not run.outsideSince then fn(run) end
+    -- lifetime totals (opt-in, account-wide setting): this character and the whole account
+    local acct = SimpleSessionTrackerAccountDB
+    if acct and acct.lifetime == true and db.life and acct.life then fn(db.life); fn(acct.life) end
 end
 
 local function AddTo(tbl, key, v)
@@ -225,6 +228,8 @@ end
 local function ViewSeg(v)
     if v == "session" then return db.session end
     if v == "run" then return db.run end
+    if v == "life" then return db.life end
+    if v == "acct" then return SimpleSessionTrackerAccountDB and SimpleSessionTrackerAccountDB.life end
     if type(v) == "string" then
         if v:sub(1, 2) == "d:" then return db.days[v:sub(3)] end
         local kind, i = v:match("^(%a):(%d+)$")
@@ -243,6 +248,8 @@ local function SegmentName(v)
     if not seg or v == "session" then return "Session" end
     if v:sub(1, 2) == "p:" then return "Session " .. date("%b %d", seg.ended or seg.started) end
     if v:sub(1, 2) == "d:" then return DayLabel(v:sub(3)) end
+    if v == "life" then return "Lifetime: " .. (UnitName("player") or "this character") end
+    if v == "acct" then return "Lifetime: all characters" end
     return seg.name or "Dungeon"
 end
 
@@ -320,8 +327,8 @@ local function SpellName(id)
 end
 
 -- what you're doing right now, for the Time breakdown (combat is timed from its own events)
-local TIME_LABEL = { dead = "Dead", flight = "Flight paths", food = "Eating & drinking", town = "In town / inn", other = "Out and about" }
-local TIME_ORDER = { "combat", "dead", "flight", "food", "town", "other" }
+local TIME_LABEL = { dead = "Dead", flight = "Flight paths", mount = "Mounted", food = "Eating & drinking", town = "In town / inn", other = "Out and about" }
+local TIME_ORDER = { "combat", "dead", "flight", "mount", "food", "town", "other" }
 local foodNames
 local function Eating()
     if not foodNames then
@@ -353,6 +360,7 @@ local function Activity()
     if UnitOnTaxi and UnitOnTaxi("player") then return "flight" end
     if UnitAffectingCombat("player") then return "combat" end
     if Eating() then return "food" end
+    if IsMounted and IsMounted() then return "mount" end
     if IsResting and IsResting() then return "town" end
     return "other"
 end
@@ -824,6 +832,132 @@ function spend.AfkCheck()
         print(TAG .. "welcome back: timer resumed.")
         Render()
     end
+end
+
+-- Lifetime totals: one never-reset segment for this character (db.life) and one for the whole account
+-- (SimpleSessionTrackerAccountDB.life). Opt-in, asked once per account; the setting is account-wide.
+spend.lifeList = {}
+function spend.LifeOn()
+    local a = SimpleSessionTrackerAccountDB
+    return a and a.lifetime == true
+end
+
+-- add one segment into another (numbers add up; drops, skills and item quality merge their own way)
+spend.LIFE_SKIP = { name = true, started = true, ended = true, day = true, paused = true, afkPaused = true, manual = true,
+                    tl = true, result = true, outsideSince = true, pvp = true, rank = true }
+function spend.Merge(dst, src, top)
+    for k, v in pairs(src) do
+        if not (top and spend.LIFE_SKIP[k]) then
+            if type(v) == "number" then
+                dst[k] = (type(dst[k]) == "number" and dst[k] or 0) + v
+            elseif type(v) == "table" then
+                if top and k == "best" then
+                    for _, b in ipairs(v) do table.insert(dst.best, { link = b.link, v = b.v }) end
+                    table.sort(dst.best, function(a, b) return a.v > b.v end)
+                    while #dst.best > 3 do table.remove(dst.best) end
+                elseif top and k == "skills" then
+                    for n, e in pairs(v) do
+                        local d = dst.skills[n]
+                        if d then d.from, d.to = math.min(d.from, e.from), math.max(d.to, e.to)
+                        else dst.skills[n] = { from = e.from, to = e.to } end
+                    end
+                elseif top and k == "itemQ" then
+                    for n, q in pairs(v) do dst.itemQ[n] = dst.itemQ[n] or q end
+                else
+                    if type(dst[k]) ~= "table" then dst[k] = {} end
+                    spend.Merge(dst[k], v, false)
+                end
+            end
+        end
+    end
+    return dst
+end
+
+-- keep lifetime lists to the top 100 items, mobs and zones so the saved file stays small
+function spend.LifePrune(seg)
+    local function Count(t) local n = 0; for _ in pairs(t) do n = n + 1 end; return n end
+    local function Trim(rank, ...)
+        if Count(rank) <= 120 then return end
+        local list = {}
+        for k, v in pairs(rank) do list[#list + 1] = { k = k, v = type(v) == "table" and (v.t or 0) or v } end
+        table.sort(list, function(a, b) return a.v > b.v end)
+        local keep = { [SRC_QUEST] = true }
+        for i = 1, 100 do keep[list[i].k] = true end
+        for _, t in ipairs({ ... }) do for k in pairs(t) do if not keep[k] then t[k] = nil end end end
+    end
+    Trim(seg.itemV, seg.itemV, seg.itemN, seg.itemQ)
+    Trim(seg.src.xp, seg.src.xp, seg.src.kills, seg.src.coin, seg.src.loot)
+    Trim(seg.zones, seg.zones)
+end
+
+-- turn on / set up: the first time, fill the totals from the history that's already saved
+function spend.LifeSetup()
+    spend.lifeList = {}
+    if not spend.LifeOn() then return end
+    local acct = SimpleSessionTrackerAccountDB
+    local first = time()
+    for _, d in pairs(db.days) do first = math.min(first, d.started or first) end
+    if not db.life then
+        db.life = NewSegment("Lifetime")
+        db.life.started = first
+        for _, d in pairs(db.days) do spend.Merge(db.life, d, true) end
+    end
+    Fill(db.life)
+    if not acct.life then
+        local seg = NewSegment("Lifetime (account)")
+        for _, d in pairs(db.days) do spend.Merge(seg, d, true) end
+        -- other characters only have day summaries here: their totals count, their item and mob lists can't
+        local mine = (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?")
+        local EARLIER = "Other characters (before lifetime)"
+        for key, ch in pairs(acct.chars or {}) do
+            if key ~= mine then
+                for _, d in pairs(ch.days or {}) do
+                    for _, k in ipairs({ "elapsed", "xp", "coin", "loot", "kills", "quests", "deaths", "levels", "hk", "honor", "combat", "fights", "items" }) do
+                        seg[k] = (seg[k] or 0) + (d[k] or 0)
+                    end
+                    AddTo(seg.inc, EARLIER, d.inc or 0)
+                    AddTo(seg.exp, EARLIER, d.exp or 0)
+                    if (d.ah or 0) > 0 then AddTo(seg.ahSold, EARLIER, d.ah) elseif (d.ah or 0) < 0 then AddTo(seg.ahBuy, EARLIER, -d.ah) end
+                end
+            end
+        end
+        seg.started = first
+        acct.life = seg
+    end
+    Fill(acct.life)
+    spend.LifePrune(db.life); spend.LifePrune(acct.life)
+    spend.lifeList = { db.life, acct.life }
+end
+
+function spend.SetLifetime(on)
+    local acct = SimpleSessionTrackerAccountDB
+    acct.lifetime = on and true or false
+    spend.LifeSetup()
+    if not on and (db.view == "life" or db.view == "acct") then SetView("session") end
+    print(TAG .. (on and "lifetime totals are on: pick them from the list under the window title."
+        or "lifetime totals are off (what's saved is kept; turn them on again in settings)."))
+    Render()
+end
+
+StaticPopupDialogs["SIMPLESESSIONTRACKER_LIFETIME"] = {
+    text = "Simple Session Tracker\n\nKeep lifetime totals?\n\nA running total for this character and one for your whole account (every character together) that never resets. Open them from the list under the window title.\n\nIt saves more data as you play, so the addon's saved file grows over time. You can change this any time in settings.",
+    button1 = "Turn on",
+    button2 = "Not now",
+    OnAccept = function() spend.SetLifetime(true) end,
+    OnCancel = function()
+        SimpleSessionTrackerAccountDB.lifetime = false
+        print(TAG .. "lifetime totals are off. You can turn them on any time in settings.")
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+-- asked once per account, a few seconds after the first login with this version
+function spend.LifeAsk()
+    local acct = SimpleSessionTrackerAccountDB
+    if acct and acct.lifetime == nil and not InCombatLockdown() then StaticPopup_Show("SIMPLESESSIONTRACKER_LIFETIME") end
 end
 
 local function MoneyContext()
@@ -1884,6 +2018,11 @@ local function FillMenu()
     local function Mark(v) return db.view == v and "|cffffd100> |r" or "" end
 
     Add({ text = Mark("session") .. "Current session", right = Dur(db.session.elapsed), view = "session", seg = db.session })
+    if spend.LifeOn() then
+        local acctLife = SimpleSessionTrackerAccountDB.life
+        Add({ text = Mark("life") .. "|cffffe08aLifetime: " .. (UnitName("player") or "this character") .. "|r", right = Dur(db.life.elapsed), view = "life", seg = db.life })
+        Add({ text = Mark("acct") .. "|cffffe08aLifetime: all characters|r", right = Dur(acctLife.elapsed), view = "acct", seg = acctLife })
+    end
     if db.run then
         Add({ text = Mark("run") .. "|cff66ccffNow: " .. db.run.name .. "|r", right = Dur(db.run.elapsed), view = "run", seg = db.run })
     end
@@ -3443,6 +3582,8 @@ local function BuildOptions()
         "Pauses the timer when you go AFK and starts it again when you're back, so your per-hour rates stay honest.")
     Box("Reset session on login", function() return db.resetOnLogin end, function(v) db.resetOnLogin = v end,
         "Start a fresh session each time you log in to this character (the old one is kept in the history). A /reload never resets it.")
+    Box("Lifetime totals", function() return spend.LifeOn() end, function(v) spend.SetLifetime(v) end,
+        "Keeps a running total for this character and one for your whole account that never resets (open them from the list under the window title). The first time, it's filled in from the days already saved. It saves more data as you play. This setting is shared by all your characters; turning it off keeps what's saved.")
     Box("Weekly summary", function() return db.weeklyRecap end, function(v) db.weeklyRecap = v end,
         "The first time you log in on a new week, post a short recap of last week in your chat window (only you see it). /sst week shows it any time.")
     y = y - 6
@@ -3545,6 +3686,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         local run = db.run
         if run and not run.outsideSince then AddTime(run, dt) end
         AddTime(Today(), dt)
+        for _, seg in ipairs(spend.lifeList) do AddTime(seg, dt) end
     end
     acc = acc + dt
     if acc >= 1 then
@@ -3558,7 +3700,10 @@ ev:SetScript("OnUpdate", function(_, dt)
         spend.BrokerText()
         syncAcc = syncAcc + 1
         if bgKB and syncAcc % 15 == 0 and RequestBattlefieldScoreData then RequestBattlefieldScoreData() end
-        if syncAcc >= 60 then syncAcc = 0; SyncAccount(false) end
+        if syncAcc >= 60 then
+            syncAcc = 0; SyncAccount(false)
+            for _, seg in ipairs(spend.lifeList) do spend.LifePrune(seg) end
+        end
         Render()
     end
 end)
@@ -3672,6 +3817,9 @@ ev:SetScript("OnEvent", function(_, event, ...)
         lastMoney = GetMoney()
         spend.Install()
         SyncAccount(true)
+        spend.LifeSetup()
+        if (db.view == "life" or db.view == "acct") and not spend.LifeOn() then db.view = "session" end
+        if db.view == "life" or db.view == "acct" then s = ViewSeg(db.view) or db.session end
         BuildFrame()
         BuildMinimapButton()
         if db.pendingDefaults then
@@ -3682,7 +3830,12 @@ ev:SetScript("OnEvent", function(_, event, ...)
         if db.sources.show then SetSourcesShown(true) end
         if db.graph.show then SetGraphShown(true) end
         spend.Broker()
-        if C_Timer and C_Timer.After then C_Timer.After(6, function() spend.WeeklyRecap(false) end) else spend.WeeklyRecap(false) end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(6, function() spend.WeeklyRecap(false) end)
+            C_Timer.After(4, spend.LifeAsk)
+        else
+            spend.WeeklyRecap(false)
+        end
         print(TAG .. "loaded. " .. (db.hidden and "Window hidden: click the minimap button or type /sst show." or "/sst for commands."))
         return
     end

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Time on mount: the Time row's breakdown now has a Mounted line
+- Lifetime totals (opt-in): a running total for this character and one for your whole account that never resets, opened from the list under the window title. You're asked once; turn it on or off any time in settings (Tracking > Lifetime totals). The first time, it's filled in from the days already saved. Lists of items, mobs and zones keep the top 100
+
 ## 1.3.1
 
 - Turning off "Pause while AFK" while the timer is paused for being AFK resumes it right away
