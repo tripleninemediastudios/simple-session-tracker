@@ -165,7 +165,7 @@ local SEGMENT = {
     q = {}, qn = {}, best = {}, skills = {}, levels = 0, gather = {},
     hk = 0, honor = 0, kb = 0, deaths = 0, wins = 0, losses = 0, rep = {},
     itemV = {}, itemN = {}, itemQ = {},
-    inc = {}, exp = {}, quests = 0, questXP = 0, questGold = 0, combat = 0, fights = 0,
+    inc = {}, exp = {}, quests = 0, questXP = 0, questGold = 0, combat = 0, fights = 0, tm = {},
     src = { xp = {}, kills = {}, coin = {}, loot = {} },
 }
 
@@ -312,6 +312,44 @@ local function SpellName(id)
         return info and info.name
     end
     if GetSpellInfo then return (GetSpellInfo(id)) end
+end
+
+-- what you're doing right now, for the Time breakdown (combat is timed from its own events)
+local TIME_LABEL = { dead = "Dead", flight = "Flight paths", food = "Eating & drinking", town = "In town / inn", other = "Out and about" }
+local TIME_ORDER = { "combat", "dead", "flight", "food", "town", "other" }
+local foodNames
+local function Eating()
+    if not foodNames then
+        foodNames = {}
+        for _, id in ipairs({ 433, 430 }) do -- the game's "Food" and "Drink" buffs
+            local n = SpellName(id)
+            if n then foodNames[#foodNames + 1] = n:lower() end
+        end
+    end
+    for i = 1, 40 do
+        local name
+        if C_UnitAuras and C_UnitAuras.GetAuraDataByIndex then
+            local a = C_UnitAuras.GetAuraDataByIndex("player", i, "HELPFUL")
+            name = a and a.name
+        elseif UnitBuff then
+            name = UnitBuff("player", i)
+        end
+        if not name then return false end
+        name = name:lower()
+        for _, f in ipairs(foodNames) do
+            if name == f or name:find(f, 1, true) then return true end
+        end
+    end
+    return false
+end
+
+local function Activity()
+    if UnitIsDeadOrGhost("player") then return "dead" end
+    if UnitOnTaxi and UnitOnTaxi("player") then return "flight" end
+    if UnitAffectingCombat("player") then return "combat" end
+    if Eating() then return "food" end
+    if IsResting and IsResting() then return "town" end
+    return "other"
 end
 
 local function GatherName(spellID)
@@ -691,7 +729,7 @@ local function SegmentTip(seg)
 end
 
 -- rows that have no list to expand
-local NO_EXPAND = { time = true, quests = true, combat = true, pvp = true }
+local NO_EXPAND = { quests = true, combat = true, pvp = true }
 
 local function RowTip(r)
     Anchor(r)
@@ -764,7 +802,8 @@ local function RowTip(r)
         for _, e in ipairs(sk) do TipLine(e.name, "+" .. e.v) end
     end
     if not NO_EXPAND[k] then
-        GameTooltip:AddLine(db.expanded == k and "Click to close the source list." or "Click to see where it came from.", 0.6, 0.6, 0.6)
+        local open = k == "time" and "Click to see how the time was spent: combat, dead, flying, eating, in town." or "Click to see where it came from."
+        GameTooltip:AddLine(db.expanded == k and "Click to close the source list." or open, 0.6, 0.6, 0.6)
     end
     GameTooltip:Show()
 end
@@ -798,6 +837,26 @@ local function SubList()
     local k = db.expanded
     if db.collapsed or not k or not db.rows[k] or not s then return {} end
     if k == "xp" then return Top(s.src.xp, SUB_MAX, OtherXP(s)) end
+    if k == "time" then
+        -- how the time was spent: combat, dead (with deaths), flying, eating, in town, the rest
+        local tm, list, known = s.tm or {}, {}, s.combat or 0
+        for _, key in pairs(TIME_ORDER) do
+            if key ~= "combat" and key ~= "other" then known = known + (tm[key] or 0) end
+        end
+        for _, key in ipairs(TIME_ORDER) do
+            local v
+            if key == "combat" then v = s.combat or 0
+            elseif key == "other" then v = math.max(0, s.elapsed - known)
+            else v = tm[key] or 0 end
+            if v >= 1 or (key == "dead" and (s.deaths or 0) > 0) then
+                local name = key == "combat" and ("In combat" .. ((s.fights or 0) > 0 and ("  |cff999999(" .. s.fights .. (s.fights == 1 and " fight)" or " fights)") .. "|r") or ""))
+                    or key == "dead" and ("Dead" .. ((s.deaths or 0) > 0 and ("  |cff999999(" .. s.deaths .. (s.deaths == 1 and " death)" or " deaths)") .. "|r") or ""))
+                    or TIME_LABEL[key]
+                list[#list + 1] = { name = name, v = v, time = true, tkey = key }
+            end
+        end
+        return list
+    end
     if k == "value" then
         -- two parts, each opens on click: gold looted (by source) and vendor value (by item)
         local open = db.lootOpen
@@ -914,7 +973,7 @@ Render = function()
             local want = db.expanded and db.rows[db.expanded] and math.max(1, math.min(#list, SUB_ROWS)) or 0
             if want ~= laidOutSubs then Layout(); return end
             local money = db.expanded ~= "xp" and db.expanded ~= "skills" and db.expanded ~= "gather" and db.expanded ~= "rep"
-            local whole = (db.expanded == "xp" and s.xp) or (db.expanded == "skills" and SkillTotal(s))
+            local whole = (db.expanded == "xp" and s.xp) or (db.expanded == "time" and s.elapsed) or (db.expanded == "skills" and SkillTotal(s))
                 or (db.expanded == "gather" and GatherTotals(s))
                 or (db.expanded == "rep" and 0) or (db.expanded == "net" and 0)
                 or (db.expanded == "exp" and SumTbl(s.exp)) or total
@@ -940,7 +999,8 @@ Render = function()
                     sr.label:SetText(e.name)
                     sr.entry = e
                     local pct = whole > 0 and string.format("  |cff999999%d%%|r", math.floor(e.v / whole * 100 + 0.5)) or ""
-                    if e.skill then sr.value:SetText("+" .. e.v)
+                    if e.time then sr.value:SetText(Dur(e.v) .. pct)
+                    elseif e.skill then sr.value:SetText("+" .. e.v)
                     elseif e.rep then sr.value:SetText(Signed(e.v))
                     elseif e.signed then sr.value:SetText(SignedMoney(e.sv, true))
                     elseif e.gathered then sr.value:SetText("x" .. e.v .. pct)
@@ -2337,19 +2397,27 @@ end
 
 -- The clock runs here rather than on the window, so it keeps counting while the window is hidden.
 local acc, syncAcc, bgKB = 0, 0, nil
+local activity = "other"
+local function AddTime(seg, dt)
+    seg.elapsed = seg.elapsed + dt
+    if activity ~= "combat" then -- combat time comes from the combat events
+        seg.tm = seg.tm or {}
+        seg.tm[activity] = (seg.tm[activity] or 0) + dt
+    end
+end
 ev:SetScript("OnUpdate", function(_, dt)
     if not db then return end
     local ses = db.session
     if ses and not ses.paused then
-        ses.elapsed = ses.elapsed + dt
+        AddTime(ses, dt)
         local run = db.run
-        if run and not run.outsideSince then run.elapsed = run.elapsed + dt end
-        local day = Today()
-        day.elapsed = day.elapsed + dt
+        if run and not run.outsideSince then AddTime(run, dt) end
+        AddTime(Today(), dt)
     end
     acc = acc + dt
     if acc >= 1 then
         acc = 0
+        activity = Activity()
         local run = db.run
         if run and run.outsideSince and time() - run.outsideSince > RUN_GRACE then FinishRun() end
         syncAcc = syncAcc + 1
