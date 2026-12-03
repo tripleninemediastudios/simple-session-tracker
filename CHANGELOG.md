@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
 
 - The resume (play) button is now a solid triangle matching the pause button
 - /sst defaults: put the rows and options back to the defaults (same as the Restore defaults button, which now also resets the graph choices)
