@@ -900,7 +900,11 @@ Render = function()
                     elseif e.rep then sr.value:SetText(Signed(e.v))
                     elseif e.signed then sr.value:SetText(SignedMoney(e.sv, true))
                     elseif e.gathered then sr.value:SetText("x" .. e.v .. pct)
-                    else sr.value:SetText((money and Money(e.v, true) or Short(e.v)) .. pct) end
+                    else
+                        local k = db.expanded == "xp" and not e.other and s.src.kills[e.name]
+                        sr.value:SetText((money and Money(e.v, true) or Short(e.v)) .. pct
+                            .. (k and k > 0 and ("  |cff999999(" .. k .. ")|r") or ""))
+                    end
                     sr.fill:SetWidth(math.max(1, (sr:GetWidth() or 200) * (top > 0 and e.v / top or 0)))
                     sr.fill:Show()
                 else
@@ -1557,7 +1561,9 @@ RenderSources = function()
         if e then
             b.label:SetText(i .. ". " .. e.name)
             local pct = total > 0 and string.format("  |cff999999%d%%|r", math.floor(e.v / total * 100 + 0.5)) or ""
-            b.value:SetText((mode == "gold" and Money(e.v, true) or Short(e.v)) .. pct)
+            local k = not e.other and s.src.kills[e.name]
+            b.value:SetText((mode == "gold" and Money(e.v, true) or Short(e.v)) .. pct
+                .. (k and k > 0 and ("  |cff999999(" .. k .. ")|r") or ""))
             b.fill:SetWidth(math.max(1, width * (top > 0 and e.v / top or 0)))
             b.fill:SetColorTexture(m.color[1], m.color[2], m.color[3], e.other and 0.15 or 0.35)
             b.fill:Show(); b:Show()
