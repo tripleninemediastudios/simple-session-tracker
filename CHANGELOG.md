@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Auction house row (off by default, turn it on in settings): net gold from the auction house, with click-to-open lists of what you sold and bought per item (gold and count), deposits and fees per item, and failed auctions (expired or cancelled) per item. Hover for the auction house cut, auctions posted, outbid count and bids still waiting. Sales and expired auctions count when you take the mail
+
 ## 1.1.0
 
 - Net gold opens into two parts like Loot value: Gained (income by source) and Spent (expenses by type), each clickable

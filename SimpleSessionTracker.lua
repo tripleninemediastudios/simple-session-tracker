@@ -21,9 +21,10 @@ local SRC_OTHER = "Other"
 
 local DEFAULTS = {
     rows = { time = true, xp = true, value = true, net = true,
-        skills = false, gather = false, pvp = false, rep = false, exp = false, quests = false, combat = false },
+        skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, quests = false, combat = false },
     goals = { gold = 0, xp = 0 },
-    lootOpen = { coin = false, items = false, gain = false, spent = false },
+    lootOpen = { coin = false, items = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
+    ahBids = {}, -- bids placed and not yet won or outbid
     pvpShow = { hk = true, honor = true, kb = true, deaths = false, wl = false, rank = false },
     perHour = true, locked = false, hidden = false, scale = 1, alpha = 0.75,
     minimap = { show = true, angle = 220 },
@@ -165,6 +166,7 @@ local SEGMENT = {
     q = {}, qn = {}, best = {}, skills = {}, levels = 0, gather = {},
     hk = 0, honor = 0, kb = 0, deaths = 0, wins = 0, losses = 0, rep = {},
     itemV = {}, itemN = {}, itemQ = {},
+    ahSold = {}, ahSoldN = {}, ahBuy = {}, ahBuyN = {}, ahDep = {}, ahPost = {}, ahExp = {}, ahCan = {}, ahCut = 0, ahOutbid = 0,
     inc = {}, exp = {}, quests = 0, questXP = 0, questGold = 0, combat = 0, fights = 0, tm = {},
     src = { xp = {}, kills = {}, coin = {}, loot = {} },
 }
@@ -461,8 +463,8 @@ local EXP_LABEL = { merchant = "Vendor purchases", trainer = "Training", taxi = 
 -- exact spends: the game function that costs gold is watched (hooksecurefunc never taints),
 -- and the next drop in gold is filed under it. amount = nil takes whatever is left.
 local spend = { tags = {} }
-function spend.Tag(label, amount)
-    spend.tags[#spend.tags + 1] = { label = label, amount = amount, untilT = GetTime() + 5 }
+function spend.Tag(label, amount, onTake)
+    spend.tags[#spend.tags + 1] = { label = label, amount = amount, untilT = GetTime() + 5, onTake = onTake }
 end
 function spend.Hook(name, fn)
     if type(_G[name]) == "function" then hooksecurefunc(name, fn) end
@@ -470,17 +472,131 @@ end
 function spend.HookIn(tbl, name, fn)
     if type(tbl) == "table" and type(tbl[name]) == "function" then hooksecurefunc(tbl, name, fn) end
 end
+-- auction house row: sales (from the mailbox), buys, deposits, expired / cancelled auctions, per item
+spend.ah = { seen = {} }
+do
+    local ah = spend.ah
+    local function P(fmt, fallback) return Pattern(fmt or fallback) end
+    ah.SOLD = P(AUCTION_SOLD_MAIL_SUBJECT, "Auction successful: %s")
+    ah.EXPIRED = P(AUCTION_EXPIRED_MAIL_SUBJECT, "Auction expired: %s")
+    ah.OUTBID = P(AUCTION_OUTBID_MAIL_SUBJECT, "Outbid on %s")
+    ah.WON = P(AUCTION_WON_MAIL_SUBJECT, "Auction won: %s")
+    local function Name(n)
+        if type(n) ~= "string" or n == "" then return "Unknown item" end
+        return (n:gsub("%s*%(%d+%)$", ""))
+    end
+    local function Sum(tbl) local n = 0; for _, v in pairs(tbl or {}) do n = n + v end; return n end
+    local function Add(field, name, v) Each(function(t) AddTo(t[field], name, v) end) end
+    ah.Name = Name
+    function ah.LocName(loc)
+        local ok, n = pcall(function() return C_Item.GetItemName(loc) end)
+        return ok and n or nil
+    end
+    function ah.IDName(id)
+        local ok, n = pcall(function()
+            local info = C_AuctionHouse.GetAuctionInfoByID(id)
+            local key = info and info.itemKey
+            local ki = key and C_AuctionHouse.GetItemKeyInfo(key)
+            return ki and ki.itemName
+        end)
+        return ok and n or nil
+    end
+    function ah.Posted(name, stacks)
+        name = Name(name or (GetAuctionSellItemInfo and GetAuctionSellItemInfo()) or ah.sellName)
+        Add("ahPost", name, math.max(1, tonumber(stacks) or 1))
+        spend.Tag("Auction deposits", nil, function(amt) Add("ahDep", name, amt) end)
+    end
+    function ah.Bought(name, count)
+        name = Name(name)
+        Add("ahBuyN", name, tonumber(count) or 1)
+        spend.Tag("Auction purchases", nil, function(amt) Add("ahBuy", name, amt) end)
+    end
+    -- a buyout is a buy at once; a plain bid waits for the "won" or "outbid" mail
+    function ah.Bid(list, index, bid)
+        local name, _, count, buyout
+        if GetAuctionItemInfo then
+            local r = { GetAuctionItemInfo(list, index) }
+            name, count, buyout = r[1], r[3], r[10]
+        end
+        bid = tonumber(bid) or 0
+        if buyout and buyout > 0 and bid >= buyout then return ah.Bought(name, count or 1) end
+        spend.Tag("Auction purchases")
+        table.insert(db.ahBids, { name = Name(name), amount = bid, count = count or 1, t = time() })
+        for i = #db.ahBids, 51, -1 do table.remove(db.ahBids, 1) end
+    end
+    function ah.Cancelled(name)
+        name = Name(name)
+        Add("ahCan", name, 1)
+        spend.Tag("Auction cancel fees", nil, function(amt) Add("ahDep", name, amt) end)
+    end
+    local function PopBid(name)
+        for i, b in ipairs(db.ahBids) do
+            if b.name == name then return table.remove(db.ahBids, i) end
+        end
+    end
+    -- auction mail is counted when you take its gold or item
+    function ah.Mail(i)
+        if not GetInboxHeaderInfo or not db then return end
+        local _, _, _, subject, money, _, daysLeft = GetInboxHeaderInfo(i)
+        if type(subject) ~= "string" then return end
+        local key = subject .. "|" .. tostring(money) .. "|" .. tostring(daysLeft)
+        local now = GetTime()
+        if ah.seen[key] and now - ah.seen[key] < 5 then return end
+        ah.seen[key] = now
+        local item = subject:match(ah.SOLD)
+        if item then
+            local itype, iname, _, _, _, _, cut
+            if GetInboxInvoiceInfo then itype, iname, _, _, _, _, cut = GetInboxInvoiceInfo(i) end
+            local name = Name(itype == "seller" and iname or item)
+            money = tonumber(money) or 0
+            Each(function(t)
+                AddTo(t.ahSold, name, money)
+                AddTo(t.ahSoldN, name, 1)
+                t.ahCut = (t.ahCut or 0) + (tonumber(cut) or 0)
+            end)
+            return
+        end
+        item = subject:match(ah.EXPIRED)
+        if item then return Add("ahExp", Name(item), 1) end
+        item = subject:match(ah.OUTBID)
+        if item then
+            PopBid(Name(item))
+            Each(function(t) t.ahOutbid = (t.ahOutbid or 0) + 1 end)
+            return
+        end
+        item = subject:match(ah.WON)
+        if item then
+            local b = PopBid(Name(item))
+            if b then
+                Add("ahBuy", b.name, b.amount)
+                Add("ahBuyN", b.name, b.count)
+            end
+        end
+    end
+    function ah.Totals(seg)
+        return Sum(seg.ahSold), Sum(seg.ahBuy), Sum(seg.ahDep), Sum(seg.ahSoldN), Sum(seg.ahExp) + Sum(seg.ahCan)
+    end
+end
+
 function spend.Install()
     if spend.done then return end
     spend.done = true
     -- auction house: posting deposits vs buying
-    spend.Hook("PostAuction", function() spend.Tag("Auction deposits") end)
-    spend.Hook("StartAuction", function() spend.Tag("Auction deposits") end)
-    spend.HookIn(C_AuctionHouse, "PostItem", function() spend.Tag("Auction deposits") end)
-    spend.HookIn(C_AuctionHouse, "PostCommodity", function() spend.Tag("Auction deposits") end)
-    spend.Hook("PlaceAuctionBid", function() spend.Tag("Auction purchases") end)
-    spend.HookIn(C_AuctionHouse, "PlaceBid", function() spend.Tag("Auction purchases") end)
-    spend.HookIn(C_AuctionHouse, "ConfirmCommoditiesPurchase", function() spend.Tag("Auction purchases") end)
+    -- (each also feeds the Auction house row: deposits, buys and cancels per item)
+    local ah = spend.ah
+    spend.Hook("PostAuction", function(_, _, _, _, stacks) ah.Posted(nil, stacks) end)
+    spend.Hook("StartAuction", function(_, _, _, _, stacks) ah.Posted(nil, stacks) end)
+    spend.HookIn(C_AuctionHouse, "PostItem", function(loc) ah.Posted(ah.LocName(loc), 1) end)
+    spend.HookIn(C_AuctionHouse, "PostCommodity", function(loc) ah.Posted(ah.LocName(loc), 1) end)
+    spend.Hook("PlaceAuctionBid", function(list, index, bid) ah.Bid(list, index, bid) end)
+    spend.HookIn(C_AuctionHouse, "PlaceBid", function(id) ah.Bought(ah.IDName(id), 1) end)
+    spend.HookIn(C_AuctionHouse, "ConfirmCommoditiesPurchase", function(itemID, qty)
+        ah.Bought(GetItemInfo and GetItemInfo(itemID), qty)
+    end)
+    spend.Hook("CancelAuction", function(index)
+        ah.Cancelled(GetAuctionItemInfo and GetAuctionItemInfo("owner", index))
+    end)
+    spend.HookIn(C_AuctionHouse, "CancelAuction", function(id) ah.Cancelled(ah.IDName(id)) end)
     -- mail: postage, gold sent to someone, and paying for COD items
     spend.Hook("SendMail", function()
         local sent = GetSendMailMoney and GetSendMailMoney() or 0
@@ -491,8 +607,9 @@ function spend.Install()
         local cod = GetInboxHeaderInfo and select(6, GetInboxHeaderInfo(i)) or 0
         if (cod or 0) > 0 then spend.Tag("COD payments", cod) end
     end
-    spend.Hook("TakeInboxItem", COD)
-    spend.Hook("AutoLootMailItem", COD)
+    spend.Hook("TakeInboxItem", function(i) COD(i); ah.Mail(i) end)
+    spend.Hook("AutoLootMailItem", function(i) COD(i); ah.Mail(i) end)
+    spend.Hook("TakeInboxMoney", function(i) ah.Mail(i) end)
     -- flights, bank and stable slots
     spend.Hook("TakeTaxiNode", function() spend.Tag("Flight paths") end)
     spend.Hook("PurchaseSlot", function() spend.Tag("Bank slots") end)
@@ -566,6 +683,7 @@ local function OnMoneyChanged()
             if rest > 0 and now <= tag.untilT then
                 local take = tag.amount and math.min(tag.amount, rest) or rest
                 parts[#parts + 1] = { tag.label, take }
+                if tag.onTake then tag.onTake(take) end
                 rest = rest - take
                 if tag.amount and tag.amount > take then tag.amount = tag.amount - take; keep[#keep + 1] = tag end
             elseif now <= tag.untilT then
@@ -791,6 +909,24 @@ local function RowTip(r)
         local sk = SkillList(s)
         if #sk == 0 then GameTooltip:AddLine("None yet.", 0.6, 0.6, 0.6) end
         for _, e in ipairs(sk) do TipLine(e.name, "+" .. e.v) end
+    elseif k == "ah" then
+        TipTitle("Auction house", "Your auction house trading. Sales and expired auctions count when you take them from the mailbox; sales are after the auction house cut.")
+        local sold, bought, dep, nSold, nFail = spend.ah.Totals(s)
+        TipLine("Sold", "|cff66ff66+|r" .. Money(sold) .. "  |cff999999(" .. nSold .. ")|r")
+        if (s.ahCut or 0) > 0 then TipLine("  Auction house cut", Money(s.ahCut)) end
+        TipLine("Bought", "|cffff6666-|r" .. Money(bought) .. "  |cff999999(" .. SumTbl(s.ahBuyN) .. ")|r")
+        TipLine("Deposits & fees", "|cffff6666-|r" .. Money(dep))
+        TipLine("Net", SignedMoney(sold - bought - dep))
+        GameTooltip:AddLine(" ")
+        TipLine("Auctions posted", SumTbl(s.ahPost))
+        TipLine("Expired", SumTbl(s.ahExp))
+        TipLine("Cancelled", SumTbl(s.ahCan))
+        TipLine("Outbid", s.ahOutbid or 0)
+        if IsLive() and #db.ahBids > 0 then
+            local sum = 0
+            for _, b in ipairs(db.ahBids) do sum = sum + b.amount end
+            TipLine("Bids waiting", #db.ahBids .. "  |cff999999(" .. Money(sum, true) .. ")|r")
+        end
     end
     if not NO_EXPAND[k] then
         local open = k == "time" and "Click to see how the time was spent: combat, dead, flying, eating, in town." or "Click to see where it came from."
@@ -809,6 +945,7 @@ local ROWS = {
     { key = "value",  label = "Loot value",    color = { 1.00, 0.82, 0.00 } },
     { key = "net",    label = "Net gold",      color = { 0.95, 0.75, 0.20 } },
     { key = "exp",    label = "Expenses",      color = { 0.85, 0.35, 0.35 } },
+    { key = "ah",     label = "Auction house", color = { 0.90, 0.60, 0.25 } },
     { key = "gather", label = "Gathering",     color = { 0.30, 0.80, 0.75 } },
     { key = "skills", label = "Skill-ups",     color = { 0.95, 0.55, 0.25 } },
     { key = "rep",    label = "Reputation",    color = { 0.35, 0.75, 0.95 } },
@@ -889,6 +1026,38 @@ local function SubList()
         return list
     end
     if k == "exp" then return Top(s.exp, SUB_MAX) end
+    if k == "ah" then
+        -- four parts, each opens on click: sold, bought, deposits & fees, failed auctions
+        local open, list = db.lootOpen, {}
+        local sold, bought, dep, nSold, nFail = spend.ah.Totals(s)
+        local function Group(key, title, total, tbl, nTbl, sign)
+            list[#list + 1] = { name = (open[key] and "- " or "+ ") .. title, v = total, sv = sign * total, signed = true, header = key }
+            if open[key] then
+                for _, e in ipairs(Top(tbl, SUB_MAX)) do
+                    local n = nTbl and nTbl[e.name]
+                    list[#list + 1] = { name = "     " .. e.name .. (n and n > 0 and ("  |cff999999x" .. n .. "|r") or ""),
+                        v = e.v, sv = sign * e.v, signed = true, child = true }
+                end
+            end
+        end
+        Group("ahSold", "|cff66ff66Sold|r  |cff999999(" .. nSold .. ")|r", sold, s.ahSold, s.ahSoldN, 1)
+        Group("ahBought", "|cffff6666Bought|r  |cff999999(" .. SumTbl(s.ahBuyN) .. ")|r", bought, s.ahBuy, s.ahBuyN, -1)
+        Group("ahFees", "|cffff6666Deposits & fees|r", dep, s.ahDep, s.ahPost, -1)
+        list[#list + 1] = { name = (open.ahFail and "- " or "+ ") .. "|cffffaa44Failed auctions|r", v = 0, vtext = tostring(nFail), header = "ahFail" }
+        if open.ahFail then
+            local names = {}
+            for n, c in pairs(s.ahExp) do names[n] = (names[n] or 0) + c end
+            for n, c in pairs(s.ahCan) do names[n] = (names[n] or 0) + c end
+            for _, e in ipairs(Top(names, SUB_MAX)) do
+                local ex, ca = s.ahExp[e.name] or 0, s.ahCan[e.name] or 0
+                local parts = {}
+                if ex > 0 then parts[#parts + 1] = ex .. " expired" end
+                if ca > 0 then parts[#parts + 1] = ca .. " cancelled" end
+                list[#list + 1] = { name = "     " .. e.name, v = 0, vtext = "|cff999999" .. table.concat(parts, ", ") .. "|r", child = true }
+            end
+        end
+        return list
+    end
     if k == "rep" then
         local list = RepList(s)
         for i = #list, SUB_MAX + 1, -1 do list[i] = nil end
@@ -944,6 +1113,12 @@ Render = function()
                     if e == 0 then return "|cff888888none yet|r" end
                     return "|cffff6666-|r" .. Money(e) .. Rate(Money(PerHour(e), true))
                 end)(),
+                ah = (function()
+                    local sold, bought, dep, nSold, nFail = spend.ah.Totals(s)
+                    if sold + bought + dep + nFail + (s.ahOutbid or 0) == 0 and next(s.ahPost) == nil then return "|cff888888none yet|r" end
+                    return SignedMoney(sold - bought - dep, true) .. "  |cff999999(" .. nSold .. " sold"
+                        .. (nFail > 0 and (", |cffffaa44" .. nFail .. " failed|r|cff999999") or "") .. ")|r"
+                end)(),
                 quests = s.quests == 0 and "|cff888888none yet|r"
                     or (s.quests .. " done  " .. Short(s.questXP) .. " XP  " .. Money(s.questGold, true)),
                 combat = s.fights == 0 and "|cff888888none yet|r"
@@ -979,7 +1154,7 @@ Render = function()
             local money = db.expanded ~= "xp" and db.expanded ~= "skills" and db.expanded ~= "gather" and db.expanded ~= "rep"
             local whole = (db.expanded == "xp" and s.xp) or (db.expanded == "time" and s.elapsed) or (db.expanded == "skills" and SkillTotal(s))
                 or (db.expanded == "gather" and GatherTotals(s))
-                or (db.expanded == "rep" and 0) or (db.expanded == "net" and 0)
+                or (db.expanded == "rep" and 0) or (db.expanded == "net" and 0) or (db.expanded == "ah" and 0)
                 or (db.expanded == "exp" and SumTbl(s.exp)) or total
             local top = 0
             for _, e in ipairs(list) do if e.v > top then top = e.v end end
@@ -1003,7 +1178,8 @@ Render = function()
                     sr.label:SetText(e.name)
                     sr.entry = e
                     local pct = whole > 0 and string.format("  |cff999999%d%%|r", math.floor(e.v / whole * 100 + 0.5)) or ""
-                    if e.time then sr.value:SetText(Dur(e.v) .. pct)
+                    if e.vtext then sr.value:SetText(e.vtext)
+                    elseif e.time then sr.value:SetText(Dur(e.v) .. pct)
                     elseif e.skill then sr.value:SetText("+" .. e.v)
                     elseif e.rep then sr.value:SetText(Signed(e.v))
                     elseif e.signed then sr.value:SetText(SignedMoney(e.sv, true))
@@ -2272,6 +2448,7 @@ local function BuildOptions()
         value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted and vendor value at the top, then items by where they dropped.",
         net = "Your real gold change: all income minus all expenses. Hover for the breakdown.",
         exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots.",
+        ah = "Auction house trading: gold made and spent per item, deposits, and expired or cancelled auctions. Click the row for the lists.",
         gather = "Items from mining, herbalism, skinning and fishing.",
         skills = "Skill points gained in professions and weapon skills.",
         rep = "Reputation gained per faction.",
@@ -2394,7 +2571,7 @@ for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "
     "CHAT_MSG_COMBAT_HONOR_GAIN", "PLAYER_DEAD", "UPDATE_BATTLEFIELD_SCORE", "UPDATE_BATTLEFIELD_STATUS",
     "CHAT_MSG_COMBAT_FACTION_CHANGE", "PLAYER_MONEY", "QUEST_TURNED_IN", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ACCEPTED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
-    "MAIL_SHOW", "MAIL_CLOSED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "UPDATE_INVENTORY_DURABILITY",
+    "MAIL_SHOW", "MAIL_CLOSED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "NEW_AUCTION_UPDATE", "UPDATE_INVENTORY_DURABILITY",
     "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do
     ev:RegisterEvent(e)
 end
@@ -2686,6 +2863,9 @@ ev:SetScript("OnEvent", function(_, event, ...)
         SetMoneyContext("taxi", event == "TAXIMAP_OPENED")
     elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
         SetMoneyContext("mail", event == "MAIL_SHOW")
+    elseif event == "NEW_AUCTION_UPDATE" then
+        local name = GetAuctionSellItemInfo and GetAuctionSellItemInfo()
+        if name then spend.ah.sellName = name end
     elseif event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then
         SetMoneyContext("auction", event == "AUCTION_HOUSE_SHOW")
     elseif event == "UPDATE_INVENTORY_DURABILITY" then
