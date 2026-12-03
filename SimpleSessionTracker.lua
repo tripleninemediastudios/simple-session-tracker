@@ -511,8 +511,16 @@ do
         Add("ahBuyN", name, tonumber(count) or 1)
         spend.Tag("Auction purchases", nil, function(amt) Add("ahBuy", name, amt) end)
     end
+    -- bids are settled within 2 days on any auction length; drop ones whose mail never got counted
+    function ah.PruneBids()
+        local cut = time() - 3 * 86400
+        for i = #db.ahBids, 1, -1 do
+            if (db.ahBids[i].t or 0) < cut then table.remove(db.ahBids, i) end
+        end
+    end
     -- a buyout is a buy at once; a plain bid waits for the "won" or "outbid" mail
     function ah.Bid(list, index, bid)
+        ah.PruneBids()
         local name, _, count, buyout
         if GetAuctionItemInfo then
             local r = { GetAuctionItemInfo(list, index) }
@@ -927,6 +935,7 @@ local function RowTip(r)
         TipLine("Expired", SumTbl(s.ahExp))
         TipLine("Cancelled", SumTbl(s.ahCan))
         TipLine("Outbid", s.ahOutbid or 0)
+        spend.ah.PruneBids()
         if IsLive() and #db.ahBids > 0 then
             local sum = 0
             for _, b in ipairs(db.ahBids) do sum = sum + b.amount end
@@ -1464,7 +1473,7 @@ local function RestoreDefaults()
 end
 
 StaticPopupDialogs["SIMPLESESSIONTRACKER_DEFAULTS"] = {
-    text = "Restore the recommended rows and options?\nYour sessions, runs, days, goals and window positions are kept.",
+    text = "Restore the recommended rows, options and graph choices?\nYour sessions, runs, days, goals and window positions are kept.",
     button1 = YES or "Yes",
     button2 = NO or "No",
     OnAccept = function() RestoreDefaults(); print(TAG .. "settings restored to the defaults.") end,
@@ -2695,7 +2704,7 @@ local function BuildOptions()
     defaults:SetScript("OnClick", function() StaticPopup_Show("SIMPLESESSIONTRACKER_DEFAULTS") end)
     defaults:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        TipTitle("Restore defaults", "Puts the rows and options back to the recommended set. Your sessions, runs, days, goals and window positions are kept.")
+        TipTitle("Restore defaults", "Puts the rows, options and graph choices back to the recommended set (same as /sst defaults). Your sessions, runs, days, goals and window positions are kept.")
         GameTooltip:Show()
     end)
     defaults:SetScript("OnLeave", function() GameTooltip:Hide() end)

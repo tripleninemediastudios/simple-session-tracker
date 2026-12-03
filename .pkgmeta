@@ -4,7 +4,7 @@ ignore:
   - art
   - curseforge-page.md
   - README.md
-  - dev-install.ps1
+  - dev-install.cmd
 
 manual-changelog:
   filename: CHANGELOG.md
