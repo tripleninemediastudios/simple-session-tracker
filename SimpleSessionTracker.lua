@@ -1450,6 +1450,9 @@ local function RestoreDefaults()
     end
     db.minimap.show = true
     db.expanded = nil
+    -- graph choices too (its position and whether it's open are kept)
+    for _, k in ipairs({ "metric", "perHour", "group", "char", "style", "running" }) do db.graph[k] = DEFAULTS.graph[k] end
+    db.graph.offset = 0
     if minimapBtn then minimapBtn:Show() end
     if SetSourcesShown then SetSourcesShown(false) end
     if Layout then Layout() end
@@ -3085,7 +3088,9 @@ SLASH_SIMPLESESSIONTRACKER2 = "/simplesessiontracker"
 SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     if not db then return end
     local cmd, arg = (input or ""):lower():match("^(%S*)%s*(.-)$")
-    if cmd == "reset" then
+    if cmd == "defaults" then
+        RestoreDefaults(); print(TAG .. "settings restored to the defaults.")
+    elseif cmd == "reset" then
         Reset()
     elseif cmd == "pause" then
         db.session.paused = not db.session.paused
@@ -3121,7 +3126,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "scale" and tonumber(arg) then
         db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
     else
-        print(TAG .. "/sst reset | pause | lock | hide | show | options | runs | sources | days | goal | report [say|party|raid|guild] | minimap | scale <0.5-2>")
+        print(TAG .. "/sst reset | defaults | pause | lock | hide | show | options | runs | sources | days | goal | report [say|party|raid|guild] | minimap | scale <0.5-2>")
     end
     Render()
 end
