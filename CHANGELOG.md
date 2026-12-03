@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Net gold opens into two parts like Loot value: Gained (income by source) and Spent (expenses by type), each clickable
 - Time row opens on click: how the time was spent, each with time and % of the session: In combat (fights), Dead (deaths), Flight paths, Eating & drinking, In town / inn, Out and about
 - Quest rewards now count: reward gold in Gold looted, reward items in Vendor value, and quest XP shows as its own "Quest rewards" line in the XP list and sources (was lumped into "Quests, exploring & other")
 

@@ -23,7 +23,7 @@ local DEFAULTS = {
     rows = { time = true, xp = true, value = true, net = true,
         skills = false, gather = false, pvp = false, rep = false, exp = false, quests = false, combat = false },
     goals = { gold = 0, xp = 0 },
-    lootOpen = { coin = false, items = false },
+    lootOpen = { coin = false, items = false, gain = false, spent = false },
     pvpShow = { hk = true, honor = true, kb = true, deaths = false, wl = false, rank = false },
     perHour = true, locked = false, hidden = false, scale = 1, alpha = 0.75,
     minimap = { show = true, angle = 220 },
@@ -580,15 +580,6 @@ local function OnMoneyChanged()
     end
 end
 
--- income (+) and expenses (-) as one list for the Net gold row
-local function NetList(seg)
-    local list = {}
-    for k, v in pairs(seg.inc) do if v > 0 then list[#list + 1] = { name = k, v = v, sv = v, signed = true } end end
-    for k, v in pairs(seg.exp) do if v > 0 then list[#list + 1] = { name = k, v = v, sv = -v, signed = true } end end
-    table.sort(list, function(a, b) return a.v > b.v end)
-    return list
-end
-
 local function CombatPct(seg)
     if (seg.elapsed or 0) <= 0 then return 0 end
     return math.min(100, (seg.combat or 0) / seg.elapsed * 100)
@@ -880,8 +871,21 @@ local function SubList()
         return list
     end
     if k == "net" then
-        local list = NetList(s)
-        for i = #list, SUB_MAX + 1, -1 do list[i] = nil end
+        -- two parts like Loot value, each opens on click: gold gained (income) and gold spent (expenses)
+        local open = db.lootOpen
+        local gain, spent = SumTbl(s.inc), SumTbl(s.exp)
+        local list = { { name = (open.gain and "- " or "+ ") .. "|cff66ff66Gained|r", v = gain, sv = gain, signed = true, header = "gain" } }
+        if open.gain then
+            for _, e in ipairs(Top(s.inc, SUB_MAX)) do
+                list[#list + 1] = { name = "     " .. e.name, v = e.v, sv = e.v, signed = true, child = true }
+            end
+        end
+        list[#list + 1] = { name = (open.spent and "- " or "+ ") .. "|cffff6666Spent|r", v = spent, sv = -spent, signed = true, header = "spent" }
+        if open.spent then
+            for _, e in ipairs(Top(s.exp, SUB_MAX)) do
+                list[#list + 1] = { name = "     " .. e.name, v = e.v, sv = -e.v, signed = true, child = true }
+            end
+        end
         return list
     end
     if k == "exp" then return Top(s.exp, SUB_MAX) end
