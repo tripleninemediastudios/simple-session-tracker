@@ -1451,7 +1451,7 @@ local function BarTip(bar)
     TipTitle(e.name)
     if gold then
         TipLine("Total", Money(e.v))
-        TipLine("Coin", Money(s.src.coin[e.name] or 0))
+        TipLine("Gold", Money(s.src.coin[e.name] or 0))
         TipLine("Items (vendor)", Money(s.src.loot[e.name] or 0))
     else
         TipLine("XP", Comma(e.v))
@@ -2013,7 +2013,7 @@ BuildMinimapButton = function()
         GameTooltip:AddLine(ADDON_TITLE)
         TipLine("Time", Clock(ses.elapsed))
         TipLine("XP", Comma(ses.xp))
-        TipLine("Coin + loot", Money(ses.coin + ses.loot))
+        TipLine("Gold + loot", Money(ses.coin + ses.loot))
         if db.run then TipLine("Dungeon run", db.run.name .. "  " .. Dur(db.run.elapsed)) end
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("Left-click: show / hide window", 0.7, 0.7, 0.7)
