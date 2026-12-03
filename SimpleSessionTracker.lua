@@ -18,7 +18,7 @@ local SRC_ITEM = "Opened containers"
 local SRC_OTHER = "Other"
 
 local DEFAULTS = {
-    rows = { time = true, xp = true, coin = true, loot = true, total = true, net = true,
+    rows = { time = true, xp = true, value = true, net = true,
         skills = false, gather = false, pvp = false, rep = false, exp = false, quests = false, combat = false },
     goals = { gold = 0, xp = 0 },
     pvpShow = { hk = true, honor = true, kb = true, deaths = false, wl = false, rank = false },
@@ -725,97 +725,30 @@ local function RowTip(r)
             if rested and rested > 0 then TipLine("Rested XP", Comma(rested)) end
         end
         if (s.levels or 0) > 0 then TipLine("Levels gained", s.levels) end
-    elseif k == "coin" then
-        TipTitle("Coin looted", "Coin you looted yourself, including your share of group loot. Quest rewards, vendor sales, the auction house and mail don't count.")
-        TipLine("Per hour", Money(PerHour(s.coin)))
-        local top = Top(s.src.coin, 3)
-        if #top > 0 then
-            GameTooltip:AddLine(" "); GameTooltip:AddLine("Most coin from", 1, 0.82, 0)
-            for _, e in ipairs(top) do TipLine(e.name, Money(e.v)) end
-        end
-    elseif k == "loot" then
-        TipTitle("Loot (vendor)", "What the items you looted would sell for at a vendor. The number in brackets is how many items.")
-        TipLine("Items", Comma(s.items))
+    elseif k == "value" then
+        TipTitle("Loot value", "Coin you looted plus what your looted items sell for at a vendor. Quest rewards, sales and mail aren't included (see Net gold). Auction prices aren't used.")
+        TipLine("Per hour", Money(PerHour(s.coin + s.loot)))
+        if db.goals.gold > 0 then TipLine("Goal", db.goals.gold .. "g/hr" .. string.format("  |cff999999%d%%|r", PerHour(s.coin + s.loot) / (db.goals.gold * 10000) * 100)) end
+        GameTooltip:AddLine(" ")
+        TipLine("|cffffd100Coin looted|r", Money(s.coin))
+        TipLine("Items (vendor value)", Money(s.loot) .. "  |cff999999x" .. Comma(s.items) .. "|r")
         for q = 0, 5 do
-            if s.qn[q] then TipLine(QualityName(q) .. "  |cff999999x" .. s.qn[q] .. "|r", Money(s.q[q] or 0)) end
+            if s.qn[q] then TipLine("  " .. QualityName(q) .. "  |cff999999x" .. s.qn[q] .. "|r", Money(s.q[q] or 0)) end
         end
         if #s.best > 0 then
             GameTooltip:AddLine(" "); GameTooltip:AddLine("Best drops", 1, 0.82, 0)
-            for _, b in ipairs(s.best) do TipLine(b.link, Money(b.v)) end
+            for _, bd in ipairs(s.best) do TipLine(bd.link, Money(bd.v)) end
         end
-    elseif k == "net" then
-        TipTitle("Net gold", "Your real change in gold: everything that came in (loot, quests, vendor and auction sales, mail) minus everything you spent (repairs, vendors, training, flights, the auction house, postage).")
-        local inc, out = SumTbl(s.inc), SumTbl(s.exp)
-        TipLine("Net", SignedMoney(inc - out))
-        TipLine("Per hour", SignedMoney(PerHour(inc - out), true))
-        GameTooltip:AddLine(" "); GameTooltip:AddDoubleLine("Income", Money(inc), 0.4, 1, 0.4, 1, 1, 1)
-        for _, e in ipairs(Top(s.inc)) do TipLine("  " .. e.name, Money(e.v)) end
-        GameTooltip:AddDoubleLine("Expenses", Money(out), 1, 0.4, 0.4, 1, 1, 1)
-        for _, e in ipairs(Top(s.exp)) do TipLine("  " .. e.name, Money(e.v)) end
-    elseif k == "exp" then
-        TipTitle("Expenses", "Gold you spent, sorted by where: repairs, vendor purchases, training, flight paths, auction deposits and purchases, mail postage, gold mailed, COD, talent resets, bank and stable slots.")
-        local out = SumTbl(s.exp)
-        TipLine("Total", Money(out))
-        TipLine("Per hour", Money(PerHour(out)))
-        if out > 0 then GameTooltip:AddLine(" ") end
-        for _, e in ipairs(Top(s.exp)) do TipLine(e.name, Money(e.v) .. string.format("  |cff999999%d%%|r", e.v / out * 100 + 0.5)) end
-    elseif k == "quests" then
-        TipTitle("Quests", "Quests you turned in and what they rewarded.")
-        TipLine("Turned in", Comma(s.quests))
-        TipLine("Quest XP", Comma(s.questXP) .. (s.xp > 0 and string.format("  |cff999999%d%% of your XP|r", s.questXP / s.xp * 100 + 0.5) or ""))
-        if s.quests > 0 then TipLine("XP per quest", Comma(s.questXP / s.quests)) end
-        TipLine("Quest gold", Money(s.questGold))
-        TipLine("Quests per hour", string.format("%.1f", PerHour(s.quests)))
-    elseif k == "combat" then
-        TipTitle("Combat", "How much of your time was spent fighting. Less downtime between fights usually means better XP and gold per hour.")
-        local out = math.max(0, s.elapsed - s.combat)
-        TipLine("In combat", Dur(s.combat) .. string.format("  |cff999999%d%%|r", CombatPct(s)))
-        TipLine("Out of combat", Dur(out))
-        TipLine("Fights", Comma(s.fights))
-        if s.fights > 0 then
-            TipLine("Average fight", Dur(s.combat / s.fights))
-            TipLine("Average downtime", Dur(out / s.fights))
+        local top = Top(GoldBySource(s), 3)
+        if #top > 0 then
+            GameTooltip:AddLine(" "); GameTooltip:AddLine("Most value from", 1, 0.82, 0)
+            for _, e in ipairs(top) do TipLine(e.name, Money(e.v)) end
         end
-    elseif k == "rep" then
-        TipTitle("Reputation", "Reputation gained (or lost) with each faction.")
-        local list = RepList(s)
-        if #list == 0 then GameTooltip:AddLine("No changes yet.", 0.6, 0.6, 0.6) end
-        for _, e in ipairs(list) do
-            local standing = IsLive() and FactionStanding(e.name)
-            TipLine(e.name, Signed(e.v) .. (standing and ("  " .. standing) or ""))
-        end
-    elseif k == "pvp" then
-        TipTitle("PvP", "Honorable kills (HK), estimated honor, killing blows (KB) and deaths. Honor is the game's own estimate; the final weekly honor can differ.")
-        TipLine("Honorable kills", Comma(s.hk))
-        TipLine("Honor (estimated)", Comma(s.honor))
-        TipLine("Killing blows", Comma(s.kb))
-        TipLine("Deaths", Comma(s.deaths))
-        if s.deaths > 0 then TipLine("KB per death", string.format("%.1f", s.kb / s.deaths)) end
-        if s.wins + s.losses > 0 then TipLine("Battlegrounds won / lost", s.wins .. " / " .. s.losses) end
-        if s.result then TipLine("Result", s.result) end
-        if IsLive() then TipLine("Rank", RankText()) end
-    elseif k == "gather" then
-        TipTitle("Gathering", "What you got from mining, herbalism, skinning and fishing. The value is what it sells for at a vendor; the number in brackets is how many items.")
-        local any = false
-        for prof, g in pairs(s.gather) do
-            any = true
-            GameTooltip:AddLine(" ")
-            GameTooltip:AddDoubleLine(prof, g.n .. " items  " .. Money(g.v), 0.3, 0.8, 0.75, 1, 1, 1)
-            local list = GatherItems(s, prof)
-            for i = 1, math.min(5, #list) do TipLine("  " .. list[i].name, "x" .. list[i].v) end
-        end
-        if not any then GameTooltip:AddLine("Nothing gathered yet.", 0.6, 0.6, 0.6) end
     elseif k == "skills" then
         TipTitle("Skill-ups", "Skill points gained in professions, weapon skills and the like (Engineering 210 > 225 counts as +15).")
         local sk = SkillList(s)
         if #sk == 0 then GameTooltip:AddLine("None yet.", 0.6, 0.6, 0.6) end
         for _, e in ipairs(sk) do TipLine(e.name, "+" .. e.v) end
-    elseif k == "total" then
-        TipTitle("Total", "Coin looted plus the vendor value of your loot. Auction house prices aren't included.")
-        TipLine("Per hour", Money(PerHour(s.coin + s.loot)))
-        if db.goals.gold > 0 then TipLine("Goal", db.goals.gold .. "g/hr" .. string.format("  |cff999999%d%%|r", PerHour(s.coin + s.loot) / (db.goals.gold * 10000) * 100)) end
-        TipLine("Coin looted", Money(s.coin))
-        TipLine("Loot (vendor)", Money(s.loot))
     end
     if not NO_EXPAND[k] then
         GameTooltip:AddLine(db.expanded == k and "Click to close the source list." or "Click to see where it came from.", 0.6, 0.6, 0.6)
@@ -830,9 +763,7 @@ local ROWS = {
     { key = "time",   label = "Time",          color = { 0.30, 0.65, 1.00 } },
     { key = "xp",     label = "XP",            color = { 0.62, 0.45, 1.00 } },
     { key = "quests", label = "Quests",        color = { 0.95, 0.90, 0.40 } },
-    { key = "coin",   label = "Coin looted",   color = { 1.00, 0.82, 0.00 } },
-    { key = "loot",   label = "Loot (vendor)", color = { 0.30, 0.85, 0.35 } },
-    { key = "total",  label = "Total",         color = { 0.90, 0.90, 0.90 } },
+    { key = "value",  label = "Loot value",    color = { 1.00, 0.82, 0.00 } },
     { key = "net",    label = "Net gold",      color = { 0.95, 0.75, 0.20 } },
     { key = "exp",    label = "Expenses",      color = { 0.85, 0.35, 0.35 } },
     { key = "gather", label = "Gathering",     color = { 0.30, 0.80, 0.75 } },
@@ -854,9 +785,12 @@ local function SubList()
     local k = db.expanded
     if db.collapsed or not k or not db.rows[k] or not s then return {} end
     if k == "xp" then return Top(s.src.xp, SUB_ROWS, OtherXP(s)) end
-    if k == "coin" then return Top(s.src.coin, SUB_ROWS) end
-    if k == "loot" then return Top(s.src.loot, SUB_ROWS) end
-    if k == "total" then return Top(GoldBySource(s), SUB_ROWS) end
+    if k == "value" then
+        -- coin always first, then the vendor value of items by where they dropped
+        local list = Top(s.src.loot, SUB_ROWS - 1)
+        table.insert(list, 1, { name = "|cffffd100Coin looted|r", v = s.coin, pinned = true })
+        return list
+    end
     if k == "net" then
         local list = NetList(s)
         for i = #list, SUB_ROWS + 1, -1 do list[i] = nil end
@@ -907,9 +841,7 @@ Render = function()
             local v = {
                 time  = Clock(s.elapsed) .. (paused and " |cffff5555II|r" or ""),
                 xp    = Comma(s.xp) .. GoalRate(Short(PerHour(s.xp)), PerHour(s.xp), db.goals.xp) .. (eta and ("  |cff999999lvl " .. Dur(eta) .. "|r") or ""),
-                coin  = Money(s.coin) .. Rate(Money(PerHour(s.coin), true)),
-                loot  = Money(s.loot) .. "  |cff999999(" .. s.items .. ")|r",
-                total = Money(total) .. GoalRate(Money(PerHour(total), true), PerHour(total), db.goals.gold * 10000),
+                value = Money(total) .. GoalRate(Money(PerHour(total), true), PerHour(total), db.goals.gold * 10000),
                 net = (function()
                     local n = NetOf(s)
                     if next(s.inc) == nil and next(s.exp) == nil then return "|cff888888none yet|r" end
@@ -953,12 +885,12 @@ Render = function()
             local want = db.expanded and db.rows[db.expanded] and math.max(1, #list) or 0
             if want ~= laidOutSubs then Layout(); return end
             local money = db.expanded ~= "xp" and db.expanded ~= "skills" and db.expanded ~= "gather" and db.expanded ~= "rep"
-            local whole = (db.expanded == "xp" and s.xp) or (db.expanded == "coin" and s.coin)
-                or (db.expanded == "loot" and s.loot) or (db.expanded == "skills" and SkillTotal(s))
+            local whole = (db.expanded == "xp" and s.xp) or (db.expanded == "skills" and SkillTotal(s))
                 or (db.expanded == "gather" and GatherTotals(s))
                 or (db.expanded == "rep" and 0) or (db.expanded == "net" and 0)
                 or (db.expanded == "exp" and SumTbl(s.exp)) or total
-            local top = list[1] and list[1].v or 0
+            local top = 0
+            for _, e in ipairs(list) do if e.v > top then top = e.v end end
             for i = 1, laidOutSubs do
                 local sr, e = subRows[i], list[i]
                 if e then
@@ -2202,9 +2134,7 @@ local function BuildOptions()
         time = "Session time. Hover it for start time and combat time.",
         xp = "XP gained, per hour and time to level. Hover for kills, quest vs kill XP and rested XP.",
         quests = "Quests turned in with their XP and gold rewards.",
-        coin = "Coin you looted (including group shares).",
-        loot = "Vendor value of the items you looted.",
-        total = "Coin looted plus vendor value of loot.",
+        value = "Coin looted plus the vendor value of looted items. Click the row to see coin at the top and items by where they dropped.",
         net = "Your real gold change: all income minus all expenses. Hover for the breakdown.",
         exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots.",
         gather = "Items from mining, herbalism, skinning and fishing.",
@@ -2212,7 +2142,7 @@ local function BuildOptions()
         rep = "Reputation gained per faction.",
         combat = "Share of time spent in combat, and number of fights.",
     }
-    local MAIN = { time = true, xp = true, coin = true, loot = true, total = true, net = true }
+    local MAIN = { time = true, xp = true, value = true, net = true }
 
     -- left column: what the window shows
     Section("Main rows")
@@ -2420,10 +2350,16 @@ ev:SetScript("OnEvent", function(_, event, ...)
         SimpleSessionTrackerDB = SimpleSessionTrackerDB or {}
         db = SimpleSessionTrackerDB
         ApplyDefaults(db, DEFAULTS)
+        if (db.defaultsVersion or 0) < 4 then -- Coin / Loot / Total became one Loot value row
+            if db.rows and (db.rows.coin or db.rows.loot or db.rows.total) then db.rows.value = true end
+            if db.rows then db.rows.coin, db.rows.loot, db.rows.total = nil, nil, nil end
+            if db.expanded == "coin" or db.expanded == "loot" or db.expanded == "total" then db.expanded = "value" end
+        end
         if (db.defaultsVersion or 0) < 3 then -- new recommended defaults: apply them once
             db.defaultsVersion = 3
             db.pendingDefaults = true
         end
+        db.defaultsVersion = 4
         if db.demoSaved then -- settings left over from a pre-release test build
             local d = db.demoSaved
             db.rows, db.perHour, db.scale, db.alpha = d.rows, d.perHour, d.scale, d.alpha
