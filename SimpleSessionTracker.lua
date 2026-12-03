@@ -799,6 +799,24 @@ function spend.BrokerText()
     o.text = (lvl and (Short(PerHourOf(ses, ses.xp)) .. " XP/hr  ") or "") .. Money(PerHourOf(ses, ses.coin + ses.loot), true) .. "/hr"
 end
 
+-- AFK pause: pause when you go AFK, start again the moment you're not (checked on the event and every second,
+-- so it also resumes after a logout or /reload while AFK)
+function spend.AfkCheck()
+    local ses = db and db.session
+    if not ses then return end
+    if UnitIsAFK("player") then
+        if db.afkPause and not ses.paused then
+            ses.paused, ses.afkPaused = true, true
+            print(TAG .. "paused while you're AFK.")
+            Render()
+        end
+    elseif ses.afkPaused then
+        ses.paused, ses.afkPaused = false, nil
+        print(TAG .. "welcome back: timer running again.")
+        Render()
+    end
+end
+
 local function MoneyContext()
     if moneyCtx and (ctxOpen or GetTime() < ctxUntil) then return moneyCtx end
     return nil
@@ -1259,11 +1277,13 @@ end
 Render = function()
     if frame and s and frame:IsShown() then
         local paused = IsLive() and db.session.paused
+        -- paused marker: an orange "AFK" when the AFK pause did it, a red II when you paused it yourself
+        local mark = paused and (db.session.afkPaused and " |cffffaa33AFK|r" or " |cffff5555II|r") or ""
         local total = s.coin + s.loot
         if titleText then
             local v = db.view
             if db.collapsed then
-                titleText:SetText(Clock(s.elapsed) .. (paused and " |cffff5555II|r" or "") .. "   " .. Money(total, true)
+                titleText:SetText(Clock(s.elapsed) .. mark .. "   " .. Money(total, true)
                     .. (v ~= "session" and ("  |cff888888" .. SegmentName(v) .. "|r") or ""))
             elseif v == "session" then
                 titleText:SetText(db.run and not db.run.outsideSince and ("Session  |cff66ccff(" .. db.run.name .. ")|r") or "Session")
@@ -1273,7 +1293,7 @@ Render = function()
         if not db.collapsed then
             local eta = TimeToLevel()
             local v = {
-                time  = Clock(s.elapsed) .. (paused and " |cffff5555II|r" or ""),
+                time  = Clock(s.elapsed) .. mark,
                 xp    = Comma(s.xp) .. GoalRate(Short(PerHour(s.xp)), PerHour(s.xp), db.goals.xp) .. (eta and ("  |cff999999lvl " .. Dur(eta) .. "|r") or ""),
                 value = Money(total) .. GoalRate(Money(PerHour(total), true), PerHour(total), db.goals.gold * 10000),
                 net = (function()
@@ -2216,7 +2236,6 @@ function METRICS.Fmt(m, v)
     if v ~= math.floor(v) and math.abs(v) < 10 then return string.format("%.1f", v) end
     return Short(v)
 end
-local NEXT_GROUP = { day = "week", week = "month", month = "day" }
 
 -- the characters to pick from: "me", every other one stored, then "all"
 local function CharChoices()
@@ -2493,22 +2512,21 @@ function G.WhoName(who)
 end
 
 -- small text button for the toolbar; its text is set when the graph is drawn
+-- a plain text button for the toolbar (no box; lights up on hover); its text is set when the graph is drawn
 function G.Button(f, tip, onClick)
     local b = CreateFrame("Button", nil, f.tool)
-    b:SetHeight(G.TOOL_H - 2)
+    b:SetHeight(G.TOOL_H)
     b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     b.text:SetPoint("CENTER")
-    local bgt = b:CreateTexture(nil, "BACKGROUND")
-    bgt:SetAllPoints(); bgt:SetColorTexture(1, 1, 1, 0.06)
-    b.bgt = bgt
     local hl = b:CreateTexture(nil, "HIGHLIGHT")
-    hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.15)
+    hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.10)
     b:SetScript("OnClick", function(self)
         if f.pick.anchor ~= self then f.pick:Hide() end
         onClick(self)
         RenderGraph(true)
     end)
     b:SetScript("OnEnter", function(self)
+        if f.pick:IsShown() then return end
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         TipTitle(tip[1], tip[2])
         GameTooltip:Show()
@@ -2518,75 +2536,92 @@ function G.Button(f, tip, onClick)
     return b
 end
 
--- on = nil: a picker (" v" marks a list); true / false: a switch, lit up gold when on
-function G.SetButton(b, text, on, list)
-    b.text:SetText(text .. (list and "  |cff777777v|r" or ""))
-    if on == nil then b.text:SetTextColor(0.92, 0.92, 0.92); b.bgt:SetColorTexture(1, 1, 1, 0.07)
-    elseif on then b.text:SetTextColor(1, 0.85, 0.2); b.bgt:SetColorTexture(1, 0.75, 0.1, 0.22)
-    else b.text:SetTextColor(0.55, 0.55, 0.55); b.bgt:SetColorTexture(1, 1, 1, 0.03) end
-    b:SetWidth(math.floor(b.text:GetStringWidth() + 12))
+-- state nil: normal, true: lit (gold), false: quiet (gray). list: add a small arrow (it opens a menu)
+function G.SetButton(b, text, state, list)
+    b.text:SetText(text .. (list and " |cff666666v|r" or ""))
+    if state == true then b.text:SetTextColor(1, 0.82, 0)
+    elseif state == false then b.text:SetTextColor(0.6, 0.6, 0.6)
+    else b.text:SetTextColor(0.95, 0.95, 0.95) end
+    b:SetWidth(math.floor(b.text:GetStringWidth() + 14))
 end
 
--- lay the visible toolbar buttons out left to right, wrapping onto a second line when narrow
--- row 1: what is drawn; row 2: how. "|" = a small gap between groups. A row wraps only if the window is very narrow.
+-- one row: the pickers on the left, older / newer on the right (wraps only when the window is very narrow)
 function G.Arrange(f)
     local w = f:GetWidth() - 8
-    local rightW = f.older:GetWidth() + f.newer:GetWidth() + 4
-    local layout = {
-        { f.viewBtn, "|", f.metricBtn, f.cmpBtn, "|", f.charBtn, f.splitBtn },
-        { f.groupBtn, f.rangeBtn, "|", f.rateBtn, f.runBtn, f.avgBtn, "|", f.styleBtn },
-    }
-    local y = 0
-    for r, row in ipairs(layout) do
-        local x, any = 4, false
-        for _, b in ipairs(row) do
-            if b == "|" then
-                if any then x = x + 8 end
-            elseif b:IsShown() then
-                if x + b:GetWidth() > w - (r == 1 and y == 0 and rightW or 0) then x, y = 4, y + G.TOOL_H end
-                b:ClearAllPoints()
-                b:SetPoint("TOPLEFT", f.tool, "TOPLEFT", x, -y)
-                x, any = x + b:GetWidth() + 3, true
-            end
+    local rightW = (f.older:IsShown() and (f.older:GetWidth() + f.newer:GetWidth() + 6) or 0)
+    local x, y = 4, 0
+    for _, b in ipairs({ f.metricBtn, f.cmpBtn, f.rangeBtn, f.charBtn, f.optBtn }) do
+        if b:IsShown() then
+            if x > 4 and x + b:GetWidth() > w - (y == 0 and rightW or 0) then x, y = 4, y + G.TOOL_H end
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", f.tool, "TOPLEFT", x, -y)
+            x = x + b:GetWidth() + 2
         end
-        if any and r < #layout then y = y + G.TOOL_H end
     end
     f.newer:ClearAllPoints(); f.newer:SetPoint("TOPRIGHT", f.tool, "TOPRIGHT", -4, 0)
-    f.older:ClearAllPoints(); f.older:SetPoint("TOPRIGHT", f.newer, "TOPLEFT", -3, 0)
+    f.older:ClearAllPoints(); f.older:SetPoint("TOPRIGHT", f.newer, "TOPLEFT", -2, 0)
     local h = y + G.TOOL_H
     f.tool:SetHeight(h)
     return h
 end
 
--- a small pick list under a toolbar button
-function G.Pick(f, anchor, items, onPick)
+-- a menu under a toolbar button. build() returns the items:
+-- { text, key, on = checked, keep = stay open after a click } or { header = "Section" }
+function G.Pick(f, anchor, build, onPick)
     local p = f.pick
     if p:IsShown() and p.anchor == anchor then p:Hide(); return end
+    GameTooltip:Hide()
     p.anchor = anchor
     p:ClearAllPoints()
     p:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
-    local perCol = math.min(#items, 9)
-    local cols = math.ceil(#items / perCol)
-    for i, it in ipairs(items) do
-        local b = p.items[i]
-        if not b then
-            b = CreateFrame("Button", nil, p)
-            b:SetSize(120, 16)
-            b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-            b.text:SetPoint("LEFT", 6, 0)
-            local hl = b:CreateTexture(nil, "HIGHLIGHT")
-            hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.12)
-            p.items[i] = b
+    local function Fill()
+        local items = build()
+        local perCol = 18
+        local cols = math.ceil(#items / perCol)
+        local colW = 110
+        for i, it in ipairs(items) do
+            local b = p.items[i]
+            if not b then
+                b = CreateFrame("Button", nil, p)
+                b:SetHeight(16)
+                b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+                b.text:SetPoint("LEFT", 20, 0)
+                b.check = b:CreateTexture(nil, "OVERLAY")
+                b.check:SetSize(14, 14); b.check:SetPoint("LEFT", 3, 0)
+                b.check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+                b.hl = b:CreateTexture(nil, "HIGHLIGHT")
+                b.hl:SetAllPoints(); b.hl:SetColorTexture(1, 1, 1, 0.10)
+                p.items[i] = b
+            end
+            b.text:SetText(it.header or it.text)
+            colW = math.max(colW, b.text:GetStringWidth() + 32)
         end
-        b:ClearAllPoints()
-        b:SetPoint("TOPLEFT", 4 + math.floor((i - 1) / perCol) * 120, -4 - ((i - 1) % perCol) * 16)
-        b.text:SetText(it.text)
-        if it.on then b.text:SetTextColor(1, 0.82, 0) else b.text:SetTextColor(0.9, 0.9, 0.9) end
-        b:SetScript("OnClick", function() p:Hide(); onPick(it.key); RenderGraph(true) end)
-        b:Show()
+        for i, it in ipairs(items) do
+            local b = p.items[i]
+            b:ClearAllPoints()
+            b:SetWidth(colW)
+            b:SetPoint("TOPLEFT", 4 + math.floor((i - 1) / perCol) * colW, -4 - ((i - 1) % perCol) * 16)
+            b.check:SetShown(it.on and true or false)
+            if it.header then
+                b.text:ClearAllPoints(); b.text:SetPoint("BOTTOMLEFT", 6, 1)
+                b.text:SetTextColor(1, 0.82, 0, 0.8)
+                b:EnableMouse(false); b.hl:Hide()
+            else
+                b.text:ClearAllPoints(); b.text:SetPoint("LEFT", 20, 0)
+                if it.on then b.text:SetTextColor(1, 1, 1) else b.text:SetTextColor(0.8, 0.8, 0.8) end
+                b:EnableMouse(true); b.hl:Show()
+                b:SetScript("OnClick", function()
+                    onPick(it.key)
+                    RenderGraph(true)
+                    if it.keep then Fill() else p:Hide() end
+                end)
+            end
+            b:Show()
+        end
+        for i = #items + 1, #p.items do p.items[i]:Hide() end
+        p:SetSize(cols * colW + 8, math.min(#items, perCol) * 16 + 8)
     end
-    for i = #items + 1, #p.items do p.items[i]:Hide() end
-    p:SetSize(cols * 120 + 8, perCol * 16 + 8)
+    Fill()
     p:Show()
 end
 
@@ -2627,55 +2662,84 @@ function G.Build()
     f.tool = CreateFrame("Frame", nil, f)
     f.tool:SetPoint("TOPLEFT", 0, -(TITLE_H + 2)); f.tool:SetPoint("TOPRIGHT", 0, -(TITLE_H + 2))
     f.tool.buttons = {}
-    local toolBg = f.tool:CreateTexture(nil, "BACKGROUND")
-    toolBg:SetPoint("TOPLEFT", 0, 2); toolBg:SetPoint("BOTTOMRIGHT", 0, -3)
-    toolBg:SetColorTexture(1, 1, 1, 0.025)
+    local line = f.tool:CreateTexture(nil, "BACKGROUND")
+    line:SetPoint("BOTTOMLEFT", 0, -3); line:SetPoint("BOTTOMRIGHT", 0, -3); line:SetHeight(1)
+    line:SetColorTexture(1, 1, 1, 0.08)
     local gr = function() return db.graph end
-    f.viewBtn = G.Button(f, { "View", "History: days, weeks or months. This session: the current session minute by minute." },
-        function() gr().view = gr().view == "session" and "history" or "session" end)
+    local session = function() return gr().view == "session" end
     f.metricBtn = G.Button(f, { "What to graph", "Pick the stat to draw." }, function(self)
-        local items = {}
-        for _, m in ipairs(METRICS.list) do
-            if gr().view ~= "session" or m.session then items[#items + 1] = { text = m.label, key = m.key, on = m.key == gr().metric } end
-        end
-        G.Pick(f, self, items, function(k) gr().metric = k end)
+        G.Pick(f, self, function()
+            local items = {}
+            for _, m in ipairs(METRICS.list) do
+                if not session() or m.session then items[#items + 1] = { text = m.label, key = m.key, on = m.key == gr().metric } end
+            end
+            return items
+        end, function(k) gr().metric = k end)
     end)
     f.cmpBtn = G.Button(f, { "Compare", "Draw a second line: the period before this one, or another stat (on its own scale, numbers on the right)." }, function(self)
-        local items = { { text = "Nothing", key = "none", on = (gr().compare or "none") == "none" } }
-        if gr().view ~= "session" then items[#items + 1] = { text = "Previous period", key = "prev", on = gr().compare == "prev" } end
-        for _, m in ipairs(METRICS.list) do
-            if m.key ~= gr().metric and (gr().view ~= "session" or m.session) then
-                items[#items + 1] = { text = m.label, key = m.key, on = m.key == gr().compare }
+        G.Pick(f, self, function()
+            local c = gr().compare or "none"
+            local items = { { text = "Nothing", key = "none", on = c == "none" } }
+            if not session() then items[#items + 1] = { text = "Previous period", key = "prev", on = c == "prev" } end
+            items[#items + 1] = { header = "Another stat" }
+            for _, m in ipairs(METRICS.list) do
+                if m.key ~= gr().metric and (not session() or m.session) then
+                    items[#items + 1] = { text = m.label, key = m.key, on = m.key == c }
+                end
             end
-        end
-        G.Pick(f, self, items, function(k) gr().compare = k end)
+            return items
+        end, function(k) gr().compare = k end)
     end)
-    f.groupBtn = G.Button(f, { "Days / weeks / months", "Click to switch between days, weeks and months." },
-        function() gr().group = NEXT_GROUP[gr().group or "day"] or "day"; gr().offset = 0 end)
-    f.rangeBtn = G.Button(f, { "Range", "How many days, weeks or months to show: 7, 14, 30, 90 or all time." }, function(self)
-        local items = {}
-        for _, r in ipairs(G.RANGES) do
-            items[#items + 1] = { text = r == 0 and "All time" or ("Last " .. r), key = r, on = (gr().range or GRAPH_DAYS) == r }
-        end
-        G.Pick(f, self, items, function(k) gr().range = k; gr().offset = 0 end)
+    f.rangeBtn = G.Button(f, { "Time range", "This session minute by minute, or the last 7 to 90 days, weeks or months, or all time." }, function(self)
+        G.Pick(f, self, function()
+            local hist, group = not session(), gr().group or "day"
+            local items = { { text = "This session", key = "s", on = not hist }, { header = "History" } }
+            for _, r in ipairs(G.RANGES) do
+                items[#items + 1] = { text = r == 0 and "All time" or ("Last " .. r .. " " .. group .. "s"), key = "r" .. r,
+                                      on = hist and (gr().range or GRAPH_DAYS) == r }
+            end
+            items[#items + 1] = { header = "Group by" }
+            for _, g in ipairs({ "day", "week", "month" }) do
+                items[#items + 1] = { text = g:sub(1, 1):upper() .. g:sub(2), key = "g" .. g, on = hist and group == g, keep = true }
+            end
+            return items
+        end, function(k)
+            if k == "s" then gr().view = "session"; return end
+            gr().view, gr().offset = "history", 0
+            if k:sub(1, 1) == "r" then gr().range = tonumber(k:sub(2)) else gr().group = k:sub(2) end
+        end)
     end)
     f.charBtn = G.Button(f, { "Character", "This character, another one, or all of them together. Other characters show up after you log in on them once." }, function(self)
-        local items = {}
-        for _, c in ipairs(CharChoices()) do
-            items[#items + 1] = { text = c == "me" and (G.WhoName("me") .. " (you)") or CharLabel(c), key = c, on = c == (gr().char or "me") }
-        end
-        G.Pick(f, self, items, function(k) gr().char = k end)
+        G.Pick(f, self, function()
+            local items = {}
+            for _, c in ipairs(CharChoices()) do
+                items[#items + 1] = { text = c == "me" and (G.WhoName("me") .. " (you)") or (c == "all" and "All characters" or CharLabel(c)),
+                                      key = c, on = c == (gr().char or "me") }
+            end
+            return items
+        end, function(k) gr().char = k end)
     end)
-    f.splitBtn = G.Button(f, { "Split by character", "With All: one line (or one colored bar section) per character, with a legend." },
-        function() gr().split = not gr().split end)
-    f.styleBtn = G.Button(f, { "Style", "Auto: lines for trends (gold, XP, honor, rates, running totals), bars for counts and time. Click to switch Auto > Line > Bars." },
-        function() gr().style = METRICS.nextStyle[gr().style or "auto"] or "auto" end)
-    f.rateBtn = G.Button(f, { "Per hour", "Per hour played instead of totals. In the session view: your rate over the last 10 minutes." },
-        function() gr().perHour = not gr().perHour end)
-    f.runBtn = G.Button(f, { "Running total", "Add each period to the ones before it, so the line climbs left to right. With per hour: your average rate so far." },
-        function() gr().running = not gr().running end)
-    f.avgBtn = G.Button(f, { "Average and goal lines", "Dashed lines for the average, and for your gold or XP per hour goal (with per hour on)." },
-        function() gr().avg = not gr().avg end)
+    f.optBtn = G.Button(f, { "Options", "Per hour, running total, average and goal lines, split by character, and line or bars." }, function(self)
+        G.Pick(f, self, function()
+            local hist, st = not session(), gr().style or "auto"
+            local items = { { header = "Show" },
+                { text = "Per hour", key = "perHour", on = gr().perHour, keep = true } }
+            if hist then items[#items + 1] = { text = "Running total", key = "running", on = gr().running, keep = true } end
+            items[#items + 1] = { text = "Average and goal lines", key = "avg", on = gr().avg, keep = true }
+            if hist and (gr().char or "me") == "all" then
+                items[#items + 1] = { text = "Split by character", key = "split", on = gr().split, keep = true }
+            end
+            if hist then
+                items[#items + 1] = { header = "Style" }
+                items[#items + 1] = { text = "Auto (lines for trends)", key = "sauto", on = st == "auto", keep = true }
+                items[#items + 1] = { text = "Line", key = "sline", on = st == "line", keep = true }
+                items[#items + 1] = { text = "Bars", key = "sbars", on = st == "bars", keep = true }
+            end
+            return items
+        end, function(k)
+            if k:sub(1, 1) == "s" and #k > 1 and k ~= "split" then gr().style = k:sub(2) else gr()[k] = not gr()[k] end
+        end)
+    end)
     f.older = G.Button(f, { "Older", "Go back. Every day is kept." }, function() gr().offset = (gr().offset or 0) + G.Count() end)
     f.newer = G.Button(f, { "Newer", "Move forward." }, function() gr().offset = math.max(0, (gr().offset or 0) - G.Count()) end)
     G.SetButton(f.older, "<"); G.SetButton(f.newer, ">")
@@ -2903,28 +2967,21 @@ function G.Draw(f)
     local stacked = bars and d.split
 
     -- toolbar
-    G.SetButton(f.viewBtn, d.session and "This session" or "History", nil)
+    local group = gr.group or "day"
     G.SetButton(f.metricBtn, m.label, nil, true)
     if d.cmp then G.SetButton(f.cmpBtn, "vs " .. (d.cmpPrev and "previous" or d.cm.label), true, true)
     else G.SetButton(f.cmpBtn, "Compare", false, true) end
-    G.SetButton(f.groupBtn, (gr.group or "day") == "day" and "Days" or (gr.group == "week" and "Weeks" or "Months"), nil)
     local r = gr.range or GRAPH_DAYS
-    G.SetButton(f.rangeBtn, r == 0 and "All time" or ("Last " .. r), nil, true)
-    G.SetButton(f.charBtn, (gr.char or "me") == "me" and G.WhoName("me") or CharLabel(gr.char), nil, true)
-    G.SetButton(f.splitBtn, "Split", gr.split and true or false)
-    G.SetButton(f.styleBtn, style == "auto" and "Auto" or (style == "line" and "Line" or "Bars"), nil)
-    G.SetButton(f.rateBtn, "Per hour", d.rate and true or false)
-    G.SetButton(f.runBtn, "Running", d.running and true or false)
-    G.SetButton(f.avgBtn, "Avg / goal", gr.avg and true or false)
-    for _, b in ipairs({ f.groupBtn, f.rangeBtn, f.charBtn, f.styleBtn, f.runBtn, f.older, f.newer }) do b:SetShown(not d.session) end
-    f.splitBtn:SetShown(not d.session and (gr.char or "me") == "all")
+    G.SetButton(f.rangeBtn, d.session and "This session" or (r == 0 and ("All time" .. (group ~= "day" and (", by " .. group) or ""))
+        or ("Last " .. r .. " " .. group .. "s")), nil, true)
+    G.SetButton(f.charBtn, (gr.char or "me") == "me" and G.WhoName("me") or (gr.char == "all" and "All characters" or CharLabel(gr.char)), nil, true)
+    G.SetButton(f.optBtn, "Options", (d.rate or d.running) and true or false, true)
+    for _, b in ipairs({ f.charBtn, f.older, f.newer }) do b:SetShown(not d.session) end
     G.SetButton(f.older, "<", nil)
-    G.SetButton(f.newer, ">", nil)
-    if (gr.offset or 0) == 0 then f.newer.text:SetTextColor(0.4, 0.4, 0.4) end
+    G.SetButton(f.newer, ">", (gr.offset or 0) == 0 and false or nil)
     local toolH = G.Arrange(f)
 
     -- titles
-    local group = (gr.group or "day")
     f.title:SetText(d.session and ("This session  |cffbbbbbb" .. d.label .. "|r")
         or (d.label .. "  |cff999999by " .. (group == "day" and "day" or group) .. "|r"))
     if d.session then
@@ -3483,6 +3540,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         local run = db.run
         if run and run.outsideSince and time() - run.outsideSince > RUN_GRACE then FinishRun() end
         if ses and not ses.paused then spend.Sample(ses) end -- one timeline point a minute for the session graph
+        spend.AfkCheck()
         spend.ZoneTick(1)
         spend.BrokerText()
         syncAcc = syncAcc + 1
@@ -3593,7 +3651,6 @@ ev:SetScript("OnEvent", function(_, event, ...)
             for _, p in ipairs(db.sessions) do Fill(p) end
             for k, d in pairs(db.days) do Fill(d); d.day = k end
             if type(db.view) ~= "string" then db.view = "session" end
-            db.session.afkPaused = nil
             lastXP, lastMaxXP = UnitXP("player"), UnitXPMax("player")
             s = db.session
         else
@@ -3787,18 +3844,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_LEVEL_UP" then
         Each(function(t) t.levels = (t.levels or 0) + 1 end)
     elseif event == "PLAYER_FLAGS_CHANGED" then
-        if ... ~= "player" then return end
-        local ses = db.session
-        if UnitIsAFK("player") then
-            if db.afkPause and not ses.paused then
-                ses.paused, ses.afkPaused = true, true
-                print(TAG .. "paused while you're AFK.")
-            end
-        elseif ses.afkPaused then
-            ses.paused, ses.afkPaused = false, nil
-            print(TAG .. "welcome back: timer running again.")
-        end
-        Render()
+        spend.AfkCheck()
     end
 end)
 

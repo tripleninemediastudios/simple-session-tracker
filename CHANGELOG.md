@@ -13,6 +13,10 @@
 - New optional Zones row: time in each zone with XP and gold per hour there
 - Weekly summary: the first time you log in on a new week, a one-line recap of last week goes in your chat window (only you see it). Turn it off in settings; `/sst week` shows it any time
 - Data broker feed for Titan Panel, ElvUI, Bazooka and similar bars: XP and gold per hour, hover for more, click to show or hide (only if one of those is installed)
+- Graph toolbar is one clean row: stat, Compare, time range (This session, last 7 to 90, all time, by day/week/month), character and Options (per hour, running total, average and goal lines, split, line or bars)
+- Graph: axis numbers in whole units (5s, 1g 50s), and days you didn't play are gaps instead of zeros
+- The graph and settings windows can overlap either way: the one you click or open last is on top
+- Pause while AFK now always starts the timer again when you're back, even after logging out or a /reload while AFK, and the Time row shows an orange AFK while it's paused that way
 
 ## 1.2.0
 
