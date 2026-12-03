@@ -183,8 +183,8 @@ end
 
 local lockBtn, lockCheck
 
--- A small flat padlock drawn from plain rectangles, in the same gold as the other title-bar buttons.
--- Locked: shackle closed. Unlocked: shackle lifted on the left, and grey.
+-- A small flat padlock drawn from plain rectangles, sized like the other title-bar buttons.
+-- Locked: shackle closed, red. Unlocked: shackle lifted on the left, yellow.
 local function MakeLockIcon(b)
     local parts = {}
     local function Rect(w, h)
@@ -193,12 +193,12 @@ local function MakeLockIcon(b)
         parts[#parts + 1] = t
         return t
     end
-    local body = Rect(10, 7)
+    local body = Rect(8, 5)
     body:SetPoint("CENTER", b, "CENTER", 0, -2)
-    local right = Rect(2, 5)
-    right:SetPoint("BOTTOMRIGHT", body, "TOPRIGHT", -2, 0)
-    local left = Rect(2, 5)
-    local top = Rect(6, 2)
+    local right = Rect(1, 4)
+    right:SetPoint("BOTTOMRIGHT", body, "TOPRIGHT", -1, 0)
+    local left = Rect(1, 4)
+    local top = Rect(4, 1)
     top:SetPoint("TOPLEFT", left, "TOPLEFT")
     top:SetPoint("TOPRIGHT", right, "TOPRIGHT")
     b.lockParts = { body = body, left = left, right = right, all = parts }
@@ -208,11 +208,11 @@ local function RefreshLock()
     if lockBtn and lockBtn.lockParts then
         local p, locked = lockBtn.lockParts, db.locked
         -- locked: both legs sit on the body. unlocked: the right leg is taller and the left leg floats above the body.
-        p.right:SetHeight(locked and 5 or 8)
+        p.right:SetHeight(locked and 4 or 6)
         p.left:ClearAllPoints()
-        p.left:SetPoint("BOTTOMLEFT", p.body, "TOPLEFT", 2, locked and 0 or 3)
-        local r, g, bl = 1, 0.82, 0
-        if not locked then r, g, bl = 0.7, 0.7, 0.7 end
+        p.left:SetPoint("BOTTOMLEFT", p.body, "TOPLEFT", 1, locked and 0 or 2)
+        local r, g, bl = 1, 0.82, 0              -- unlocked: yellow
+        if locked then r, g, bl = 1, 0.25, 0.25 end -- locked: red
         for _, t in ipairs(p.all) do t:SetColorTexture(r, g, bl, 1) end
     end
     if lockCheck then lockCheck:SetChecked(db.locked) end

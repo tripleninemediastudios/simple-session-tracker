@@ -21,7 +21,7 @@
 | **Total** | Coin + loot value, plus per hour |
 
 **Title bar buttons** (left to right)
-- **Padlock**: lock or unlock the window (gold = locked)
+- **Padlock**: lock or unlock the window (red = locked, yellow = unlocked)
 - **Gear**: open settings
 - **II**: pause or resume the timer
 - **R**: reset the session
