@@ -3,6 +3,7 @@
 ## Notes: A small Details-style window for your session: timer, XP gained, coin looted, loot vendor value. One-click reset.
 ## Version: @project-version@
 ## IconTexture: Interface\AddOns\SimpleSessionTracker\icon
+## SavedVariables: SimpleSessionTrackerAccountDB
 ## SavedVariablesPerCharacter: SimpleSessionTrackerDB
 ## X-Curse-Project-ID: 1847897
 

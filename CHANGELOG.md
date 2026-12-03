@@ -14,12 +14,19 @@
 - /sst report [say|party|raid|guild]: post a one-line summary to chat
 - Skill-ups row (off by default): skill points gained in each profession and weapon skill (Engineering 210 > 225 = +15); levels gained show in the XP hover
 - Gathering row (off by default): what you got from mining, herbalism, skinning and fishing, with counts per item and vendor value
-- Daily stats: every day is recorded on its own and kept. A Daily graph window shows 14 days at a time (page back with < >) of XP, gold or time played (optionally per hour); hover a bar for that day, click it to show the day in the main window
+- Daily stats: every day is recorded on its own and kept. The graph window shows 14 days, weeks or months at a time (page back with < >), for this character, any other character, or all of them together of XP, gold or time played (optionally per hour); hover a bar for that day, click it to show the day in the main window
 - PvP row (off by default): choose any of honorable kills, estimated honor, killing blows, deaths, wins-losses and rank; the hover shows them all
 - Record battlegrounds (setting, on by default): each battleground or arena is tracked and saved like a dungeon run, with win or loss
 - Reputation row (off by default): reputation gained per faction, with current standing on hover
 - All history is kept (runs, past sessions, days); the title list shows 15 at a time with older/newer links
 - Settings window is now two columns: rows and window on the left, tracking, PvP and reputation on the right
+- Net gold row (on by default): your real gold change from all income and expenses, with per hour
+- Expenses row (off by default): repairs, vendor purchases, training, flight paths, auction house and postage
+- Quests row (off by default): quests turned in, quest XP and quest gold
+- Combat row (off by default): share of time in combat, fights, average fight and downtime
+- Goals: set a gold-per-hour and XP-per-hour target; the rates turn green when you beat them (/sst goal)
+- Graph: XP, gold, net gold or time; days, weeks or months; Me, another character, or All
+- Settings reorganized (main rows, extra rows, window, tracking, PvP, goals) with Restore defaults
 - Fixed: hiding the window stopped the timer
 - Fixed: "blocked from an action only available to the Blizzard UI" (the addon no longer adds its windows to the game's Esc list, which tainted Esc / clear target). Close buttons are now a small X matching the other title buttons
 
