@@ -3932,6 +3932,12 @@ function spend.FlightTick()
         else
             fl.cur = { unknown = true, start = GetTime() }
         end
+    elseif fl.cur and fl.cur.test then
+        -- /sst testflight: a pretend flight that ends on its own and saves nothing
+        if GetTime() - fl.cur.start > fl.cur.len + 2 then
+            fl.cur = nil
+            if spend.flightBar then spend.flightBar:Hide() end
+        end
     elseif not onTaxi and fl.cur then
         local f = fl.cur
         fl.cur = nil
@@ -4355,6 +4361,17 @@ SLASH_SIMPLESESSIONTRACKER2 = "/simplesessiontracker"
 SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     if not db then return end
     local cmd, arg = (input or ""):lower():match("^(%S*)%s*(.-)$")
+    if cmd == "testflight" then -- a pretend 90-second flight, to see the flight timer without flying
+        spend.flight.cur = { from = "Stormwind", to = "Ironforge", start = GetTime(), len = 90, test = true }
+        if db.flightTimer and db.flightBar then
+            local b = spend.FlightBar()
+            b.text:SetText("Ironforge"); b:Show()
+        end
+        if db.view ~= "session" then SetView("session") end
+        Render()
+        print(TAG .. "Test flight to Ironforge: 90 seconds. Nothing is saved.")
+        return
+    end
     if cmd == "auras" then -- lists your buffs with their spell IDs (used to add new things to track)
         print(TAG .. "your buffs" .. (IsResting() and " (resting)" or "") .. ":")
         for i = 1, 40 do
