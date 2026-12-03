@@ -3895,9 +3895,10 @@ function spend.FlightText()
     if not f then return "" end
     if f.len then
         local left = math.max(0, f.len - t)
-        return string.format("|cff66ccff%s %d:%02d|r   ", f.to, math.floor(left / 60), math.floor(left % 60))
+        return string.format("|cff66ccff(Flying to %s %d:%02d)|r  ", f.to, math.floor(left / 60), math.floor(left % 60))
     end
-    return string.format("|cff7799aa%s %d:%02d (timing)|r   ", f.to, math.floor(t / 60), math.floor(t % 60))
+    -- first time on this route: no countdown yet, so it counts up while it learns the route
+    return string.format("|cff7799aa(Flying to %s, timing %d:%02d)|r  ", f.to, math.floor(t / 60), math.floor(t % 60))
 end
 function spend.FlightRow(r)
     local f, t = spend.FlightNow()
