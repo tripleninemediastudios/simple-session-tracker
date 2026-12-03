@@ -3811,7 +3811,7 @@ for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "
     "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
     "MAIL_SHOW", "MAIL_CLOSED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "UPDATE_INVENTORY_DURABILITY",
     "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do
-    ev:RegisterEvent(e)
+    pcall(ev.RegisterEvent, ev, e) -- some events only exist on some clients (CRAFT_SHOW is gone on newer ones)
 end
 
 -- The clock runs here rather than on the window, so it keeps counting while the window is hidden.
