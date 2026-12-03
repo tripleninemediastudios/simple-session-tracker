@@ -21,9 +21,10 @@ local SRC_OTHER = "Other"
 
 local DEFAULTS = {
     rows = { time = true, xp = true, value = true, net = true,
-        skills = false, gather = false, pvp = false, rep = false, exp = false, quests = false, combat = false },
+        skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, quests = false, combat = false },
     goals = { gold = 0, xp = 0 },
-    lootOpen = { coin = false, items = false, gain = false, spent = false },
+    lootOpen = { coin = false, items = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
+    ahBids = {}, -- bids placed and not yet won or outbid
     pvpShow = { hk = true, honor = true, kb = true, deaths = false, wl = false, rank = false },
     perHour = true, locked = false, hidden = false, scale = 1, alpha = 0.75,
     minimap = { show = true, angle = 220 },
@@ -38,7 +39,7 @@ local DEFAULTS = {
     collapsed = false,
     sources = { show = false, mode = "xp" },
     days = {},
-    graph = { show = false, metric = "gold", perHour = false, offset = 0, group = "day", char = "me" },
+    graph = { show = false, metric = "gold", perHour = false, offset = 0, group = "day", char = "me", style = "auto", running = false },
 }
 
 local db, s                    -- s = the segment the windows are showing
@@ -165,6 +166,7 @@ local SEGMENT = {
     q = {}, qn = {}, best = {}, skills = {}, levels = 0, gather = {},
     hk = 0, honor = 0, kb = 0, deaths = 0, wins = 0, losses = 0, rep = {},
     itemV = {}, itemN = {}, itemQ = {},
+    ahSold = {}, ahSoldN = {}, ahBuy = {}, ahBuyN = {}, ahDep = {}, ahPost = {}, ahExp = {}, ahCan = {}, ahCut = 0, ahOutbid = 0,
     inc = {}, exp = {}, quests = 0, questXP = 0, questGold = 0, combat = 0, fights = 0, tm = {},
     src = { xp = {}, kills = {}, coin = {}, loot = {} },
 }
@@ -461,8 +463,8 @@ local EXP_LABEL = { merchant = "Vendor purchases", trainer = "Training", taxi = 
 -- exact spends: the game function that costs gold is watched (hooksecurefunc never taints),
 -- and the next drop in gold is filed under it. amount = nil takes whatever is left.
 local spend = { tags = {} }
-function spend.Tag(label, amount)
-    spend.tags[#spend.tags + 1] = { label = label, amount = amount, untilT = GetTime() + 5 }
+function spend.Tag(label, amount, onTake)
+    spend.tags[#spend.tags + 1] = { label = label, amount = amount, untilT = GetTime() + 5, onTake = onTake }
 end
 function spend.Hook(name, fn)
     if type(_G[name]) == "function" then hooksecurefunc(name, fn) end
@@ -470,17 +472,144 @@ end
 function spend.HookIn(tbl, name, fn)
     if type(tbl) == "table" and type(tbl[name]) == "function" then hooksecurefunc(tbl, name, fn) end
 end
+-- auction house row: sales (from the mailbox), buys, deposits, expired / cancelled auctions, per item
+spend.ah = { seen = {} }
+do
+    local ah = spend.ah
+    local function P(fmt, fallback) return Pattern(fmt or fallback) end
+    ah.SOLD = P(AUCTION_SOLD_MAIL_SUBJECT, "Auction successful: %s")
+    ah.EXPIRED = P(AUCTION_EXPIRED_MAIL_SUBJECT, "Auction expired: %s")
+    ah.OUTBID = P(AUCTION_OUTBID_MAIL_SUBJECT, "Outbid on %s")
+    ah.WON = P(AUCTION_WON_MAIL_SUBJECT, "Auction won: %s")
+    local function Name(n)
+        if type(n) ~= "string" or n == "" then return "Unknown item" end
+        return (n:gsub("%s*%(%d+%)$", ""))
+    end
+    local function Sum(tbl) local n = 0; for _, v in pairs(tbl or {}) do n = n + v end; return n end
+    local function Add(field, name, v) Each(function(t) AddTo(t[field], name, v) end) end
+    ah.Name = Name
+    function ah.LocName(loc)
+        local ok, n = pcall(function() return C_Item.GetItemName(loc) end)
+        return ok and n or nil
+    end
+    function ah.IDName(id)
+        local ok, n = pcall(function()
+            local info = C_AuctionHouse.GetAuctionInfoByID(id)
+            local key = info and info.itemKey
+            local ki = key and C_AuctionHouse.GetItemKeyInfo(key)
+            return ki and ki.itemName
+        end)
+        return ok and n or nil
+    end
+    function ah.Posted(name, stacks)
+        name = Name(name or (GetAuctionSellItemInfo and GetAuctionSellItemInfo()) or ah.sellName)
+        Add("ahPost", name, math.max(1, tonumber(stacks) or 1))
+        spend.Tag("Auction deposits", nil, function(amt) Add("ahDep", name, amt) end)
+    end
+    function ah.Bought(name, count)
+        name = Name(name)
+        Add("ahBuyN", name, tonumber(count) or 1)
+        spend.Tag("Auction purchases", nil, function(amt) Add("ahBuy", name, amt) end)
+    end
+    -- bids are settled within 2 days on any auction length; drop ones whose mail never got counted
+    function ah.PruneBids()
+        local cut = time() - 3 * 86400
+        for i = #db.ahBids, 1, -1 do
+            if (db.ahBids[i].t or 0) < cut then table.remove(db.ahBids, i) end
+        end
+    end
+    -- a buyout is a buy at once; a plain bid waits for the "won" or "outbid" mail
+    function ah.Bid(list, index, bid)
+        ah.PruneBids()
+        local name, _, count, buyout
+        if GetAuctionItemInfo then
+            local r = { GetAuctionItemInfo(list, index) }
+            name, count, buyout = r[1], r[3], r[10]
+        end
+        bid = tonumber(bid) or 0
+        if buyout and buyout > 0 and bid >= buyout then return ah.Bought(name, count or 1) end
+        spend.Tag("Auction purchases")
+        table.insert(db.ahBids, { name = Name(name), amount = bid, count = count or 1, t = time() })
+        for i = #db.ahBids, 51, -1 do table.remove(db.ahBids, 1) end
+    end
+    function ah.Cancelled(name)
+        name = Name(name)
+        Add("ahCan", name, 1)
+        spend.Tag("Auction cancel fees", nil, function(amt) Add("ahDep", name, amt) end)
+    end
+    local function PopBid(name)
+        for i, b in ipairs(db.ahBids) do
+            if b.name == name then return table.remove(db.ahBids, i) end
+        end
+    end
+    -- auction mail is counted when you take its gold or item
+    function ah.Mail(i)
+        if not GetInboxHeaderInfo or not db then return end
+        local _, _, _, subject, money, _, daysLeft = GetInboxHeaderInfo(i)
+        if type(subject) ~= "string" then return end
+        local key = subject .. "|" .. tostring(money) .. "|" .. tostring(daysLeft)
+        local now = GetTime()
+        if ah.seen[key] and now - ah.seen[key] < 5 then return end
+        ah.seen[key] = now
+        local item = subject:match(ah.SOLD)
+        if item then
+            local itype, iname, _, _, _, _, cut
+            if GetInboxInvoiceInfo then itype, iname, _, _, _, _, cut = GetInboxInvoiceInfo(i) end
+            local name = Name(itype == "seller" and iname or item)
+            money = tonumber(money) or 0
+            Each(function(t)
+                AddTo(t.ahSold, name, money)
+                AddTo(t.ahSoldN, name, 1)
+                t.ahCut = (t.ahCut or 0) + (tonumber(cut) or 0)
+            end)
+            return
+        end
+        item = subject:match(ah.EXPIRED)
+        if item then return Add("ahExp", Name(item), 1) end
+        item = subject:match(ah.OUTBID)
+        if item then
+            PopBid(Name(item))
+            Each(function(t) t.ahOutbid = (t.ahOutbid or 0) + 1 end)
+            return
+        end
+        item = subject:match(ah.WON)
+        if item then
+            local b = PopBid(Name(item))
+            if b then
+                Add("ahBuy", b.name, b.amount)
+                Add("ahBuyN", b.name, b.count)
+            end
+        end
+    end
+    function ah.Totals(seg)
+        return Sum(seg.ahSold), Sum(seg.ahBuy), Sum(seg.ahDep), Sum(seg.ahSoldN), Sum(seg.ahExp) + Sum(seg.ahCan)
+    end
+end
+
 function spend.Install()
     if spend.done then return end
     spend.done = true
     -- auction house: posting deposits vs buying
-    spend.Hook("PostAuction", function() spend.Tag("Auction deposits") end)
-    spend.Hook("StartAuction", function() spend.Tag("Auction deposits") end)
-    spend.HookIn(C_AuctionHouse, "PostItem", function() spend.Tag("Auction deposits") end)
-    spend.HookIn(C_AuctionHouse, "PostCommodity", function() spend.Tag("Auction deposits") end)
-    spend.Hook("PlaceAuctionBid", function() spend.Tag("Auction purchases") end)
-    spend.HookIn(C_AuctionHouse, "PlaceBid", function() spend.Tag("Auction purchases") end)
-    spend.HookIn(C_AuctionHouse, "ConfirmCommoditiesPurchase", function() spend.Tag("Auction purchases") end)
+    -- (each also feeds the Auction house row: deposits, buys and cancels per item)
+    local ah = spend.ah
+    -- remember the item put in the auction slot (the slot can be empty again by the time the post goes through)
+    spend.Hook("ClickAuctionSellItemButton", function()
+        local name = GetAuctionSellItemInfo and GetAuctionSellItemInfo()
+        if name then ah.sellName = name end
+    end)
+    spend.Hook("PostAuction", function(_, _, _, _, stacks) ah.Posted(nil, stacks) end)
+    spend.Hook("StartAuction", function(_, _, _, _, stacks) ah.Posted(nil, stacks) end)
+    spend.HookIn(C_AuctionHouse, "PostItem", function(loc) ah.Posted(ah.LocName(loc), 1) end)
+    spend.HookIn(C_AuctionHouse, "PostCommodity", function(loc) ah.Posted(ah.LocName(loc), 1) end)
+    spend.Hook("PlaceAuctionBid", function(list, index, bid) ah.Bid(list, index, bid) end)
+    spend.HookIn(C_AuctionHouse, "PlaceBid", function(id) ah.Bought(ah.IDName(id), 1) end)
+    spend.HookIn(C_AuctionHouse, "ConfirmCommoditiesPurchase", function(itemID, qty)
+        ah.Bought(GetItemInfo and GetItemInfo(itemID), qty)
+    end)
+    spend.Hook("CancelAuction", function(index)
+        ah.Cancelled(GetAuctionItemInfo and GetAuctionItemInfo("owner", index))
+    end)
+    spend.HookIn(C_AuctionHouse, "CancelAuction", function(id) ah.Cancelled(ah.IDName(id)) end)
     -- mail: postage, gold sent to someone, and paying for COD items
     spend.Hook("SendMail", function()
         local sent = GetSendMailMoney and GetSendMailMoney() or 0
@@ -491,8 +620,9 @@ function spend.Install()
         local cod = GetInboxHeaderInfo and select(6, GetInboxHeaderInfo(i)) or 0
         if (cod or 0) > 0 then spend.Tag("COD payments", cod) end
     end
-    spend.Hook("TakeInboxItem", COD)
-    spend.Hook("AutoLootMailItem", COD)
+    spend.Hook("TakeInboxItem", function(i) COD(i); ah.Mail(i) end)
+    spend.Hook("AutoLootMailItem", function(i) COD(i); ah.Mail(i) end)
+    spend.Hook("TakeInboxMoney", function(i) ah.Mail(i) end)
     -- flights, bank and stable slots
     spend.Hook("TakeTaxiNode", function() spend.Tag("Flight paths") end)
     spend.Hook("PurchaseSlot", function() spend.Tag("Bank slots") end)
@@ -566,6 +696,7 @@ local function OnMoneyChanged()
             if rest > 0 and now <= tag.untilT then
                 local take = tag.amount and math.min(tag.amount, rest) or rest
                 parts[#parts + 1] = { tag.label, take }
+                if tag.onTake then tag.onTake(take) end
                 rest = rest - take
                 if tag.amount and tag.amount > take then tag.amount = tag.amount - take; keep[#keep + 1] = tag end
             elseif now <= tag.untilT then
@@ -791,6 +922,25 @@ local function RowTip(r)
         local sk = SkillList(s)
         if #sk == 0 then GameTooltip:AddLine("None yet.", 0.6, 0.6, 0.6) end
         for _, e in ipairs(sk) do TipLine(e.name, "+" .. e.v) end
+    elseif k == "ah" then
+        TipTitle("Auction house", "Your auction house trading. Sales and expired auctions count when you take them from the mailbox; sales are after the auction house cut.")
+        local sold, bought, dep, nSold, nFail = spend.ah.Totals(s)
+        TipLine("Sold", "|cff66ff66+|r" .. Money(sold) .. "  |cff999999(" .. nSold .. ")|r")
+        if (s.ahCut or 0) > 0 then TipLine("  Auction house cut", Money(s.ahCut)) end
+        TipLine("Bought", "|cffff6666-|r" .. Money(bought) .. "  |cff999999(" .. SumTbl(s.ahBuyN) .. ")|r")
+        TipLine("Deposits & fees", "|cffff6666-|r" .. Money(dep))
+        TipLine("Net", SignedMoney(sold - bought - dep))
+        GameTooltip:AddLine(" ")
+        TipLine("Auctions posted", SumTbl(s.ahPost))
+        TipLine("Expired", SumTbl(s.ahExp))
+        TipLine("Cancelled", SumTbl(s.ahCan))
+        TipLine("Outbid", s.ahOutbid or 0)
+        spend.ah.PruneBids()
+        if IsLive() and #db.ahBids > 0 then
+            local sum = 0
+            for _, b in ipairs(db.ahBids) do sum = sum + b.amount end
+            TipLine("Bids waiting", #db.ahBids .. "  |cff999999(" .. Money(sum, true) .. ")|r")
+        end
     end
     if not NO_EXPAND[k] then
         local open = k == "time" and "Click to see how the time was spent: combat, dead, flying, eating, in town." or "Click to see where it came from."
@@ -809,6 +959,7 @@ local ROWS = {
     { key = "value",  label = "Loot value",    color = { 1.00, 0.82, 0.00 } },
     { key = "net",    label = "Net gold",      color = { 0.95, 0.75, 0.20 } },
     { key = "exp",    label = "Expenses",      color = { 0.85, 0.35, 0.35 } },
+    { key = "ah",     label = "Auction house", color = { 0.90, 0.60, 0.25 } },
     { key = "gather", label = "Gathering",     color = { 0.30, 0.80, 0.75 } },
     { key = "skills", label = "Skill-ups",     color = { 0.95, 0.55, 0.25 } },
     { key = "rep",    label = "Reputation",    color = { 0.35, 0.75, 0.95 } },
@@ -889,6 +1040,38 @@ local function SubList()
         return list
     end
     if k == "exp" then return Top(s.exp, SUB_MAX) end
+    if k == "ah" then
+        -- four parts, each opens on click: sold, bought, deposits & fees, failed auctions
+        local open, list = db.lootOpen, {}
+        local sold, bought, dep, nSold, nFail = spend.ah.Totals(s)
+        local function Group(key, title, total, tbl, nTbl, sign)
+            list[#list + 1] = { name = (open[key] and "- " or "+ ") .. title, v = total, sv = sign * total, signed = true, header = key }
+            if open[key] then
+                for _, e in ipairs(Top(tbl, SUB_MAX)) do
+                    local n = nTbl and nTbl[e.name]
+                    list[#list + 1] = { name = "     " .. e.name .. (n and n > 0 and ("  |cff999999x" .. n .. "|r") or ""),
+                        v = e.v, sv = sign * e.v, signed = true, child = true }
+                end
+            end
+        end
+        Group("ahSold", "|cff66ff66Sold|r  |cff999999(" .. nSold .. ")|r", sold, s.ahSold, s.ahSoldN, 1)
+        Group("ahBought", "|cffff6666Bought|r  |cff999999(" .. SumTbl(s.ahBuyN) .. ")|r", bought, s.ahBuy, s.ahBuyN, -1)
+        Group("ahFees", "|cffff6666Deposits & fees|r", dep, s.ahDep, s.ahPost, -1)
+        list[#list + 1] = { name = (open.ahFail and "- " or "+ ") .. "|cffffaa44Failed auctions|r", v = 0, vtext = tostring(nFail), header = "ahFail" }
+        if open.ahFail then
+            local names = {}
+            for n, c in pairs(s.ahExp) do names[n] = (names[n] or 0) + c end
+            for n, c in pairs(s.ahCan) do names[n] = (names[n] or 0) + c end
+            for _, e in ipairs(Top(names, SUB_MAX)) do
+                local ex, ca = s.ahExp[e.name] or 0, s.ahCan[e.name] or 0
+                local parts = {}
+                if ex > 0 then parts[#parts + 1] = ex .. " expired" end
+                if ca > 0 then parts[#parts + 1] = ca .. " cancelled" end
+                list[#list + 1] = { name = "     " .. e.name, v = 0, vtext = "|cff999999" .. table.concat(parts, ", ") .. "|r", child = true }
+            end
+        end
+        return list
+    end
     if k == "rep" then
         local list = RepList(s)
         for i = #list, SUB_MAX + 1, -1 do list[i] = nil end
@@ -944,6 +1127,12 @@ Render = function()
                     if e == 0 then return "|cff888888none yet|r" end
                     return "|cffff6666-|r" .. Money(e) .. Rate(Money(PerHour(e), true))
                 end)(),
+                ah = (function()
+                    local sold, bought, dep, nSold, nFail = spend.ah.Totals(s)
+                    if sold + bought + dep + nFail + (s.ahOutbid or 0) == 0 and next(s.ahPost) == nil then return "|cff888888none yet|r" end
+                    return SignedMoney(sold - bought - dep, true) .. "  |cff999999(" .. nSold .. " sold"
+                        .. (nFail > 0 and (", |cffffaa44" .. nFail .. " failed|r|cff999999") or "") .. ")|r"
+                end)(),
                 quests = s.quests == 0 and "|cff888888none yet|r"
                     or (s.quests .. " done  " .. Short(s.questXP) .. " XP  " .. Money(s.questGold, true)),
                 combat = s.fights == 0 and "|cff888888none yet|r"
@@ -979,7 +1168,7 @@ Render = function()
             local money = db.expanded ~= "xp" and db.expanded ~= "skills" and db.expanded ~= "gather" and db.expanded ~= "rep"
             local whole = (db.expanded == "xp" and s.xp) or (db.expanded == "time" and s.elapsed) or (db.expanded == "skills" and SkillTotal(s))
                 or (db.expanded == "gather" and GatherTotals(s))
-                or (db.expanded == "rep" and 0) or (db.expanded == "net" and 0)
+                or (db.expanded == "rep" and 0) or (db.expanded == "net" and 0) or (db.expanded == "ah" and 0)
                 or (db.expanded == "exp" and SumTbl(s.exp)) or total
             local top = 0
             for _, e in ipairs(list) do if e.v > top then top = e.v end end
@@ -1003,7 +1192,8 @@ Render = function()
                     sr.label:SetText(e.name)
                     sr.entry = e
                     local pct = whole > 0 and string.format("  |cff999999%d%%|r", math.floor(e.v / whole * 100 + 0.5)) or ""
-                    if e.time then sr.value:SetText(Dur(e.v) .. pct)
+                    if e.vtext then sr.value:SetText(e.vtext)
+                    elseif e.time then sr.value:SetText(Dur(e.v) .. pct)
                     elseif e.skill then sr.value:SetText("+" .. e.v)
                     elseif e.rep then sr.value:SetText(Signed(e.v))
                     elseif e.signed then sr.value:SetText(SignedMoney(e.sv, true))
@@ -1021,7 +1211,11 @@ Render = function()
                 end
             end
         end
-        if pauseBtn then pauseBtn.text:SetText(db.session.paused and ">" or "II") end
+        if pauseBtn then
+            local paused = db.session.paused
+            pauseBtn.text:SetText(paused and "" or "II")
+            for _, t in ipairs(pauseBtn.play or {}) do t:SetShown(paused and true or false) end
+        end
     end
     if RenderSources then RenderSources() end
     if RenderGraph then RenderGraph() end
@@ -1269,6 +1463,9 @@ local function RestoreDefaults()
     end
     db.minimap.show = true
     db.expanded = nil
+    -- graph choices too (its position and whether it's open are kept)
+    for _, k in ipairs({ "metric", "perHour", "group", "char", "style", "running" }) do db.graph[k] = DEFAULTS.graph[k] end
+    db.graph.offset = 0
     if minimapBtn then minimapBtn:Show() end
     if SetSourcesShown then SetSourcesShown(false) end
     if Layout then Layout() end
@@ -1276,7 +1473,7 @@ local function RestoreDefaults()
 end
 
 StaticPopupDialogs["SIMPLESESSIONTRACKER_DEFAULTS"] = {
-    text = "Restore the recommended rows and options?\nYour sessions, runs, days, goals and window positions are kept.",
+    text = "Restore the recommended rows, options and graph choices?\nYour sessions, runs, days, goals and window positions are kept.",
     button1 = YES or "Yes",
     button2 = NO or "No",
     OnAccept = function() RestoreDefaults(); print(TAG .. "settings restored to the defaults.") end,
@@ -1312,6 +1509,17 @@ local function BuildFrame()
     TitleButton(title, "R", { "Reset session", "Sets the session's time, XP, coin and loot back to zero. Asks first. Dungeon runs are kept." }, ConfirmReset, -22)
     pauseBtn = TitleButton(title, "II", { "Pause / resume", "Stops the session timer (and a dungeon run's timer) while you're away. XP and loot still count." },
         function() db.session.paused = not db.session.paused; db.session.afkPaused = nil; Render() end, -42)
+    -- the resume (play) icon: a solid triangle drawn from 1-pixel columns, in the same gold as the "II"
+    pauseBtn.play = {}
+    for i = 0, 4 do
+        local t = pauseBtn:CreateTexture(nil, "ARTWORK")
+        PixelSize(t, 1, 9 - 2 * i)
+        PixelPoint(t, "BOTTOMLEFT", pauseBtn, "BOTTOMLEFT", 7 + i, 3 + i)
+        if t.SetSnapToPixelGrid then t:SetSnapToPixelGrid(true); t:SetTexelSnappingBias(0) end
+        t:SetColorTexture(1, 0.82, 0, 1)
+        t:Hide()
+        pauseBtn.play[#pauseBtn.play + 1] = t
+    end
     TitleButton(title, nil, { "Settings", "Rows, per-hour rates, size, opacity, dungeon runs, the sources window and more." },
         function() ToggleOptions() end, -62, "Interface\\Buttons\\UI-OptionsButton")
     lockBtn = TitleButton(title, nil, function()
@@ -1770,14 +1978,17 @@ end
 -- graph: bars per day, week or month, for this character, another one, or all of them
 ------------------------------------------------------------------------
 do -- own scope: keeps its helpers out of the file's 200-local limit
-local GRAPH_W, GRAPH_H = 420, 180
+local GRAPH_W, GRAPH_H = 480, 180
 
 -- account-wide daily summaries, so every character can be graphed from any character
 local function MyKey() return (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?") end
 
 local function Summary(d)
-    return { elapsed = d.elapsed, xp = d.xp, coin = d.coin, loot = d.loot, net = NetOf(d),
-             quests = d.quests or 0, kills = d.kills or 0 }
+    local sold, bought, dep = spend.ah.Totals(d)
+    return { elapsed = d.elapsed or 0, xp = d.xp or 0, coin = d.coin or 0, loot = d.loot or 0, net = NetOf(d),
+             inc = SumTbl(d.inc or {}), exp = SumTbl(d.exp or {}), ah = sold - bought - dep,
+             quests = d.quests or 0, kills = d.kills or 0, deaths = d.deaths or 0, combat = d.combat or 0,
+             fights = d.fights or 0, hk = d.hk or 0, honor = d.honor or 0, levels = d.levels or 0, items = d.items or 0 }
 end
 
 local function AccountChar()
@@ -1805,16 +2016,34 @@ SyncAccount = function(allDays)
     end
 end
 
-local METRICS = {
-    xp   = { label = "XP",   color = { 0.62, 0.45, 1.00 }, get = function(d) return d.xp end,
-             fmt = function(v) return Short(v) end },
-    gold = { label = "Gold", color = { 1.00, 0.82, 0.00 }, get = function(d) return d.coin + d.loot end,
-             fmt = function(v) return Money(v, true) end },
-    net  = { label = "Net gold", color = { 0.40, 0.90, 0.40 }, get = function(d) return d.net end,
-             fmt = function(v) return SignedMoney(v, true) end },
-    time = { label = "Time", color = { 0.30, 0.65, 1.00 }, get = function(d) return d.elapsed end,
-             fmt = function(v) return Dur(v) end },
-}
+-- what can be graphed. line = a trend that reads best as a left-to-right line (Auto style)
+local METRICS = { list = {
+    { key = "xp",     label = "XP",             color = { 0.62, 0.45, 1.00 }, fmt = "num",    line = true, get = function(a) return a.xp end },
+    { key = "gold",   label = "Gold (loot)",    color = { 1.00, 0.82, 0.00 }, fmt = "money",  line = true, get = function(a) return a.coin + a.loot end },
+    { key = "coin",   label = "Gold looted",    color = { 1.00, 0.90, 0.40 }, fmt = "money",  line = true, get = function(a) return a.coin end },
+    { key = "loot",   label = "Vendor value",   color = { 0.30, 0.85, 0.35 }, fmt = "money",  line = true, get = function(a) return a.loot end },
+    { key = "net",    label = "Net gold",       color = { 0.40, 0.90, 0.40 }, fmt = "signed", line = true, get = function(a) return a.net end },
+    { key = "inc",    label = "Income",         color = { 0.40, 0.90, 0.40 }, fmt = "money",  line = true, get = function(a) return a.inc end },
+    { key = "exp",    label = "Expenses",       color = { 0.90, 0.35, 0.35 }, fmt = "money",               get = function(a) return a.exp end },
+    { key = "ah",     label = "Auction house",  color = { 0.90, 0.60, 0.25 }, fmt = "signed", line = true, get = function(a) return a.ah end },
+    { key = "time",   label = "Time played",    color = { 0.30, 0.65, 1.00 }, fmt = "dur", noRate = true,  get = function(a) return a.elapsed end },
+    { key = "combat", label = "Time in combat", color = { 0.75, 0.75, 0.75 }, fmt = "dur", noRate = true,  get = function(a) return a.combat end },
+    { key = "kills",  label = "Kills",          color = { 0.85, 0.40, 0.40 }, fmt = "num",                 get = function(a) return a.kills end },
+    { key = "quests", label = "Quests",         color = { 0.95, 0.90, 0.40 }, fmt = "num",                 get = function(a) return a.quests end },
+    { key = "deaths", label = "Deaths",         color = { 0.60, 0.60, 0.60 }, fmt = "num",                 get = function(a) return a.deaths end },
+    { key = "levels", label = "Levels gained",  color = { 0.62, 0.45, 1.00 }, fmt = "num", noRate = true,  get = function(a) return a.levels end },
+    { key = "hk",     label = "Honorable kills",color = { 0.90, 0.25, 0.25 }, fmt = "num",                 get = function(a) return a.hk end },
+    { key = "honor",  label = "Honor",          color = { 0.90, 0.25, 0.25 }, fmt = "num",    line = true, get = function(a) return a.honor end },
+} }
+for _, m in ipairs(METRICS.list) do METRICS[m.key] = m end
+METRICS.nextStyle = { auto = "line", line = "bars", bars = "auto" }
+function METRICS.Fmt(m, v)
+    if m.fmt == "money" then return Money(v, true) end
+    if m.fmt == "signed" then return SignedMoney(v, true) end
+    if m.fmt == "dur" then return Dur(v) end
+    if v ~= math.floor(v) and math.abs(v) < 10 then return string.format("%.1f", v) end
+    return Short(v)
+end
 local GROUPS = { day = "Daily", week = "Weekly", month = "Monthly" }
 local NEXT_GROUP = { day = "week", week = "month", month = "day" }
 
@@ -1880,35 +2109,27 @@ local function PeriodDays(i)
     return { Key(t) }, tostring(tonumber(date("%d", t))), DayLabel(Key(t))
 end
 
+METRICS.stats = { "elapsed", "xp", "coin", "loot", "net", "inc", "exp", "ah", "quests", "kills", "deaths",
+    "combat", "fights", "hk", "honor", "levels", "items" }
 local function Aggregate(keys)
-    local a = { elapsed = 0, xp = 0, coin = 0, loot = 0, net = 0, quests = 0, kills = 0, days = 0, who = {} }
+    local a = { days = 0, who = {} }
+    for _, k in ipairs(METRICS.stats) do a[k] = 0 end
     for _, key in ipairs(keys) do
-        local recs = DayRecords(key)
         local played = false
-        for _, r in ipairs(recs) do
-            local d = r.d
-            a.elapsed = a.elapsed + (d.elapsed or 0)
-            a.xp = a.xp + (d.xp or 0)
-            a.coin = a.coin + (d.coin or 0)
-            a.loot = a.loot + (d.loot or 0)
-            a.net = a.net + NetOf(d)
-            a.quests = a.quests + (d.quests or 0)
-            a.kills = a.kills + (d.kills or 0)
-            if (d.elapsed or 0) >= 60 then played = true end
-            local w = a.who[r.who] or { elapsed = 0, xp = 0, coin = 0, loot = 0, net = 0 }
-            w.elapsed = w.elapsed + (d.elapsed or 0); w.xp = w.xp + (d.xp or 0)
-            w.coin = w.coin + (d.coin or 0); w.loot = w.loot + (d.loot or 0); w.net = w.net + NetOf(d)
+        for _, r in ipairs(DayRecords(key)) do
+            local st = r.who == "me" and Summary(r.d) or r.d -- other characters are stored as summaries
+            local w = a.who[r.who] or {}
+            for _, k in ipairs(METRICS.stats) do
+                local v = tonumber(st[k]) or 0
+                a[k] = a[k] + v
+                w[k] = (w[k] or 0) + v
+            end
             a.who[r.who] = w
+            if (st.elapsed or 0) >= 60 then played = true end
         end
         if played then a.days = a.days + 1 end
     end
     return a
-end
-
-local function GraphValue(a, metric)
-    local v = METRICS[metric].get(a)
-    if db.graph.perHour and metric ~= "time" then v = PerHourOf(a, v) end
-    return v
 end
 
 local function BuildGraph()
@@ -1930,31 +2151,58 @@ local function BuildGraph()
     tbg:SetAllPoints(); tbg:SetColorTexture(0.12, 0.12, 0.14, 0.95)
     Draggable(title, f)
     f.title = title:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    f.title:SetPoint("LEFT", 6, 0); f.title:SetPoint("RIGHT", -236, 0)
+    f.title:SetPoint("LEFT", 6, 0); f.title:SetPoint("RIGHT", -304, 0)
     f.title:SetJustifyH("LEFT"); f.title:SetWordWrap(false)
 
     TitleButton(title, "X", { "Close", "Open it again from the title list, settings, or /sst days." }, function() SetGraphShown(false) end, -2)
-    f.rateBtn = TitleButton(title, "/h", { "Per hour", "Show XP and gold per hour played instead of totals." },
+    f.rateBtn = TitleButton(title, "/h", { "Per hour", "Show the value per hour played instead of totals (not for time or levels)." },
         function() db.graph.perHour = not db.graph.perHour; RenderGraph() end, -22)
-    f.btns = {}
-    f.btns.net = TitleButton(title, "N", { "Net gold", "Real gold change: income minus expenses." }, function() db.graph.metric = "net"; RenderGraph() end, -44)
-    f.btns.time = TitleButton(title, "T", { "Time played", "Hours played." }, function() db.graph.metric = "time"; RenderGraph() end, -62)
-    f.btns.gold = TitleButton(title, "G", { "Gold", "Gold looted plus vendor value of loot." }, function() db.graph.metric = "gold"; RenderGraph() end, -80)
-    f.btns.xp = TitleButton(title, "XP", { "XP", "XP gained." }, function() db.graph.metric = "xp"; RenderGraph() end, -100)
+    f.runBtn = TitleButton(title, "R", { "Running total", "Add each period to the ones before it, so the line climbs left to right across the graph. With per hour on, it shows your average rate so far." },
+        function() db.graph.running = not db.graph.running; RenderGraph() end, -42)
+    f.styleBtn = TitleButton(title, "Auto", function()
+        return "Graph style", "Auto: a line for gold, XP and honor trends, per-hour rates and running totals; bars for counts and time. Click to switch Auto > Line > Bars."
+    end, function() db.graph.style = METRICS.nextStyle[db.graph.style or "auto"] or "auto"; RenderGraph() end, -62)
+    f.styleBtn:SetWidth(30)
+    -- what to graph: a small menu of every metric
+    f.metricBtn = TitleButton(title, "Gold", { "What to graph", "Click to pick: XP, gold, net gold, income, expenses, auction house, time, combat, kills, quests, deaths, levels, honor." },
+        function() if f.menu:IsShown() then f.menu:Hide() else f.menu:Show() end end, -94)
+    f.metricBtn:SetWidth(96)
+    local menu = CreateFrame("Frame", nil, f)
+    f.menu = menu
+    menu:SetFrameStrata("DIALOG")
+    menu:SetPoint("TOPRIGHT", f.metricBtn, "BOTTOMRIGHT", 0, -2)
+    local mbg = menu:CreateTexture(nil, "BACKGROUND")
+    mbg:SetAllPoints(); mbg:SetColorTexture(0.08, 0.08, 0.10, 0.97)
+    local perCol = math.ceil(#METRICS.list / 2)
+    menu:SetSize(2 * 112 + 8, perCol * 16 + 8)
+    menu.items = {}
+    for idx, m in ipairs(METRICS.list) do
+        local b = CreateFrame("Button", nil, menu)
+        b:SetSize(112, 16)
+        b:SetPoint("TOPLEFT", 4 + math.floor((idx - 1) / perCol) * 112, -4 - ((idx - 1) % perCol) * 16)
+        b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        b.text:SetPoint("LEFT", 6, 0); b.text:SetText(m.label)
+        local hl = b:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.12)
+        b:SetScript("OnClick", function() db.graph.metric = m.key; menu:Hide(); RenderGraph() end)
+        b.key = m.key
+        menu.items[idx] = b
+    end
+    menu:Hide()
     f.groupBtn = TitleButton(title, "D", { "Day / week / month", "Click to switch bars between days, weeks and months." }, function()
         db.graph.group = NEXT_GROUP[db.graph.group or "day"] or "day"; db.graph.offset = 0; RenderGraph()
-    end, -124)
+    end, -192)
     f.charBtn = TitleButton(title, "Me", { "Character", "Click to switch between this character, your other characters, and all of them together. Other characters show up after you log in on them once." }, function()
         local list, cur = CharChoices(), db.graph.char or "me"
         local nextC = list[1]
         for i, c in ipairs(list) do if c == cur then nextC = list[i % #list + 1] end end
         db.graph.char = nextC; RenderGraph()
-    end, -146)
+    end, -212)
     f.charBtn:SetWidth(52)
     f.newer = TitleButton(title, ">", { "Newer", "Move forward." },
-        function() db.graph.offset = math.max(0, (db.graph.offset or 0) - GRAPH_DAYS); RenderGraph() end, -200)
+        function() db.graph.offset = math.max(0, (db.graph.offset or 0) - GRAPH_DAYS); RenderGraph() end, -266)
     f.older = TitleButton(title, "<", { "Older", "Go back. Every day is kept." },
-        function() db.graph.offset = (db.graph.offset or 0) + GRAPH_DAYS; RenderGraph() end, -218)
+        function() db.graph.offset = (db.graph.offset or 0) + GRAPH_DAYS; RenderGraph() end, -284)
 
     f.maxText = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     f.maxText:SetPoint("TOPLEFT", 6, -(TITLE_H + 4))
@@ -1967,6 +2215,24 @@ local function BuildGraph()
     local axis = f:CreateTexture(nil, "ARTWORK")
     axis:SetPoint("BOTTOMLEFT", left, bottom); axis:SetPoint("BOTTOMRIGHT", -right, bottom)
     axis:SetHeight(1); axis:SetColorTexture(1, 1, 1, 0.2)
+
+    f.colW = colW
+    f.plot = CreateFrame("Frame", nil, f)
+    f.plot:SetPoint("BOTTOMLEFT", left, bottom)
+    f.plot:SetSize(GRAPH_W - left - right, f.plotH)
+    f.zero = f.plot:CreateTexture(nil, "ARTWORK")
+    f.zero:SetHeight(1); f.zero:SetColorTexture(1, 1, 1, 0.25)
+    f.lines, f.dots = {}, {}
+    f.canLine = f.plot.CreateLine ~= nil
+    for i = 1, GRAPH_DAYS do
+        if f.canLine then
+            local ln = f.plot:CreateLine(nil, "ARTWORK")
+            ln:SetThickness(2)
+            f.lines[i] = ln
+        end
+        local dot = f.plot:CreateTexture(nil, "OVERLAY")
+        f.dots[i] = dot
+    end
 
     f.cols = {}
     for i = 1, GRAPH_DAYS do
@@ -1986,8 +2252,10 @@ local function BuildGraph()
         c:SetScript("OnEnter", function(self)
             Anchor(self)
             local single = (db.graph.group or "day") == "day" and (db.graph.char or "me") == "me" and db.days[self.keys[1]]
+            local m = METRICS[db.graph.metric] or METRICS.gold
             if single then
                 SegmentTip(single)
+                if self.plotted then GameTooltip:AddLine(" "); TipLine("Graph: " .. self.plotted[1], self.plotted[2]) end
                 GameTooltip:AddLine(" "); GameTooltip:AddLine("Click to show this day in the main window.", 0.6, 0.6, 0.6)
             else
                 local a = self.agg
@@ -1999,13 +2267,19 @@ local function BuildGraph()
                     TipLine("XP", Comma(a.xp) .. "  |cff999999" .. Short(PerHourOf(a, a.xp)) .. "/hr|r")
                     TipLine("Gold (coin + loot)", Money(a.coin + a.loot) .. "  |cff999999" .. Money(PerHourOf(a, a.coin + a.loot), true) .. "/hr|r")
                     TipLine("Net gold", SignedMoney(a.net))
+                    if a.inc > 0 or a.exp > 0 then TipLine("Income / expenses", Money(a.inc, true) .. " / " .. Money(a.exp, true)) end
+                    if a.ah ~= 0 then TipLine("Auction house", SignedMoney(a.ah, true)) end
                     TipLine("Quests / kills", a.quests .. " / " .. a.kills)
+                    if a.deaths > 0 then TipLine("Deaths", a.deaths) end
+                    if a.levels > 0 then TipLine("Levels gained", a.levels) end
+                    if a.hk > 0 or a.honor > 0 then TipLine("Honor kills / honor", a.hk .. " / " .. Comma(a.honor)) end
+                    if self.plotted then GameTooltip:AddLine(" "); TipLine("Graph: " .. self.plotted[1], self.plotted[2]) end
                     if (db.graph.group or "day") ~= "day" then TipLine("Days played", a.days) end
                     if (db.graph.char or "me") == "all" then
                         GameTooltip:AddLine(" "); GameTooltip:AddLine("By character", 1, 0.82, 0)
                         for who, w in pairs(a.who) do
                             TipLine(who == "me" and (UnitName("player") .. " (you)") or CharLabel(who),
-                                Dur(w.elapsed) .. "  " .. Money(w.coin + w.loot, true))
+                                Dur(w.elapsed) .. "  " .. METRICS.Fmt(m, m.get(w)))
                         end
                     end
                 end
@@ -2038,44 +2312,104 @@ RenderGraph = function()
     local metric = METRICS[db.graph.metric] and db.graph.metric or "gold"
     local group = GROUPS[db.graph.group or "day"] and (db.graph.group or "day") or "day"
     local m = METRICS[metric]
-    local rate = db.graph.perHour and metric ~= "time"
+    local rate = db.graph.perHour and not m.noRate
+    local running = db.graph.running
+    local style = METRICS.nextStyle[db.graph.style or "auto"] and (db.graph.style or "auto") or "auto"
+    local useLine = f.canLine and (style == "line" or (style == "auto" and (m.line or rate or running)))
     local offset = db.graph.offset or 0
-    for k, b in pairs(f.btns) do Dim(b, k == metric) end
-    Dim(f.rateBtn, rate); Dim(f.newer, offset > 0); Dim(f.older, true); Dim(f.groupBtn, true); Dim(f.charBtn, true)
+    Dim(f.rateBtn, rate); Dim(f.runBtn, running); Dim(f.newer, offset > 0); Dim(f.older, true)
+    Dim(f.groupBtn, true); Dim(f.charBtn, true); Dim(f.styleBtn, true); Dim(f.metricBtn, true)
+    f.styleBtn.text:SetText(style == "auto" and "Auto" or style == "line" and "Line" or "Bars")
+    f.metricBtn.text:SetText(m.label .. " v")
+    for _, b in ipairs(f.menu.items) do
+        if b.key == metric then b.text:SetTextColor(1, 0.82, 0) else b.text:SetTextColor(0.9, 0.9, 0.9) end
+    end
     f.groupBtn.text:SetText(group == "day" and "D" or group == "week" and "W" or "M")
     f.charBtn.text:SetText(CharLabel(db.graph.char or "me"))
 
-    local aggs, maxV, sum, played = {}, 0, 0, 0
+    local aggs, minV, maxV, maxAbs, sum, played = {}, 0, 0, 0, 0, 0
+    local cumV, cumT = 0, 0
     local firstLong, lastLong
     for i = 1, GRAPH_DAYS do
         local keys, short, long = PeriodDays(i)
         local a = Aggregate(keys)
-        local v = GraphValue(a, metric)
-        aggs[i] = { a = a, v = v, keys = keys, short = short, long = long }
-        if math.abs(v) > maxV then maxV = math.abs(v) end
-        sum = sum + v
+        local raw = m.get(a)
+        local v, valid = raw, true
+        if running then
+            cumV, cumT = cumV + raw, cumT + a.elapsed
+            if rate then v = cumT > 0 and cumV / cumT * 3600 or 0; valid = cumT > 0 else v = cumV end
+        elseif rate then
+            v = PerHourOf(a, raw); valid = a.elapsed > 0
+        end
+        aggs[i] = { a = a, v = v, valid = valid, keys = keys, short = short, long = long }
+        if valid then
+            if v > maxV then maxV = v end
+            if v < minV then minV = v end
+            if math.abs(v) > maxAbs then maxAbs = math.abs(v) end
+        end
+        sum = sum + raw
         played = played + a.days
         if i == 1 then firstLong = long end
         lastLong = long
     end
-    f.title:SetText(GROUPS[group] .. " " .. m.label .. (rate and "/hr" or "") .. "  |cff999999" .. CharLabel(db.graph.char or "me") .. "|r")
-    f.maxText:SetText(maxV > 0 and ("best: " .. m.fmt(maxV)) or "nothing recorded yet")
-    f.sumText:SetText(firstLong .. " - " .. lastLong .. "   " .. (rate and (played .. " days played") or ("total " .. m.fmt(sum))))
+    f.title:SetText(GROUPS[group] .. " " .. m.label .. (rate and "/hr" or "") .. (running and " (running)" or ""))
+    if maxAbs <= 0 then f.maxText:SetText("nothing recorded yet")
+    elseif running then f.maxText:SetText("now: " .. METRICS.Fmt(m, aggs[GRAPH_DAYS].v))
+    else f.maxText:SetText("best: " .. METRICS.Fmt(m, maxV) .. (minV < 0 and ("   worst: " .. METRICS.Fmt(m, minV)) or "")) end
+    f.sumText:SetText(firstLong .. " - " .. lastLong .. "   " .. (rate and (played .. " days played") or ("total " .. METRICS.Fmt(m, sum))))
 
     local today = date("%Y-%m-%d")
+    local span = maxV - minV
+    local H = f.plotH - 6
+    local function Y(v) return 3 + (span > 0 and (v - minV) / span * H or 0) end
+    local r, g, b = m.color[1], m.color[2], m.color[3]
+    local prevX, prevY
     for i, c in ipairs(f.cols) do
         local e = aggs[i]
         c.keys, c.agg, c.long = e.keys, e.a, e.long
-        local h = maxV > 0 and math.floor(f.plotH * math.abs(e.v) / maxV + 0.5) or 0
+        c.plotted = e.valid and { m.label .. (rate and "/hr" or "") .. (running and " (running)" or ""), METRICS.Fmt(m, e.v) } or nil
         local current = false
         for _, k in ipairs(e.keys) do if k == today then current = true end end
-        if h < 1 then c.bar:Hide() else
-            c.bar:SetHeight(h)
-            if e.v < 0 then c.bar:SetColorTexture(0.9, 0.3, 0.3, current and 0.9 or 0.55)
-            else c.bar:SetColorTexture(m.color[1], m.color[2], m.color[3], current and 0.9 or 0.55) end
-            c.bar:Show()
-        end
         c.day:SetText((current and "|cffffffff" or "") .. e.short .. (current and "|r" or ""))
+        local dot, ln = f.dots[i], f.lines[i]
+        if ln then ln:Hide() end
+        if useLine then
+            c.bar:Hide()
+            if e.valid and span > 0 then
+                local x, y = (i - 0.5) * f.colW, Y(e.v)
+                local neg = m.fmt == "signed" and e.v < 0
+                dot:SetSize(current and 7 or 5, current and 7 or 5)
+                dot:ClearAllPoints(); dot:SetPoint("CENTER", f.plot, "BOTTOMLEFT", x, y)
+                if neg then dot:SetColorTexture(0.9, 0.3, 0.3, 1) else dot:SetColorTexture(r, g, b, 1) end
+                dot:Show()
+                if prevX and ln then
+                    ln:SetStartPoint("BOTTOMLEFT", f.plot, prevX, prevY)
+                    ln:SetEndPoint("BOTTOMLEFT", f.plot, x, y)
+                    ln:SetColorTexture(r, g, b, 0.85)
+                    ln:Show()
+                end
+                prevX, prevY = x, y
+            else
+                dot:Hide()
+            end
+        else
+            dot:Hide()
+            local h = maxAbs > 0 and e.valid and math.floor(f.plotH * math.abs(e.v) / maxAbs + 0.5) or 0
+            if h < 1 then c.bar:Hide() else
+                c.bar:SetHeight(h)
+                if e.v < 0 then c.bar:SetColorTexture(0.9, 0.3, 0.3, current and 0.9 or 0.55)
+                else c.bar:SetColorTexture(r, g, b, current and 0.9 or 0.55) end
+                c.bar:Show()
+            end
+        end
+    end
+    if useLine and minV < 0 and span > 0 then
+        f.zero:ClearAllPoints()
+        f.zero:SetPoint("BOTTOMLEFT", f.plot, "BOTTOMLEFT", 0, Y(0))
+        f.zero:SetPoint("BOTTOMRIGHT", f.plot, "BOTTOMRIGHT", 0, Y(0))
+        f.zero:Show()
+    else
+        f.zero:Hide()
     end
 end
 
@@ -2272,6 +2606,7 @@ local function BuildOptions()
         value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted and vendor value at the top, then items by where they dropped.",
         net = "Your real gold change: all income minus all expenses. Hover for the breakdown.",
         exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots.",
+        ah = "Auction house trading: gold made and spent per item, deposits, and expired or cancelled auctions. Click the row for the lists.",
         gather = "Items from mining, herbalism, skinning and fishing.",
         skills = "Skill points gained in professions and weapon skills.",
         rep = "Reputation gained per faction.",
@@ -2369,7 +2704,7 @@ local function BuildOptions()
     defaults:SetScript("OnClick", function() StaticPopup_Show("SIMPLESESSIONTRACKER_DEFAULTS") end)
     defaults:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        TipTitle("Restore defaults", "Puts the rows and options back to the recommended set. Your sessions, runs, days, goals and window positions are kept.")
+        TipTitle("Restore defaults", "Puts the rows, options and graph choices back to the recommended set (same as /sst defaults). Your sessions, runs, days, goals and window positions are kept.")
         GameTooltip:Show()
     end)
     defaults:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2777,7 +3112,9 @@ SLASH_SIMPLESESSIONTRACKER2 = "/simplesessiontracker"
 SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     if not db then return end
     local cmd, arg = (input or ""):lower():match("^(%S*)%s*(.-)$")
-    if cmd == "reset" then
+    if cmd == "defaults" then
+        RestoreDefaults(); print(TAG .. "settings restored to the defaults.")
+    elseif cmd == "reset" then
         Reset()
     elseif cmd == "pause" then
         db.session.paused = not db.session.paused
@@ -2813,7 +3150,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "scale" and tonumber(arg) then
         db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
     else
-        print(TAG .. "/sst reset | pause | lock | hide | show | options | runs | sources | days | goal | report [say|party|raid|guild] | minimap | scale <0.5-2>")
+        print(TAG .. "/sst reset | defaults | pause | lock | hide | show | options | runs | sources | days | goal | report [say|party|raid|guild] | minimap | scale <0.5-2>")
     end
     Render()
 end

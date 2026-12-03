@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- The resume (play) button is now a solid triangle matching the pause button
+- /sst defaults: put the rows and options back to the defaults (same as the Restore defaults button, which now also resets the graph choices)
+- Graph: pick from 16 things to graph (XP, gold, gold looted, vendor value, net gold, income, expenses, auction house, time played, time in combat, kills, quests, deaths, levels, honorable kills, honor) from the menu in the title bar
+- Graph: line graphs that read left to right. Auto style uses a line for gold, XP and honor trends, per-hour rates and running totals, and bars for counts and time; click the style button to force Line or Bars
+- Graph: Running total button (R) adds each day, week or month to the ones before it, so you can watch gold or XP build up; with per hour on it shows your average rate so far
+- Graph: hover shows more (income and expenses, auction house, deaths, levels, honor) and the graphed value; the window is a little wider
+- Auction house row (off by default, turn it on in settings): net gold from the auction house, with click-to-open lists of what you sold and bought per item (gold and count), deposits and fees per item, and failed auctions (expired or cancelled) per item. Hover for the auction house cut, auctions posted, outbid count and bids still waiting. Sales and expired auctions count when you take the mail
+
 ## 1.1.0
 
 - Net gold opens into two parts like Loot value: Gained (income by source) and Spent (expenses by type), each clickable

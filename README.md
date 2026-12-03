@@ -1,38 +1,38 @@
 # Simple Session Tracker
 
-A small Details!-style World of Warcraft addon (Classic / WoW Forever) that tracks your play session in one window:
+A small Details!-style World of Warcraft addon (Classic / WoW Forever) that tracks your play session in one window.
 
-- **Time**: session timer (pause for AFK)
-- **XP**: XP gained, plus XP per hour
-- **Gold looted**: coin you actually looted (group shares count) and quest reward gold, plus per hour
-- **Loot (vendor)**: vendor value of looted items
-- **Total**: coin + loot, plus per hour
+- **Rows:** time, XP (per hour, time to level), loot value, net gold. Optional rows: quests, expenses, auction house, gathering, skill-ups, reputation, combat, PvP. Click a row for its breakdown, hover it for details.
+- **Dungeon runs and battlegrounds** are tracked on their own while the session keeps counting.
+- **History:** past sessions, runs and every day are kept. Click the window title to switch between them.
+- **Graph:** days, weeks or months, for one character or all of them. Pick from 16 stats and show them as a line or bars, per hour or as a running total.
+- **Sources window:** which mobs give the most XP or gold.
 
-Title bar: padlock (lock), gear (settings), pause, reset, hide. Minimap button: left-click show/hide, shift-click reset, right-click settings, drag to move. Commands: `/sst`.
+Title bar: padlock (lock), gear (settings), pause/play, reset, hide. Minimap button: left-click show/hide, right-click settings, shift-click reset, drag to move. Commands: `/sst` lists them (`/sst defaults` resets the settings).
 
 Read-only: it listens to game events and draws text. No automation, no libraries.
+
+The full player-facing description is in `curseforge-page.md`. Changes are listed in `CHANGELOG.md`.
 
 ## Install
 Download from CurseForge, or copy `SimpleSessionTracker.toc`, `SimpleSessionTracker.lua` and `icon.tga` into `World of Warcraft\_forever_\Interface\AddOns\SimpleSessionTracker\`, then restart the game.
 
 ## Development
-- Work on a feature branch (for example `feature/tweaks`). Every push builds a test zip (Actions, "Test build"), and nothing is uploaded.
-- `dev-install.ps1` copies the working copy into the game's AddOns folder; then `/reload` in game.
+- One feature branch per change (for example `feature/auction-row`). Every push builds a test zip (Actions, "Test build"), and nothing is uploaded.
+- `dev-install.cmd` (double-click it, or run it from a terminal) copies the working copy into the game's AddOns folder; then `/reload` in game. A change to the `.toc` needs a full game restart.
+- Add a line under `## Unreleased` in `CHANGELOG.md` for anything players will notice.
 - Merge to `main` when it's ready.
+- The Lua file is close to Lua's limit of 200 local variables in one scope. Put new helpers inside a table or a `do ... end` block, not as new top-level locals.
 
 ## Releasing
-Tag `main` with a version and push the tag:
+Rename `## Unreleased` in `CHANGELOG.md` to the new version, merge to `main`, then tag and push the tag:
 
 ```
 git checkout main && git pull
-git tag v1.0.1
-git push origin v1.0.1
+git tag v1.2.0
+git push origin v1.2.0
 ```
 
-The "Package and release" workflow ([BigWigs packager](https://github.com/BigWigsMods/packager)) builds the zip, fills in the version, creates a GitHub release and uploads to CurseForge.
+The "Package and release" workflow ([BigWigs packager](https://github.com/BigWigsMods/packager)) builds the zip, fills in the version, creates a GitHub release and uploads to CurseForge with the changelog. The project page description doesn't update by itself: paste it from `curseforge-page.md` when it changes.
 
-One-time setup for the CurseForge upload:
-1. Add the line `## X-Curse-Project-ID: <id>` to `SimpleSessionTracker.toc` (the id is on the CurseForge project page).
-2. Create an API token at https://legacy.curseforge.com/account/api-tokens and save it as the repository secret `CF_API_KEY` (GitHub: Settings > Secrets and variables > Actions).
-
-Without those two, a tag still makes a GitHub release, just no CurseForge upload.
+One-time setup (already done): `## X-Curse-Project-ID` in the `.toc`, and a CurseForge API token saved as the repository secret `CF_API_KEY`.

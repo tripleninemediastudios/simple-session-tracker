@@ -1,0 +1,8 @@
+@echo off
+rem Copies the working copy into the game's AddOns folder for testing. Then /reload in game.
+set "DEST=C:\Program Files (x86)\World of Warcraft\_forever_\Interface\AddOns\SimpleSessionTracker"
+if not exist "%DEST%" mkdir "%DEST%"
+copy /Y "%~dp0SimpleSessionTracker.toc" "%DEST%\" >nul
+copy /Y "%~dp0SimpleSessionTracker.lua" "%DEST%\" >nul
+copy /Y "%~dp0icon.tga" "%DEST%\" >nul
+echo Installed to %DEST%. Type /reload in game.
