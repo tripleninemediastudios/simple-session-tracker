@@ -43,7 +43,7 @@ local lastXP, lastMaxXP
 local frame, bg, rows, pauseBtn, titleText = nil, nil, {}, nil, nil
 local minimapBtn, options, menu, srcFrame
 local SnapFrame, SetView, Render, RenderSources, FinishRun, ToggleOptions, ToggleMenu, SetSourcesShown
-local graphFrame, RenderGraph, SetGraphShown
+local graphFrame, RenderGraph, SetGraphShown, SyncAccount, BuildMinimapButton
 local GRAPH_DAYS = 14
 
 ------------------------------------------------------------------------
@@ -1308,6 +1308,7 @@ end
 ------------------------------------------------------------------------
 -- session / dungeon run list (click the title), like Details! segments
 ------------------------------------------------------------------------
+do -- own scope: keeps its helpers out of the file's 200-local limit
 local function MenuItem(i)
     menu.items = menu.items or {}
     local b = menu.items[i]
@@ -1436,10 +1437,12 @@ ToggleMenu = function()
     menu:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -TITLE_H)
     menu:Show()
 end
+end -- session / dungeon run list
 
 ------------------------------------------------------------------------
 -- sources window: Details!-style bars of which mobs give the most XP or gold
 ------------------------------------------------------------------------
+do -- own scope: keeps its helpers out of the file's 200-local limit
 local MODES = {
     xp = { label = "XP sources", color = { 0.62, 0.45, 1.00 } },
     gold = { label = "Gold sources", color = { 1.00, 0.82, 0.00 } },
@@ -1588,6 +1591,7 @@ SetSourcesShown = function(show)
         srcFrame:Hide()
     end
 end
+end -- sources window
 
 ------------------------------------------------------------------------
 -- dungeon runs: recorded alongside the session while you're inside a dungeon or raid
@@ -1641,6 +1645,7 @@ end
 ------------------------------------------------------------------------
 -- graph: bars per day, week or month, for this character, another one, or all of them
 ------------------------------------------------------------------------
+do -- own scope: keeps its helpers out of the file's 200-local limit
 local GRAPH_W, GRAPH_H = 420, 180
 
 -- account-wide daily summaries, so every character can be graphed from any character
@@ -1665,7 +1670,7 @@ local function AccountChar()
     return me, acct
 end
 
-local function SyncAccount(allDays)
+SyncAccount = function(allDays)
     if not db then return end
     local me = AccountChar()
     if allDays then
@@ -1959,10 +1964,12 @@ SetGraphShown = function(show)
         graphFrame:Hide()
     end
 end
+end -- graph
 
 ------------------------------------------------------------------------
 -- minimap button (no libraries)
 ------------------------------------------------------------------------
+do -- own scope: keeps its helpers out of the file's 200-local limit
 local atan2 = math.atan2 or atan2
 
 local function PlaceMinimapButton()
@@ -1972,7 +1979,7 @@ local function PlaceMinimapButton()
     minimapBtn:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
 end
 
-local function BuildMinimapButton()
+BuildMinimapButton = function()
     local b = CreateFrame("Button", "SimpleSessionTrackerMinimapButton", Minimap)
     minimapBtn = b
     b:SetSize(31, 31)
@@ -2031,10 +2038,12 @@ local function BuildMinimapButton()
     PlaceMinimapButton()
     if not db.minimap.show then b:Hide() end
 end
+end -- minimap button
 
 ------------------------------------------------------------------------
 -- settings window
 ------------------------------------------------------------------------
+do -- own scope: keeps its helpers out of the file's 200-local limit
 local function Checkbox(parent, label, y, get, set, tip, x)
     local cb = CreateFrame("CheckButton", nil, parent, "UICheckButtonTemplate")
     cb:SetSize(24, 24)
@@ -2250,6 +2259,7 @@ ToggleOptions = function()
     if not options then BuildOptions() end
     if options:IsShown() then options:Hide() else options:Show() end
 end
+end -- settings window
 
 ------------------------------------------------------------------------
 -- events
