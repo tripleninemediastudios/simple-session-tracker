@@ -23,7 +23,7 @@ local DEFAULTS = {
     rows = { time = true, xp = true, value = true, net = true,
         skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, quests = false, combat = false },
     goals = { gold = 0, xp = 0 },
-    lootOpen = { coin = false, items = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
+    lootOpen = { coin = false, items = false, quest = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
     ahBids = {}, -- bids placed and not yet won or outbid
     pvpShow = { hk = true, honor = true, kb = true, deaths = false, wl = false, rank = false },
     perHour = true, locked = false, hidden = false, scale = 1, alpha = 0.75,
@@ -168,7 +168,7 @@ local SEGMENT = {
     elapsed = 0, xp = 0, coin = 0, loot = 0, items = 0, kills = 0, killXP = 0,
     q = {}, qn = {}, best = {}, skills = {}, levels = 0, gather = {},
     hk = 0, honor = 0, kb = 0, deaths = 0, wins = 0, losses = 0, rep = {},
-    itemV = {}, itemN = {}, itemQ = {},
+    itemV = {}, itemN = {}, itemQ = {}, qItemV = {}, qItemN = {},
     ahSold = {}, ahSoldN = {}, ahBuy = {}, ahBuyN = {}, ahDep = {}, ahPost = {}, ahExp = {}, ahCan = {}, ahCut = 0, ahOutbid = 0,
     zones = {},
     inc = {}, exp = {}, quests = 0, questXP = 0, questGold = 0, combat = 0, fights = 0, tm = {},
@@ -1205,12 +1205,15 @@ local function RowTip(r)
         end
         if (s.levels or 0) > 0 then TipLine("Levels gained", s.levels) end
     elseif k == "value" then
-        TipTitle("Loot value", "Gold you looted plus what your looted items sell for at a vendor, quest rewards included. Sales and mail aren't included (see Net gold). Auction prices aren't used.")
+        TipTitle("Loot value", "Gold you looted plus what your looted items sell for at a vendor, plus quest rewards (gold and items, shown on their own). Sales and mail aren't included (see Net gold). Auction prices aren't used.")
         TipLine("Per hour", Money(PerHour(s.coin + s.loot)))
         if db.goals.gold > 0 then TipLine("Goal", db.goals.gold .. "g/hr" .. string.format("  |cff999999%d%%|r", PerHour(s.coin + s.loot) / (db.goals.gold * 10000) * 100)) end
         GameTooltip:AddLine(" ")
-        TipLine("|cffffd100Gold looted|r", Money(s.coin))
-        TipLine("Items (vendor value)", Money(s.loot) .. "  |cff999999x" .. Comma(s.items) .. "|r")
+        local qGold, qLoot = s.src.coin[SRC_QUEST] or 0, s.src.loot[SRC_QUEST] or 0
+        local qN = SumTbl(s.qItemN or {})
+        TipLine("|cffffd100Gold looted|r", Money(s.coin - qGold))
+        TipLine("Items (vendor value)", Money(s.loot - qLoot) .. "  |cff999999x" .. Comma(s.items - qN) .. "|r")
+        if qGold + qLoot > 0 then TipLine("|cffffe066Quest rewards|r", Money(qGold + qLoot) .. (qN > 0 and ("  |cff999999x" .. qN .. " items|r") or "")) end
         for q = 0, 5 do
             if s.qn[q] then TipLine("  " .. QualityName(q) .. "  |cff999999x" .. s.qn[q] .. "|r", Money(s.q[q] or 0)) end
         end
@@ -1315,23 +1318,46 @@ local function SubList()
         return list
     end
     if k == "value" then
-        -- two parts, each opens on click: gold looted (by source) and vendor value (by item)
+        -- up to three parts, each opens on click: gold looted (by source), vendor value (by item),
+        -- and quest rewards (gold + items, only once you've had one)
         local open = db.lootOpen
-        local list = { { name = (open.coin and "- " or "+ ") .. "|cffffd100Gold looted|r", v = s.coin, header = "coin" } }
-        if open.coin then
-            for _, e in ipairs(Top(s.src.coin, SUB_MAX)) do e.name = "     " .. e.name; e.child = true; list[#list + 1] = e end
-        end
-        list[#list + 1] = { name = (open.items and "- " or "+ ") .. "|cff4dd959Vendor value|r  |cff999999("
-            .. s.items .. (s.items == 1 and " item)" or " items)") .. "|r", v = s.loot, header = "items" }
-        if open.items then
+        local qGold, qLoot = s.src.coin[SRC_QUEST] or 0, s.src.loot[SRC_QUEST] or 0
+        local qN = SumTbl(s.qItemN or {})
+        local list
+        local function ItemLines(names, vals)
             local items = {}
-            for name, n in pairs(s.itemN) do items[#items + 1] = { name = name, n = n, v = s.itemV[name] or 0 } end
+            for name, n in pairs(names) do if n > 0 then items[#items + 1] = { name = name, n = n, v = vals[name] or 0 } end end
             table.sort(items, function(a, b) if a.v ~= b.v then return a.v > b.v end return a.n > b.n end)
             for i = 1, math.min(#items, SUB_MAX) do
                 local it = items[i]
                 local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[s.itemQ[it.name] or 1]
                 local hex = c and c.hex or "|cffffffff"
                 list[#list + 1] = { name = "     " .. hex .. it.name .. "|r  |cff999999x" .. it.n .. "|r", v = it.v, child = true }
+            end
+        end
+        list = { { name = (open.coin and "- " or "+ ") .. "|cffffd100Gold looted|r", v = s.coin - qGold, header = "coin" } }
+        if open.coin then
+            local src = {}
+            for k2, v in pairs(s.src.coin) do if k2 ~= SRC_QUEST then src[k2] = v end end
+            for _, e in ipairs(Top(src, SUB_MAX)) do e.name = "     " .. e.name; e.child = true; list[#list + 1] = e end
+        end
+        local looted = s.items - qN
+        list[#list + 1] = { name = (open.items and "- " or "+ ") .. "|cff4dd959Vendor value|r  |cff999999("
+            .. looted .. (looted == 1 and " item)" or " items)") .. "|r", v = s.loot - qLoot, header = "items" }
+        if open.items then
+            local names, vals = {}, {}
+            for name, n in pairs(s.itemN) do
+                names[name] = n - ((s.qItemN or {})[name] or 0)
+                vals[name] = (s.itemV[name] or 0) - ((s.qItemV or {})[name] or 0)
+            end
+            ItemLines(names, vals)
+        end
+        if qGold > 0 or qLoot > 0 or qN > 0 then
+            list[#list + 1] = { name = (open.quest and "- " or "+ ") .. "|cffffe066Quest rewards|r  |cff999999("
+                .. (s.quests or 0) .. (s.quests == 1 and " quest)" or " quests)") .. "|r", v = qGold + qLoot, header = "quest" }
+            if open.quest then
+                if qGold > 0 then list[#list + 1] = { name = "     Gold", v = qGold, child = true } end
+                ItemLines(s.qItemN or {}, s.qItemV or {})
             end
         end
         return list
@@ -3847,6 +3873,7 @@ local function OnLoot(msg)
         AddTo(t.src.loot, src, value)
         AddTo(t.itemV, itemName, value)
         AddTo(t.itemN, itemName, count)
+        if quest then AddTo(t.qItemV, itemName, value); AddTo(t.qItemN, itemName, count) end
         if quality then t.itemQ[itemName] = quality end
         if prof then
             local g = t.gather[prof]
