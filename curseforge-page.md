@@ -18,12 +18,13 @@ Four rows are on by default. Turn the others on in settings.
 
 | Row | Shows |
 |---|---|
-| **Time** | How long the session has run. Click it to see the split: in combat, dead, flying, eating and drinking, in town, out and about |
+| **Time** | How long the session has run. Click it to see the split: in combat, dead, flight paths, crafting, mounted, sleeping bag, campfire, eating and drinking, in town, out and about |
 | **XP** | XP gained, XP per hour, time to next level (and to 60 when you hover) and a "rested" tag. Click it for XP by mob (with kill counts) and quest XP |
 | **Loot value** | Gold looted (from mobs, chests, group shares and quest rewards) plus the vendor value of looted items. Click it for gold by source and items with counts |
 | **Net gold** | Your real gold change: everything gained minus everything spent. Click it for Gained and Spent by type |
 | Quests *(extra)* | Quests turned in, with their XP and gold |
 | Expenses *(extra)* | Repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank and stable slots |
+| Crafting *(extra)* | Time spent crafting per profession, how many you made (and per hour), and what you made |
 | Zones *(extra)* | Time in each zone with XP and gold per hour there, to find the best place to level or farm |
 | Auction house *(extra)* | Net auction house gold. Click it for items sold and bought (gold and count), deposits and fees, and failed auctions (expired or cancelled) per item |
 | Gathering *(extra)* | What you got from mining, herbalism, skinning and fishing, with counts and vendor value |
@@ -39,6 +40,8 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 - **Battlegrounds:** each battleground or arena is saved like a run, with win or loss.
 - **History:** pressing reset keeps the old session. Click the window title to switch between the current session, past sessions, dungeon runs and single days. Everything is kept.
 - **Graph:** a resizable window with numbers and gridlines. Days, weeks or months over the last 7, 14, 30 or 90, or all time, for this character, another one or all of them (split into one line per character if you like). Pick from 16 stats, including XP, gold, net gold, income, expenses, auction house, time, kills, quests, deaths, levels and honor. Show it as a line or as bars, per hour or as a running total, with average and goal lines. Compare with the previous period or a second stat. Switch to **This session** to see the current session minute by minute. Hover anywhere for that point, click a day to open it in the main window.
+- **Flight timer:** while you're on a flight path, a bar under the Time row counts down the time left to your destination (or a separate bar you can move, if you like). Each route is learned the first time you fly it.
+- **Lifetime totals (optional):** a running total for this character and one for your whole account that never resets. You're asked once; change it any time in settings.
 - **Weekly summary:** the first time you log in on a new week, a one-line recap of last week in your chat (only you see it).
 - **Sources window:** Details-style bars showing which mobs give you the most XP or gold.
 

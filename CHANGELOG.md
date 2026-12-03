@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Graph: drag it from anywhere (the chart or the toolbar), not just the title bar
+
+- Crafting: time spent making things with your professions (Create or Create All) is a new Crafting line in the Time breakdown, and a new optional Crafting row shows the time and how many you made per profession, per hour too. Hover it for what you made
+- Time on mount and camping: the Time row's breakdown now has Mounted, Sleeping bag and At a campfire lines
+- Eating & drinking time works again on WoW Forever (it now reads the Food, Drink and Refreshment buffs the new way)
+- XP row hover: time played on your current level (exact after a level-up or once you type /played)
+- Loot value: quest rewards (gold and items) get their own group in the breakdown, shown once you've had one, so Gold looted and Vendor value only count what you looted. The row's total is unchanged
+- Flight timer: while you're on a flight path, a bar under the Time row shows "Flying to Ironforge" and the time left, filling up as you go. Each route is learned the first time you fly it and remembered for all your characters. Want it on its own too? Turn on "Flight timer: separate bar too" in settings for a small bar you can drag anywhere
+- Lifetime totals (opt-in): a running total for this character and one for your whole account that never resets, opened from the list under the window title. You're asked once; turn it on or off any time in settings (Tracking > Lifetime totals). The first time, it's filled in from the days already saved. Lists of items, mobs and zones keep the top 100
+
 ## 1.3.1
 
 - Turning off "Pause while AFK" while the timer is paused for being AFK resumes it right away
