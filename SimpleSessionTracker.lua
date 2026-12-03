@@ -39,7 +39,7 @@ local DEFAULTS = {
     collapsed = false,
     sources = { show = false, mode = "xp" },
     days = {},
-    graph = { show = false, metric = "gold", perHour = false, offset = 0, group = "day", char = "me" },
+    graph = { show = false, metric = "gold", perHour = false, offset = 0, group = "day", char = "me", style = "auto", running = false },
 }
 
 local db, s                    -- s = the segment the windows are showing
@@ -1946,14 +1946,17 @@ end
 -- graph: bars per day, week or month, for this character, another one, or all of them
 ------------------------------------------------------------------------
 do -- own scope: keeps its helpers out of the file's 200-local limit
-local GRAPH_W, GRAPH_H = 420, 180
+local GRAPH_W, GRAPH_H = 480, 180
 
 -- account-wide daily summaries, so every character can be graphed from any character
 local function MyKey() return (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?") end
 
 local function Summary(d)
-    return { elapsed = d.elapsed, xp = d.xp, coin = d.coin, loot = d.loot, net = NetOf(d),
-             quests = d.quests or 0, kills = d.kills or 0 }
+    local sold, bought, dep = spend.ah.Totals(d)
+    return { elapsed = d.elapsed or 0, xp = d.xp or 0, coin = d.coin or 0, loot = d.loot or 0, net = NetOf(d),
+             inc = SumTbl(d.inc or {}), exp = SumTbl(d.exp or {}), ah = sold - bought - dep,
+             quests = d.quests or 0, kills = d.kills or 0, deaths = d.deaths or 0, combat = d.combat or 0,
+             fights = d.fights or 0, hk = d.hk or 0, honor = d.honor or 0, levels = d.levels or 0, items = d.items or 0 }
 end
 
 local function AccountChar()
@@ -1981,16 +1984,34 @@ SyncAccount = function(allDays)
     end
 end
 
-local METRICS = {
-    xp   = { label = "XP",   color = { 0.62, 0.45, 1.00 }, get = function(d) return d.xp end,
-             fmt = function(v) return Short(v) end },
-    gold = { label = "Gold", color = { 1.00, 0.82, 0.00 }, get = function(d) return d.coin + d.loot end,
-             fmt = function(v) return Money(v, true) end },
-    net  = { label = "Net gold", color = { 0.40, 0.90, 0.40 }, get = function(d) return d.net end,
-             fmt = function(v) return SignedMoney(v, true) end },
-    time = { label = "Time", color = { 0.30, 0.65, 1.00 }, get = function(d) return d.elapsed end,
-             fmt = function(v) return Dur(v) end },
-}
+-- what can be graphed. line = a trend that reads best as a left-to-right line (Auto style)
+local METRICS = { list = {
+    { key = "xp",     label = "XP",             color = { 0.62, 0.45, 1.00 }, fmt = "num",    line = true, get = function(a) return a.xp end },
+    { key = "gold",   label = "Gold (loot)",    color = { 1.00, 0.82, 0.00 }, fmt = "money",  line = true, get = function(a) return a.coin + a.loot end },
+    { key = "coin",   label = "Gold looted",    color = { 1.00, 0.90, 0.40 }, fmt = "money",  line = true, get = function(a) return a.coin end },
+    { key = "loot",   label = "Vendor value",   color = { 0.30, 0.85, 0.35 }, fmt = "money",  line = true, get = function(a) return a.loot end },
+    { key = "net",    label = "Net gold",       color = { 0.40, 0.90, 0.40 }, fmt = "signed", line = true, get = function(a) return a.net end },
+    { key = "inc",    label = "Income",         color = { 0.40, 0.90, 0.40 }, fmt = "money",  line = true, get = function(a) return a.inc end },
+    { key = "exp",    label = "Expenses",       color = { 0.90, 0.35, 0.35 }, fmt = "money",               get = function(a) return a.exp end },
+    { key = "ah",     label = "Auction house",  color = { 0.90, 0.60, 0.25 }, fmt = "signed", line = true, get = function(a) return a.ah end },
+    { key = "time",   label = "Time played",    color = { 0.30, 0.65, 1.00 }, fmt = "dur", noRate = true,  get = function(a) return a.elapsed end },
+    { key = "combat", label = "Time in combat", color = { 0.75, 0.75, 0.75 }, fmt = "dur", noRate = true,  get = function(a) return a.combat end },
+    { key = "kills",  label = "Kills",          color = { 0.85, 0.40, 0.40 }, fmt = "num",                 get = function(a) return a.kills end },
+    { key = "quests", label = "Quests",         color = { 0.95, 0.90, 0.40 }, fmt = "num",                 get = function(a) return a.quests end },
+    { key = "deaths", label = "Deaths",         color = { 0.60, 0.60, 0.60 }, fmt = "num",                 get = function(a) return a.deaths end },
+    { key = "levels", label = "Levels gained",  color = { 0.62, 0.45, 1.00 }, fmt = "num", noRate = true,  get = function(a) return a.levels end },
+    { key = "hk",     label = "Honorable kills",color = { 0.90, 0.25, 0.25 }, fmt = "num",                 get = function(a) return a.hk end },
+    { key = "honor",  label = "Honor",          color = { 0.90, 0.25, 0.25 }, fmt = "num",    line = true, get = function(a) return a.honor end },
+} }
+for _, m in ipairs(METRICS.list) do METRICS[m.key] = m end
+METRICS.nextStyle = { auto = "line", line = "bars", bars = "auto" }
+function METRICS.Fmt(m, v)
+    if m.fmt == "money" then return Money(v, true) end
+    if m.fmt == "signed" then return SignedMoney(v, true) end
+    if m.fmt == "dur" then return Dur(v) end
+    if v ~= math.floor(v) and math.abs(v) < 10 then return string.format("%.1f", v) end
+    return Short(v)
+end
 local GROUPS = { day = "Daily", week = "Weekly", month = "Monthly" }
 local NEXT_GROUP = { day = "week", week = "month", month = "day" }
 
@@ -2056,35 +2077,27 @@ local function PeriodDays(i)
     return { Key(t) }, tostring(tonumber(date("%d", t))), DayLabel(Key(t))
 end
 
+METRICS.stats = { "elapsed", "xp", "coin", "loot", "net", "inc", "exp", "ah", "quests", "kills", "deaths",
+    "combat", "fights", "hk", "honor", "levels", "items" }
 local function Aggregate(keys)
-    local a = { elapsed = 0, xp = 0, coin = 0, loot = 0, net = 0, quests = 0, kills = 0, days = 0, who = {} }
+    local a = { days = 0, who = {} }
+    for _, k in ipairs(METRICS.stats) do a[k] = 0 end
     for _, key in ipairs(keys) do
-        local recs = DayRecords(key)
         local played = false
-        for _, r in ipairs(recs) do
-            local d = r.d
-            a.elapsed = a.elapsed + (d.elapsed or 0)
-            a.xp = a.xp + (d.xp or 0)
-            a.coin = a.coin + (d.coin or 0)
-            a.loot = a.loot + (d.loot or 0)
-            a.net = a.net + NetOf(d)
-            a.quests = a.quests + (d.quests or 0)
-            a.kills = a.kills + (d.kills or 0)
-            if (d.elapsed or 0) >= 60 then played = true end
-            local w = a.who[r.who] or { elapsed = 0, xp = 0, coin = 0, loot = 0, net = 0 }
-            w.elapsed = w.elapsed + (d.elapsed or 0); w.xp = w.xp + (d.xp or 0)
-            w.coin = w.coin + (d.coin or 0); w.loot = w.loot + (d.loot or 0); w.net = w.net + NetOf(d)
+        for _, r in ipairs(DayRecords(key)) do
+            local st = r.who == "me" and Summary(r.d) or r.d -- other characters are stored as summaries
+            local w = a.who[r.who] or {}
+            for _, k in ipairs(METRICS.stats) do
+                local v = tonumber(st[k]) or 0
+                a[k] = a[k] + v
+                w[k] = (w[k] or 0) + v
+            end
             a.who[r.who] = w
+            if (st.elapsed or 0) >= 60 then played = true end
         end
         if played then a.days = a.days + 1 end
     end
     return a
-end
-
-local function GraphValue(a, metric)
-    local v = METRICS[metric].get(a)
-    if db.graph.perHour and metric ~= "time" then v = PerHourOf(a, v) end
-    return v
 end
 
 local function BuildGraph()
@@ -2106,31 +2119,58 @@ local function BuildGraph()
     tbg:SetAllPoints(); tbg:SetColorTexture(0.12, 0.12, 0.14, 0.95)
     Draggable(title, f)
     f.title = title:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    f.title:SetPoint("LEFT", 6, 0); f.title:SetPoint("RIGHT", -236, 0)
+    f.title:SetPoint("LEFT", 6, 0); f.title:SetPoint("RIGHT", -304, 0)
     f.title:SetJustifyH("LEFT"); f.title:SetWordWrap(false)
 
     TitleButton(title, "X", { "Close", "Open it again from the title list, settings, or /sst days." }, function() SetGraphShown(false) end, -2)
-    f.rateBtn = TitleButton(title, "/h", { "Per hour", "Show XP and gold per hour played instead of totals." },
+    f.rateBtn = TitleButton(title, "/h", { "Per hour", "Show the value per hour played instead of totals (not for time or levels)." },
         function() db.graph.perHour = not db.graph.perHour; RenderGraph() end, -22)
-    f.btns = {}
-    f.btns.net = TitleButton(title, "N", { "Net gold", "Real gold change: income minus expenses." }, function() db.graph.metric = "net"; RenderGraph() end, -44)
-    f.btns.time = TitleButton(title, "T", { "Time played", "Hours played." }, function() db.graph.metric = "time"; RenderGraph() end, -62)
-    f.btns.gold = TitleButton(title, "G", { "Gold", "Gold looted plus vendor value of loot." }, function() db.graph.metric = "gold"; RenderGraph() end, -80)
-    f.btns.xp = TitleButton(title, "XP", { "XP", "XP gained." }, function() db.graph.metric = "xp"; RenderGraph() end, -100)
+    f.runBtn = TitleButton(title, "R", { "Running total", "Add each period to the ones before it, so the line climbs left to right across the graph. With per hour on, it shows your average rate so far." },
+        function() db.graph.running = not db.graph.running; RenderGraph() end, -42)
+    f.styleBtn = TitleButton(title, "Auto", function()
+        return "Graph style", "Auto: a line for gold, XP and honor trends, per-hour rates and running totals; bars for counts and time. Click to switch Auto > Line > Bars."
+    end, function() db.graph.style = METRICS.nextStyle[db.graph.style or "auto"] or "auto"; RenderGraph() end, -62)
+    f.styleBtn:SetWidth(30)
+    -- what to graph: a small menu of every metric
+    f.metricBtn = TitleButton(title, "Gold", { "What to graph", "Click to pick: XP, gold, net gold, income, expenses, auction house, time, combat, kills, quests, deaths, levels, honor." },
+        function() if f.menu:IsShown() then f.menu:Hide() else f.menu:Show() end end, -94)
+    f.metricBtn:SetWidth(96)
+    local menu = CreateFrame("Frame", nil, f)
+    f.menu = menu
+    menu:SetFrameStrata("DIALOG")
+    menu:SetPoint("TOPRIGHT", f.metricBtn, "BOTTOMRIGHT", 0, -2)
+    local mbg = menu:CreateTexture(nil, "BACKGROUND")
+    mbg:SetAllPoints(); mbg:SetColorTexture(0.08, 0.08, 0.10, 0.97)
+    local perCol = math.ceil(#METRICS.list / 2)
+    menu:SetSize(2 * 112 + 8, perCol * 16 + 8)
+    menu.items = {}
+    for idx, m in ipairs(METRICS.list) do
+        local b = CreateFrame("Button", nil, menu)
+        b:SetSize(112, 16)
+        b:SetPoint("TOPLEFT", 4 + math.floor((idx - 1) / perCol) * 112, -4 - ((idx - 1) % perCol) * 16)
+        b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        b.text:SetPoint("LEFT", 6, 0); b.text:SetText(m.label)
+        local hl = b:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.12)
+        b:SetScript("OnClick", function() db.graph.metric = m.key; menu:Hide(); RenderGraph() end)
+        b.key = m.key
+        menu.items[idx] = b
+    end
+    menu:Hide()
     f.groupBtn = TitleButton(title, "D", { "Day / week / month", "Click to switch bars between days, weeks and months." }, function()
         db.graph.group = NEXT_GROUP[db.graph.group or "day"] or "day"; db.graph.offset = 0; RenderGraph()
-    end, -124)
+    end, -192)
     f.charBtn = TitleButton(title, "Me", { "Character", "Click to switch between this character, your other characters, and all of them together. Other characters show up after you log in on them once." }, function()
         local list, cur = CharChoices(), db.graph.char or "me"
         local nextC = list[1]
         for i, c in ipairs(list) do if c == cur then nextC = list[i % #list + 1] end end
         db.graph.char = nextC; RenderGraph()
-    end, -146)
+    end, -212)
     f.charBtn:SetWidth(52)
     f.newer = TitleButton(title, ">", { "Newer", "Move forward." },
-        function() db.graph.offset = math.max(0, (db.graph.offset or 0) - GRAPH_DAYS); RenderGraph() end, -200)
+        function() db.graph.offset = math.max(0, (db.graph.offset or 0) - GRAPH_DAYS); RenderGraph() end, -266)
     f.older = TitleButton(title, "<", { "Older", "Go back. Every day is kept." },
-        function() db.graph.offset = (db.graph.offset or 0) + GRAPH_DAYS; RenderGraph() end, -218)
+        function() db.graph.offset = (db.graph.offset or 0) + GRAPH_DAYS; RenderGraph() end, -284)
 
     f.maxText = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     f.maxText:SetPoint("TOPLEFT", 6, -(TITLE_H + 4))
@@ -2143,6 +2183,24 @@ local function BuildGraph()
     local axis = f:CreateTexture(nil, "ARTWORK")
     axis:SetPoint("BOTTOMLEFT", left, bottom); axis:SetPoint("BOTTOMRIGHT", -right, bottom)
     axis:SetHeight(1); axis:SetColorTexture(1, 1, 1, 0.2)
+
+    f.colW = colW
+    f.plot = CreateFrame("Frame", nil, f)
+    f.plot:SetPoint("BOTTOMLEFT", left, bottom)
+    f.plot:SetSize(GRAPH_W - left - right, f.plotH)
+    f.zero = f.plot:CreateTexture(nil, "ARTWORK")
+    f.zero:SetHeight(1); f.zero:SetColorTexture(1, 1, 1, 0.25)
+    f.lines, f.dots = {}, {}
+    f.canLine = f.plot.CreateLine ~= nil
+    for i = 1, GRAPH_DAYS do
+        if f.canLine then
+            local ln = f.plot:CreateLine(nil, "ARTWORK")
+            ln:SetThickness(2)
+            f.lines[i] = ln
+        end
+        local dot = f.plot:CreateTexture(nil, "OVERLAY")
+        f.dots[i] = dot
+    end
 
     f.cols = {}
     for i = 1, GRAPH_DAYS do
@@ -2162,8 +2220,10 @@ local function BuildGraph()
         c:SetScript("OnEnter", function(self)
             Anchor(self)
             local single = (db.graph.group or "day") == "day" and (db.graph.char or "me") == "me" and db.days[self.keys[1]]
+            local m = METRICS[db.graph.metric] or METRICS.gold
             if single then
                 SegmentTip(single)
+                if self.plotted then GameTooltip:AddLine(" "); TipLine("Graph: " .. self.plotted[1], self.plotted[2]) end
                 GameTooltip:AddLine(" "); GameTooltip:AddLine("Click to show this day in the main window.", 0.6, 0.6, 0.6)
             else
                 local a = self.agg
@@ -2175,13 +2235,19 @@ local function BuildGraph()
                     TipLine("XP", Comma(a.xp) .. "  |cff999999" .. Short(PerHourOf(a, a.xp)) .. "/hr|r")
                     TipLine("Gold (coin + loot)", Money(a.coin + a.loot) .. "  |cff999999" .. Money(PerHourOf(a, a.coin + a.loot), true) .. "/hr|r")
                     TipLine("Net gold", SignedMoney(a.net))
+                    if a.inc > 0 or a.exp > 0 then TipLine("Income / expenses", Money(a.inc, true) .. " / " .. Money(a.exp, true)) end
+                    if a.ah ~= 0 then TipLine("Auction house", SignedMoney(a.ah, true)) end
                     TipLine("Quests / kills", a.quests .. " / " .. a.kills)
+                    if a.deaths > 0 then TipLine("Deaths", a.deaths) end
+                    if a.levels > 0 then TipLine("Levels gained", a.levels) end
+                    if a.hk > 0 or a.honor > 0 then TipLine("Honor kills / honor", a.hk .. " / " .. Comma(a.honor)) end
+                    if self.plotted then GameTooltip:AddLine(" "); TipLine("Graph: " .. self.plotted[1], self.plotted[2]) end
                     if (db.graph.group or "day") ~= "day" then TipLine("Days played", a.days) end
                     if (db.graph.char or "me") == "all" then
                         GameTooltip:AddLine(" "); GameTooltip:AddLine("By character", 1, 0.82, 0)
                         for who, w in pairs(a.who) do
                             TipLine(who == "me" and (UnitName("player") .. " (you)") or CharLabel(who),
-                                Dur(w.elapsed) .. "  " .. Money(w.coin + w.loot, true))
+                                Dur(w.elapsed) .. "  " .. METRICS.Fmt(m, m.get(w)))
                         end
                     end
                 end
@@ -2214,44 +2280,104 @@ RenderGraph = function()
     local metric = METRICS[db.graph.metric] and db.graph.metric or "gold"
     local group = GROUPS[db.graph.group or "day"] and (db.graph.group or "day") or "day"
     local m = METRICS[metric]
-    local rate = db.graph.perHour and metric ~= "time"
+    local rate = db.graph.perHour and not m.noRate
+    local running = db.graph.running
+    local style = METRICS.nextStyle[db.graph.style or "auto"] and (db.graph.style or "auto") or "auto"
+    local useLine = f.canLine and (style == "line" or (style == "auto" and (m.line or rate or running)))
     local offset = db.graph.offset or 0
-    for k, b in pairs(f.btns) do Dim(b, k == metric) end
-    Dim(f.rateBtn, rate); Dim(f.newer, offset > 0); Dim(f.older, true); Dim(f.groupBtn, true); Dim(f.charBtn, true)
+    Dim(f.rateBtn, rate); Dim(f.runBtn, running); Dim(f.newer, offset > 0); Dim(f.older, true)
+    Dim(f.groupBtn, true); Dim(f.charBtn, true); Dim(f.styleBtn, true); Dim(f.metricBtn, true)
+    f.styleBtn.text:SetText(style == "auto" and "Auto" or style == "line" and "Line" or "Bars")
+    f.metricBtn.text:SetText(m.label .. " v")
+    for _, b in ipairs(f.menu.items) do
+        if b.key == metric then b.text:SetTextColor(1, 0.82, 0) else b.text:SetTextColor(0.9, 0.9, 0.9) end
+    end
     f.groupBtn.text:SetText(group == "day" and "D" or group == "week" and "W" or "M")
     f.charBtn.text:SetText(CharLabel(db.graph.char or "me"))
 
-    local aggs, maxV, sum, played = {}, 0, 0, 0
+    local aggs, minV, maxV, maxAbs, sum, played = {}, 0, 0, 0, 0, 0
+    local cumV, cumT = 0, 0
     local firstLong, lastLong
     for i = 1, GRAPH_DAYS do
         local keys, short, long = PeriodDays(i)
         local a = Aggregate(keys)
-        local v = GraphValue(a, metric)
-        aggs[i] = { a = a, v = v, keys = keys, short = short, long = long }
-        if math.abs(v) > maxV then maxV = math.abs(v) end
-        sum = sum + v
+        local raw = m.get(a)
+        local v, valid = raw, true
+        if running then
+            cumV, cumT = cumV + raw, cumT + a.elapsed
+            if rate then v = cumT > 0 and cumV / cumT * 3600 or 0; valid = cumT > 0 else v = cumV end
+        elseif rate then
+            v = PerHourOf(a, raw); valid = a.elapsed > 0
+        end
+        aggs[i] = { a = a, v = v, valid = valid, keys = keys, short = short, long = long }
+        if valid then
+            if v > maxV then maxV = v end
+            if v < minV then minV = v end
+            if math.abs(v) > maxAbs then maxAbs = math.abs(v) end
+        end
+        sum = sum + raw
         played = played + a.days
         if i == 1 then firstLong = long end
         lastLong = long
     end
-    f.title:SetText(GROUPS[group] .. " " .. m.label .. (rate and "/hr" or "") .. "  |cff999999" .. CharLabel(db.graph.char or "me") .. "|r")
-    f.maxText:SetText(maxV > 0 and ("best: " .. m.fmt(maxV)) or "nothing recorded yet")
-    f.sumText:SetText(firstLong .. " - " .. lastLong .. "   " .. (rate and (played .. " days played") or ("total " .. m.fmt(sum))))
+    f.title:SetText(GROUPS[group] .. " " .. m.label .. (rate and "/hr" or "") .. (running and " (running)" or ""))
+    if maxAbs <= 0 then f.maxText:SetText("nothing recorded yet")
+    elseif running then f.maxText:SetText("now: " .. METRICS.Fmt(m, aggs[GRAPH_DAYS].v))
+    else f.maxText:SetText("best: " .. METRICS.Fmt(m, maxV) .. (minV < 0 and ("   worst: " .. METRICS.Fmt(m, minV)) or "")) end
+    f.sumText:SetText(firstLong .. " - " .. lastLong .. "   " .. (rate and (played .. " days played") or ("total " .. METRICS.Fmt(m, sum))))
 
     local today = date("%Y-%m-%d")
+    local span = maxV - minV
+    local H = f.plotH - 6
+    local function Y(v) return 3 + (span > 0 and (v - minV) / span * H or 0) end
+    local r, g, b = m.color[1], m.color[2], m.color[3]
+    local prevX, prevY
     for i, c in ipairs(f.cols) do
         local e = aggs[i]
         c.keys, c.agg, c.long = e.keys, e.a, e.long
-        local h = maxV > 0 and math.floor(f.plotH * math.abs(e.v) / maxV + 0.5) or 0
+        c.plotted = e.valid and { m.label .. (rate and "/hr" or "") .. (running and " (running)" or ""), METRICS.Fmt(m, e.v) } or nil
         local current = false
         for _, k in ipairs(e.keys) do if k == today then current = true end end
-        if h < 1 then c.bar:Hide() else
-            c.bar:SetHeight(h)
-            if e.v < 0 then c.bar:SetColorTexture(0.9, 0.3, 0.3, current and 0.9 or 0.55)
-            else c.bar:SetColorTexture(m.color[1], m.color[2], m.color[3], current and 0.9 or 0.55) end
-            c.bar:Show()
-        end
         c.day:SetText((current and "|cffffffff" or "") .. e.short .. (current and "|r" or ""))
+        local dot, ln = f.dots[i], f.lines[i]
+        if ln then ln:Hide() end
+        if useLine then
+            c.bar:Hide()
+            if e.valid and span > 0 then
+                local x, y = (i - 0.5) * f.colW, Y(e.v)
+                local neg = m.fmt == "signed" and e.v < 0
+                dot:SetSize(current and 7 or 5, current and 7 or 5)
+                dot:ClearAllPoints(); dot:SetPoint("CENTER", f.plot, "BOTTOMLEFT", x, y)
+                if neg then dot:SetColorTexture(0.9, 0.3, 0.3, 1) else dot:SetColorTexture(r, g, b, 1) end
+                dot:Show()
+                if prevX and ln then
+                    ln:SetStartPoint("BOTTOMLEFT", f.plot, prevX, prevY)
+                    ln:SetEndPoint("BOTTOMLEFT", f.plot, x, y)
+                    ln:SetColorTexture(r, g, b, 0.85)
+                    ln:Show()
+                end
+                prevX, prevY = x, y
+            else
+                dot:Hide()
+            end
+        else
+            dot:Hide()
+            local h = maxAbs > 0 and e.valid and math.floor(f.plotH * math.abs(e.v) / maxAbs + 0.5) or 0
+            if h < 1 then c.bar:Hide() else
+                c.bar:SetHeight(h)
+                if e.v < 0 then c.bar:SetColorTexture(0.9, 0.3, 0.3, current and 0.9 or 0.55)
+                else c.bar:SetColorTexture(r, g, b, current and 0.9 or 0.55) end
+                c.bar:Show()
+            end
+        end
+    end
+    if useLine and minV < 0 and span > 0 then
+        f.zero:ClearAllPoints()
+        f.zero:SetPoint("BOTTOMLEFT", f.plot, "BOTTOMLEFT", 0, Y(0))
+        f.zero:SetPoint("BOTTOMRIGHT", f.plot, "BOTTOMRIGHT", 0, Y(0))
+        f.zero:Show()
+    else
+        f.zero:Hide()
     end
 end
 
