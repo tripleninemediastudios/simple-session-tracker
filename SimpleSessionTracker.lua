@@ -12,7 +12,8 @@ local SUB_MAX = 100           -- most lines kept in that list
 local SUB_H = 14
 local RUN_GRACE = 600         -- seconds a run stays open after leaving it dead (corpse run)
 local MAX_BARS = 8            -- bars in the sources window
-local OTHER_XP = "Quests, exploring & other"
+local OTHER_XP = "Exploring & other"
+local SRC_QUEST = "Quest rewards"
 local SRC_GROUP = "Group loot shares"
 local SRC_OBJECT = "Chests, nodes & fishing"
 local SRC_ITEM = "Opened containers"
@@ -108,6 +109,9 @@ local function Pattern(fmt, open)
 end
 local LOOT_MULTI = Pattern(LOOT_ITEM_SELF_MULTIPLE or "You receive loot: %sx%d.")
 local LOOT_ONE = Pattern(LOOT_ITEM_SELF or "You receive loot: %s.")
+-- quest reward items: "You receive item: [x]." (only counted right after a quest turn-in)
+local PUSH_MULTI = Pattern(LOOT_ITEM_PUSHED_SELF_MULTIPLE or "You receive item: %sx%d.")
+local PUSH_ONE = Pattern(LOOT_ITEM_PUSHED_SELF or "You receive item: %s.")
 -- "Boar dies, you gain 45 experience." (a rested bonus may follow, so only the start is matched)
 -- "Your skill in Engineering has increased to 215."
 -- honor: "Name dies, honorable kill Rank: Private (Estimated Honor Points: 12)" and bonus honor
@@ -123,6 +127,7 @@ local HONOR_AWARD_P = Pattern(COMBATLOG_HONORAWARD or "You have been awarded %d 
 local SKILL_P = Pattern(SKILL_RANK_UP or "Your skill in %s has increased to %d.")
 local KILL_P = Pattern(((COMBATLOG_XPGAIN_FIRSTPERSON or "%s dies, you gain %d experience."):match("^(.-%%d)")) or "%s dies, you gain %d", true)
 local SPLIT_PREFIX = (LOOT_MONEY_SPLIT or "Your share of the loot is %s."):match("^(.-)%%s") or "Your share of the loot is"
+local LOOT_PREFIX = (YOU_LOOT_MONEY or "You loot %s"):match("^(.-)%%s") or "You loot"
 
 local function CoinPattern(fmt, fallback)
     return ((fmt or fallback):gsub("%%d", "(%%d+)"))
@@ -621,8 +626,12 @@ local function GoldBySource(seg)
     return t
 end
 
+local function QuestXPInSources(seg)
+    return (seg.src and seg.src.xp[SRC_QUEST]) or 0
+end
+
 local function OtherXP(seg)
-    return { name = OTHER_XP, v = math.max(0, seg.xp - seg.killXP), other = true }
+    return { name = OTHER_XP, v = math.max(0, seg.xp - seg.killXP - QuestXPInSources(seg)), other = true }
 end
 
 local function QualityName(q)
@@ -715,7 +724,8 @@ local function RowTip(r)
         TipLine("Per hour", Comma(PerHour(s.xp)))
         if db.goals.xp > 0 then TipLine("Goal", Comma(db.goals.xp) .. "/hr" .. string.format("  |cff999999%d%%|r", PerHour(s.xp) / db.goals.xp * 100)) end
         TipLine("From kills", Comma(s.killXP))
-        TipLine("Quests and other", Comma(math.max(0, s.xp - s.killXP)))
+        TipLine("From quests", Comma(s.questXP or 0))
+        TipLine("Exploring and other", Comma(math.max(0, s.xp - s.killXP - QuestXPInSources(s))))
         if s.kills > 0 then TipLine("Kills", Comma(s.kills) .. "  |cff999999(~" .. Comma(s.killXP / s.kills) .. " XP each)|r") end
         if IsLive() and UnitLevel("player") < MaxLevel() then
             local need = UnitXPMax("player") - UnitXP("player")
@@ -729,7 +739,7 @@ local function RowTip(r)
         end
         if (s.levels or 0) > 0 then TipLine("Levels gained", s.levels) end
     elseif k == "value" then
-        TipTitle("Loot value", "Gold you looted plus what your looted items sell for at a vendor. Quest rewards, sales and mail aren't included (see Net gold). Auction prices aren't used.")
+        TipTitle("Loot value", "Gold you looted plus what your looted items sell for at a vendor, quest rewards included. Sales and mail aren't included (see Net gold). Auction prices aren't used.")
         TipLine("Per hour", Money(PerHour(s.coin + s.loot)))
         if db.goals.gold > 0 then TipLine("Goal", db.goals.gold .. "g/hr" .. string.format("  |cff999999%d%%|r", PerHour(s.coin + s.loot) / (db.goals.gold * 10000) * 100)) end
         GameTooltip:AddLine(" ")
@@ -1519,8 +1529,10 @@ local function BarTip(bar)
         TipLine("Kills", Comma(kills))
         TipLine(gold and "Per kill" or "XP per kill", gold and Money(e.v / kills) or Comma(e.v / kills))
     end
-    if e.other then
-        GameTooltip:AddLine("XP that didn't come from a kill: quest turn-ins, discovering places and the like.", 0.8, 0.8, 0.8, true)
+    if e.name == SRC_QUEST then
+        GameTooltip:AddLine("Quest turn-ins: their XP, reward gold and the vendor value of reward items.", 0.8, 0.8, 0.8, true)
+    elseif e.other then
+        GameTooltip:AddLine("XP that didn't come from a kill or a quest: discovering places and the like.", 0.8, 0.8, 0.8, true)
     elseif e.name == SRC_GROUP then
         GameTooltip:AddLine("Your share of coin another group member looted.", 0.8, 0.8, 0.8, true)
     elseif e.name == SRC_OBJECT then
@@ -2316,7 +2328,7 @@ for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "
     "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_FLAGS_CHANGED",
     "CHAT_MSG_SKILL", "PLAYER_LEVEL_UP", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_START",
     "CHAT_MSG_COMBAT_HONOR_GAIN", "PLAYER_DEAD", "UPDATE_BATTLEFIELD_SCORE", "UPDATE_BATTLEFIELD_STATUS",
-    "CHAT_MSG_COMBAT_FACTION_CHANGE", "PLAYER_MONEY", "QUEST_TURNED_IN", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
+    "CHAT_MSG_COMBAT_FACTION_CHANGE", "PLAYER_MONEY", "QUEST_TURNED_IN", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ACCEPTED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
     "MAIL_SHOW", "MAIL_CLOSED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "UPDATE_INVENTORY_DURABILITY",
     "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do
@@ -2347,14 +2359,26 @@ ev:SetScript("OnUpdate", function(_, dt)
     end
 end)
 
+local questItemsOpen, questItemsUntil = false, 0
+local function QuestItemWindow()
+    return questItemsOpen or GetTime() < questItemsUntil
+end
+
 local function OnLoot(msg)
     local link, count = msg:match(LOOT_MULTI)
     if not link then link = msg:match(LOOT_ONE); count = 1 end
+    local quest = false
+    if not link and QuestItemWindow() then
+        link, count = msg:match(PUSH_MULTI)
+        if not link then link = msg:match(PUSH_ONE); count = 1 end
+        quest = link ~= nil
+    end
     if not link or not link:find("|Hitem:") then return end
     count = tonumber(count) or 1
     local itemName, _, quality, _, _, _, _, _, _, _, price = GetInfo(link)
     local value = (price or 0) * count
-    local src, prof = CurrentLootSource()
+    local src, prof
+    if quest then src = SRC_QUEST else src, prof = CurrentLootSource() end
     itemName = itemName or link:match("%[(.-)%]") or link
     Each(function(t)
         t.items = t.items + count
@@ -2498,7 +2522,9 @@ ev:SetScript("OnEvent", function(_, event, ...)
         -- "You loot 1 Gold, 2 Silver" or "Your share of the loot is ...": only your own coin
         local msg = ...
         local coin = CoinFromMessage(msg)
-        if coin > 0 then
+        -- quest reward gold is counted from the turn-in itself, so skip any copy of it here
+        local looted = msg:sub(1, #LOOT_PREFIX) == LOOT_PREFIX or msg:sub(1, #SPLIT_PREFIX) == SPLIT_PREFIX
+        if coin > 0 and (looted or not QuestItemWindow()) then
             local src = (msg:sub(1, #SPLIT_PREFIX) == SPLIT_PREFIX) and SRC_GROUP or CurrentLootSource()
             Each(function(t)
                 t.coin = t.coin + coin
@@ -2552,11 +2578,26 @@ ev:SetScript("OnEvent", function(_, event, ...)
         local _, xp, money = ...
         xp, money = tonumber(xp) or 0, tonumber(money) or 0
         questPending = questPending + money
+        questItemsUntil = GetTime() + 3 -- reward items can land just after the turn-in
         Each(function(t)
             t.quests = t.quests + 1
             t.questXP = t.questXP + xp
             t.questGold = t.questGold + money
+            -- quest XP and gold also count in the XP and Loot value rows, under "Quest rewards"
+            if xp > 0 then AddTo(t.src.xp, SRC_QUEST, xp) end
+            if money > 0 then
+                t.coin = t.coin + money
+                AddTo(t.src.coin, SRC_QUEST, money)
+            end
         end)
+    elseif event == "QUEST_COMPLETE" then
+        questItemsOpen = true -- the reward window: items are handed over when you click Complete
+    elseif event == "QUEST_FINISHED" then
+        if questItemsOpen then questItemsUntil = math.max(questItemsUntil, GetTime() + 2) end
+        questItemsOpen = false
+    elseif event == "QUEST_ACCEPTED" then
+        -- the next quest's starting items ("Torwa's Pouch") aren't rewards
+        questItemsOpen, questItemsUntil = false, 0
     elseif event == "PLAYER_REGEN_DISABLED" then
         combatStart = GetTime()
     elseif event == "PLAYER_REGEN_ENABLED" then

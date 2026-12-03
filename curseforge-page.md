@@ -16,8 +16,8 @@
 |---|---|
 | **Time** | How long the session has run (pause it when you go AFK) |
 | **XP** | XP gained this session, plus XP per hour |
-| **Gold looted** | Money you pick up from mobs and chests, including your share in groups, plus per hour. Vendor sales, auction sales and repairs aren't counted |
-| **Loot (vendor)** | The vendor value of the items you loot, plus how many items. Quest rewards and crafted items aren't counted |
+| **Gold looted** | Money you pick up from mobs and chests, including your share in groups, plus quest reward gold and per hour. Vendor sales, auction sales and repairs aren't counted |
+| **Loot (vendor)** | The vendor value of the items you loot, plus how many items. Quest reward items count; crafted items don't |
 | **Total** | Coin + loot value, plus per hour |
 
 **Title bar buttons** (left to right)
