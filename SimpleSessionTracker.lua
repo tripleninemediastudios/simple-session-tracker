@@ -799,8 +799,17 @@ function spend.BrokerText()
     o.text = (lvl and (Short(PerHourOf(ses, ses.xp)) .. " XP/hr  ") or "") .. Money(PerHourOf(ses, ses.coin + ses.loot), true) .. "/hr"
 end
 
--- AFK pause: pause when you go AFK, start again the moment you're not (checked on the event and every second,
--- so it also resumes after a logout or /reload while AFK)
+-- the pause button and /sst pause: a pause you make yourself stays until you press play
+function spend.TogglePause()
+    local ses = db.session
+    ses.paused = not ses.paused
+    ses.manual = ses.paused or nil
+    ses.afkPaused = nil
+    Render()
+end
+
+-- AFK pause: pause when you go AFK. Any pause you didn't make yourself ends the moment you're not AFK
+-- (checked on the event and every second, so it also restarts after a logout or /reload)
 function spend.AfkCheck()
     local ses = db and db.session
     if not ses then return end
@@ -810,9 +819,9 @@ function spend.AfkCheck()
             print(TAG .. "paused while you're AFK.")
             Render()
         end
-    elseif ses.afkPaused then
+    elseif ses.paused and not ses.manual then
         ses.paused, ses.afkPaused = false, nil
-        print(TAG .. "welcome back: timer running again.")
+        print(TAG .. "welcome back: timer resumed.")
         Render()
     end
 end
@@ -1030,7 +1039,7 @@ local function RowTip(r)
         TipLine("Started", When(s.started))
         if s.ended then TipLine("Ended", When(s.ended)) end
         if IsLive() and db.session.paused then
-            GameTooltip:AddLine(db.session.afkPaused and "Paused while you're AFK: it resumes when you're back."
+            GameTooltip:AddLine(not db.session.manual and "Paused while you're AFK: it resumes where it left off when you're back."
                 or "Paused: press > in the title bar to resume.", 1, 0.4, 0.4, true)
         end
         if s.fights > 0 then TipLine("In combat", string.format("%d%%  |cff999999(%d fights)|r", CombatPct(s), s.fights)) end
@@ -1278,7 +1287,7 @@ Render = function()
     if frame and s and frame:IsShown() then
         local paused = IsLive() and db.session.paused
         -- paused marker: an orange "AFK" when the AFK pause did it, a red II when you paused it yourself
-        local mark = paused and (db.session.afkPaused and " |cffffaa33AFK|r" or " |cffff5555II|r") or ""
+        local mark = paused and (db.session.manual and " |cffff5555II|r" or " |cffffaa33AFK|r") or ""
         local total = s.coin + s.loot
         if titleText then
             local v = db.view
@@ -1599,7 +1608,7 @@ local function ArchiveSession()
     local ses = db.session
     if not ses or ses.elapsed < 60 then return end
     ses.ended = time()
-    ses.paused, ses.afkPaused = nil, nil
+    ses.paused, ses.afkPaused, ses.manual = nil, nil, nil
     table.insert(db.sessions, 1, ses)
     ShiftView("p")
 end
@@ -1692,7 +1701,7 @@ local function BuildFrame()
     TitleButton(title, "X", { "Hide window", "Bring it back with the minimap button or /sst show." }, function() SetShown(false) end, -2)
     TitleButton(title, "R", { "Reset session", "Sets the session's time, XP, coin and loot back to zero. Asks first. Dungeon runs are kept." }, ConfirmReset, -22)
     pauseBtn = TitleButton(title, "II", { "Pause / resume", "Stops the session timer (and a dungeon run's timer) while you're away. XP and loot still count." },
-        function() db.session.paused = not db.session.paused; db.session.afkPaused = nil; Render() end, -42)
+        function() spend.TogglePause() end, -42)
     -- the resume (play) icon: a solid triangle drawn from 1-pixel columns, in the same gold as the "II"
     pauseBtn.play = {}
     for i = 0, 4 do
@@ -3893,7 +3902,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "reset" then
         Reset()
     elseif cmd == "pause" then
-        db.session.paused = not db.session.paused
+        spend.TogglePause()
     elseif cmd == "lock" then
         SetLocked(not db.locked)
         print(TAG .. (db.locked and "locked." or "unlocked: drag the window to move it."))

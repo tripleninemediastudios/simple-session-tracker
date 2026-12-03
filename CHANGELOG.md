@@ -16,7 +16,7 @@
 - Graph toolbar is one clean row: stat, Compare, time range (This session, last 7 to 90, all time, by day/week/month), character and Options (per hour, running total, average and goal lines, split, line or bars)
 - Graph: axis numbers in whole units (5s, 1g 50s), and days you didn't play are gaps instead of zeros
 - The graph and settings windows can overlap either way: the one you click or open last is on top
-- Pause while AFK now always starts the timer again when you're back, even after logging out or a /reload while AFK, and the Time row shows an orange AFK while it's paused that way
+- The timer resumes by itself whenever you're not AFK (even after logging out or a /reload), unless you paused it yourself with the pause button or /sst pause. The Time row shows an orange AFK while it's paused for being AFK
 
 ## 1.2.0
 
