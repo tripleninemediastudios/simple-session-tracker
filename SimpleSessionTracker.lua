@@ -2329,7 +2329,8 @@ for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "
     "CHAT_MSG_COMBAT_HONOR_GAIN", "PLAYER_DEAD", "COMBAT_LOG_EVENT_UNFILTERED", "UPDATE_BATTLEFIELD_STATUS",
     "CHAT_MSG_COMBAT_FACTION_CHANGE", "PLAYER_MONEY", "QUEST_TURNED_IN", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
-    "MAIL_SHOW", "MAIL_CLOSED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "UPDATE_INVENTORY_DURABILITY" }) do
+    "MAIL_SHOW", "MAIL_CLOSED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "UPDATE_INVENTORY_DURABILITY",
+    "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do
     ev:RegisterEvent(e)
 end
 
@@ -2388,7 +2389,32 @@ local function OnLoot(msg)
     end)
 end
 
+-- diagnostics: when the game blocks something and blames this addon, keep a note of what and when
+local recentEvents = {}
 ev:SetScript("OnEvent", function(_, event, ...)
+    if event ~= "COMBAT_LOG_EVENT_UNFILTERED" then
+        table.insert(recentEvents, 1, date("%H:%M:%S") .. " " .. event)
+        recentEvents[13] = nil
+    end
+    if event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
+        local who, what = ...
+        if db and who == "SimpleSessionTracker" then
+            db.blocked = db.blocked or {}
+            local open = {}
+            if frame and frame:IsShown() then open[#open + 1] = "main" end
+            if options and options:IsShown() then open[#open + 1] = "settings" end
+            if menu and menu:IsShown() then open[#open + 1] = "runs menu" end
+            if srcFrame and srcFrame:IsShown() then open[#open + 1] = "sources" end
+            if graphFrame and graphFrame:IsShown() then open[#open + 1] = "graph" end
+            table.insert(db.blocked, 1, {
+                when = date("%Y-%m-%d %H:%M:%S"), event = event, func = tostring(what),
+                combat = InCombatLockdown() and true or false, open = table.concat(open, ", "),
+                recent = { unpack(recentEvents) }, stack = debugstack and debugstack(2, 12, 0) or nil,
+            })
+            for i = #db.blocked, 11, -1 do db.blocked[i] = nil end
+        end
+        return
+    end
     if event == "PLAYER_LOGIN" then
         SimpleSessionTrackerDB = SimpleSessionTrackerDB or {}
         db = SimpleSessionTrackerDB
