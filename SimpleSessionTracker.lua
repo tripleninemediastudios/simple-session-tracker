@@ -287,6 +287,22 @@ local function Reset()
     NewSession(); Render(); print(TAG .. "session reset.")
 end
 
+-- Buttons ask first; typing /sst reset resets straight away.
+StaticPopupDialogs["SIMPLESESSIONTRACKER_RESET"] = {
+    text = "Reset your session?\nTime, XP, coin and loot go back to zero.",
+    button1 = YES or "Yes",
+    button2 = NO or "No",
+    OnAccept = function() Reset() end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+    preferredIndex = 3,
+}
+
+local function ConfirmReset()
+    StaticPopup_Show("SIMPLESESSIONTRACKER_RESET")
+end
+
 local function BuildFrame()
     frame = CreateFrame("Frame", "SimpleSessionTrackerFrame", UIParent)
     frame:SetWidth(WIDTH)
@@ -313,7 +329,7 @@ local function BuildFrame()
     title:SetScript("OnDragStop", function() SavePos(frame) end)
 
     TitleButton(title, "x", "Hide  (minimap button or /sst show brings it back)", function() SetShown(false) end, -2)
-    TitleButton(title, "R", "Reset session", Reset, -22)
+    TitleButton(title, "R", "Reset session", ConfirmReset, -22)
     pauseBtn = TitleButton(title, "II", "Pause / resume timer", function() db.session.paused = not db.session.paused; Render() end, -42)
     TitleButton(title, nil, "Settings", function() ToggleOptions() end, -62, "Interface\\Buttons\\UI-OptionsButton")
     lockBtn = TitleButton(title, nil, "Lock / unlock window position", function() SetLocked(not db.locked) end, -82)
@@ -388,7 +404,7 @@ local function BuildMinimapButton()
         if button == "RightButton" then
             ToggleOptions()
         elseif IsShiftKeyDown() then
-            Reset()
+            ConfirmReset()
         else
             SetShown(not frame:IsShown())
         end
@@ -514,7 +530,7 @@ local function BuildOptions()
     local reset = CreateFrame("Button", nil, o, "UIPanelButtonTemplate")
     reset:SetSize(120, 22); reset:SetPoint("TOPLEFT", 14, y)
     reset:SetText("Reset session")
-    reset:SetScript("OnClick", Reset)
+    reset:SetScript("OnClick", ConfirmReset)
     local show = CreateFrame("Button", nil, o, "UIPanelButtonTemplate")
     show:SetSize(110, 22); show:SetPoint("LEFT", reset, "RIGHT", 8, 0)
     show:SetText("Show window")
