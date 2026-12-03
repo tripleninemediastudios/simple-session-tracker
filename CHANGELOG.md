@@ -21,6 +21,7 @@
 - All history is kept (runs, past sessions, days); the title list shows 15 at a time with older/newer links
 - Settings window is now two columns: rows and window on the left, tracking, PvP and reputation on the right
 - Fixed: hiding the window stopped the timer
+- Fixed: "blocked from an action only available to the Blizzard UI" (the addon no longer adds its windows to the game's Esc list, which tainted Esc / clear target). Close buttons are now a small X matching the other title buttons
 
 ## 1.0.0
 

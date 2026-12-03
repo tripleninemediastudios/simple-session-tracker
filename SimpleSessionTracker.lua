@@ -944,7 +944,7 @@ end
 
 local function SetShown(show)
     db.hidden = not show
-    if show then frame:Show(); Render() else frame:Hide() end
+    if show then frame:Show(); Render() else frame:Hide(); if menu then menu:Hide() end end
 end
 
 -- keep the old session in the history list (if it ran at least a minute)
@@ -1011,7 +1011,7 @@ local function BuildFrame()
     tbg:SetAllPoints(); tbg:SetColorTexture(0.12, 0.12, 0.14, 0.95)
     Draggable(title, frame)
 
-    TitleButton(title, "x", { "Hide window", "Bring it back with the minimap button or /sst show." }, function() SetShown(false) end, -2)
+    TitleButton(title, "X", { "Hide window", "Bring it back with the minimap button or /sst show." }, function() SetShown(false) end, -2)
     TitleButton(title, "R", { "Reset session", "Sets the session's time, XP, coin and loot back to zero. Asks first. Dungeon runs are kept." }, ConfirmReset, -22)
     pauseBtn = TitleButton(title, "II", { "Pause / resume", "Stops the session timer (and a dungeon run's timer) while you're away. XP and loot still count." },
         function() db.session.paused = not db.session.paused; db.session.afkPaused = nil; Render() end, -42)
@@ -1150,7 +1150,6 @@ local function BuildMenu()
     menu:EnableMouse(true)
     local mbg = menu:CreateTexture(nil, "BACKGROUND")
     mbg:SetAllPoints(); mbg:SetColorTexture(0.06, 0.06, 0.07, 0.97)
-    if UISpecialFrames then table.insert(UISpecialFrames, "SimpleSessionTrackerRuns") end -- Esc closes it
     menu:Hide()
 end
 
@@ -1318,7 +1317,7 @@ local function BuildSources()
     end)
     title:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-    TitleButton(title, "x", { "Hide sources", "Turn it back on in settings or with /sst sources." }, function() SetSourcesShown(false) end, -2)
+    TitleButton(title, "X", { "Hide sources", "Turn it back on in settings or with /sst sources." }, function() SetSourcesShown(false) end, -2)
     f.goldBtn = TitleButton(title, "G", { "Gold sources", "Coin looted plus the vendor value of items, by mob or source." },
         function() db.sources.mode = "gold"; RenderSources() end, -22)
     f.xpBtn = TitleButton(title, "XP", { "XP sources", "XP by the mob you killed. Quests and exploring are grouped together." },
@@ -1473,7 +1472,6 @@ local function BuildGraph()
     f:SetClampedToScreen(true)
     f:SetMovable(true)
     Draggable(f, f)
-    if UISpecialFrames then table.insert(UISpecialFrames, "SimpleSessionTrackerDaily") end -- Esc closes it
     f:SetScript("OnHide", function() db.graph.show = false end)
     f.bg = f:CreateTexture(nil, "BACKGROUND")
     f.bg:SetAllPoints(); f.bg:SetColorTexture(0.05, 0.05, 0.06, math.max(db.alpha, 0.6))
@@ -1486,7 +1484,7 @@ local function BuildGraph()
     f.title = title:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     f.title:SetPoint("LEFT", 6, 0)
 
-    TitleButton(title, "x", { "Close", "Open it again from the title list, settings, or /sst days." }, function() SetGraphShown(false) end, -2)
+    TitleButton(title, "X", { "Close", "Open it again from the title list, settings, or /sst days." }, function() SetGraphShown(false) end, -2)
     f.rateBtn = TitleButton(title, "/h", { "Per hour", "Show XP and gold per hour played that day instead of the day's total." },
         function() db.graph.perHour = not db.graph.perHour; RenderGraph() end, -22)
     f.btns = {}
@@ -1733,7 +1731,6 @@ local function BuildOptions()
     o:SetScript("OnDragStart", o.StartMoving)
     o:SetScript("OnDragStop", o.StopMovingOrSizing)
     o:Hide()
-    if UISpecialFrames then table.insert(UISpecialFrames, "SimpleSessionTrackerOptions") end -- Esc closes it
 
     local obg = o:CreateTexture(nil, "BACKGROUND")
     obg:SetAllPoints(); obg:SetColorTexture(0.06, 0.06, 0.07, 0.95)
@@ -1742,8 +1739,11 @@ local function BuildOptions()
     head:SetColorTexture(0.12, 0.12, 0.14, 1)
     local title = o:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("TOPLEFT", 10, -7); title:SetText(ADDON_TITLE .. " settings")
-    local close = CreateFrame("Button", nil, o, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", 2, 2)
+    -- a flat X like the other windows' buttons (not added to Blizzard's Esc list: that taints the game's Esc handling)
+    local headBar = CreateFrame("Frame", nil, o)
+    headBar:SetPoint("TOPLEFT"); headBar:SetPoint("TOPRIGHT"); headBar:SetHeight(26)
+    TitleButton(headBar, "X", { "Close settings", "Open them again with the gear button, a right-click on the minimap button, or /sst options." },
+        function() o:Hide() end, -4)
 
     local y, x = -36, 14
     local function Section(text)
