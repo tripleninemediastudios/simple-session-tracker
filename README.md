@@ -13,7 +13,7 @@ Title bar: padlock (lock), gear (settings), pause, reset, hide. Minimap button: 
 Read-only: it listens to game events and draws text. No automation, no libraries.
 
 ## Install
-Download from CurseForge, or copy `SimpleSessionTracker.toc` and `SimpleSessionTracker.lua` into `World of Warcraft\_forever_\Interface\AddOns\SimpleSessionTracker\`, then restart the game.
+Download from CurseForge, or copy `SimpleSessionTracker.toc`, `SimpleSessionTracker.lua` and `icon.tga` into `World of Warcraft\_forever_\Interface\AddOns\SimpleSessionTracker\`, then restart the game.
 
 ## Development
 - Work on a feature branch (for example `feature/tweaks`). Every push builds a test zip (Actions, "Test build"), and nothing is uploaded.

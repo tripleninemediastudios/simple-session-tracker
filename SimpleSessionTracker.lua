@@ -270,67 +270,7 @@ local function SetShown(show)
     if show then frame:Show() else frame:Hide() end
 end
 
-------------------------------------------------------------------------
--- demo mode: sample numbers and layouts for screenshots. Your real session keeps
--- counting underneath and your settings come back with /sst demo off.
-------------------------------------------------------------------------
-local ALL_ROWS = { time = true, xp = true, coin = true, loot = true, total = true }
-local DEMOS = {
-    { -- leveling, every row, per-hour rates
-        s = { elapsed = 2832, xp = 68450, coin = 41862, loot = 70340, items = 126 },
-        view = { rows = ALL_ROWS, perHour = true, scale = 1, alpha = 0.75 },
-    },
-    { -- longer session, bigger window, no rates, no total
-        s = { elapsed = 5525, xp = 131900, coin = 87410, loot = 135188, items = 241 },
-        view = { rows = { time = true, xp = true, coin = true, loot = true, total = false }, perHour = false, scale = 1.15, alpha = 0.9 },
-    },
-    { -- max level gold farming: no XP row, see-through background
-        s = { elapsed = 7540, xp = 0, coin = 214037, loot = 341260, items = 388 },
-        view = { rows = { time = true, xp = false, coin = true, loot = true, total = true }, perHour = true, scale = 1, alpha = 0.45 },
-    },
-    { -- a fresh session right after reset
-        s = { elapsed = 0, xp = 0, coin = 0, loot = 0, items = 0 },
-        view = { rows = ALL_ROWS, perHour = true, scale = 1, alpha = 0.75 },
-    },
-}
-
-local function CopyTable(t)
-    local c = {}
-    for k, v in pairs(t) do c[k] = v end
-    return c
-end
-
-local function RefreshOptions()
-    -- the settings window reads its values when shown, so re-show it after a demo changes them
-    if options and options:IsShown() then options:Hide(); options:Show() end
-end
-
-local function DemoOff()
-    local saved = db.demoSaved
-    if saved then
-        db.rows, db.perHour, db.scale, db.alpha = saved.rows, saved.perHour, saved.scale, saved.alpha
-        db.demoSaved = nil
-    end
-    s = db.session
-    Layout()
-    RefreshOptions()
-end
-
-local function Demo(n)
-    local d = DEMOS[n]
-    if not d then DemoOff(); print(TAG .. "demo off: your real session and settings are back."); return end
-    if not db.demoSaved then
-        db.demoSaved = { rows = CopyTable(db.rows), perHour = db.perHour, scale = db.scale, alpha = db.alpha }
-    end
-    s = CopyTable(d.s); s.paused = false; s.demo = true
-    db.rows, db.perHour, db.scale, db.alpha = CopyTable(d.view.rows), d.view.perHour, d.view.scale, d.view.alpha
-    Layout()
-    RefreshOptions()
-    print(TAG .. "demo " .. n .. " (sample numbers). /sst demo off to go back.")
-end
-
 local function Reset()
-    if s and s.demo then DemoOff() end
     NewSession(); Render(); print(TAG .. "session reset.")
 end
 
@@ -402,7 +342,7 @@ local function BuildFrame()
 
     local acc = 0
     frame:SetScript("OnUpdate", function(_, dt)
-        local real = db.session -- the real session keeps time even while a demo is showing
+        local real = db.session
         if real and not real.paused then real.elapsed = real.elapsed + dt end
         acc = acc + dt
         if acc >= 1 then acc = 0; Render() end
@@ -606,7 +546,7 @@ ev:SetScript("OnEvent", function(_, event, msg)
         SimpleSessionTrackerDB = SimpleSessionTrackerDB or {}
         db = SimpleSessionTrackerDB
         ApplyDefaults(db, DEFAULTS)
-        if db.demoSaved then -- reloaded while a demo was showing: put the real settings back
+        if db.demoSaved then -- settings left over from a pre-release test build
             local d = db.demoSaved
             db.rows, db.perHour, db.scale, db.alpha = d.rows, d.perHour, d.scale, d.alpha
             db.demoSaved = nil
@@ -624,7 +564,7 @@ ev:SetScript("OnEvent", function(_, event, msg)
         print(TAG .. "loaded. " .. (db.hidden and "Window hidden: click the minimap button or type /sst show." or "/sst for commands."))
         return
     end
-    local t = db and db.session -- always count into the real session, even during a demo
+    local t = db and db.session
     if not t then return end
 
     if event == "PLAYER_LOGOUT" then
@@ -659,8 +599,6 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         Reset()
     elseif cmd == "pause" then
         db.session.paused = not db.session.paused
-    elseif cmd == "demo" then
-        Demo(tonumber(arg))
     elseif cmd == "lock" then
         SetLocked(not db.locked)
         print(TAG .. (db.locked and "locked." or "unlocked: drag the window to move it."))
@@ -676,7 +614,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "scale" and tonumber(arg) then
         db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
     else
-        print(TAG .. "/sst reset | pause | lock | hide | show | options | minimap | scale <0.5-2> | demo <1-4|off>")
+        print(TAG .. "/sst reset | pause | lock | hide | show | options | minimap | scale <0.5-2>")
     end
     Render()
 end
