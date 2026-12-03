@@ -39,6 +39,7 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 - **Battlegrounds:** each battleground or arena is saved like a run, with win or loss.
 - **History:** pressing reset keeps the old session. Click the window title to switch between the current session, past sessions, dungeon runs and single days. Everything is kept.
 - **Graph:** a resizable window with numbers and gridlines. Days, weeks or months over the last 7, 14, 30 or 90, or all time, for this character, another one or all of them (split into one line per character if you like). Pick from 16 stats, including XP, gold, net gold, income, expenses, auction house, time, kills, quests, deaths, levels and honor. Show it as a line or as bars, per hour or as a running total, with average and goal lines. Compare with the previous period or a second stat. Switch to **This session** to see the current session minute by minute. Hover anywhere for that point, click a day to open it in the main window.
+- **Flight timer:** a small countdown bar while you're on a flight path. Each route is learned the first time you fly it.
 - **Lifetime totals (optional):** a running total for this character and one for your whole account that never resets. You're asked once; change it any time in settings.
 - **Weekly summary:** the first time you log in on a new week, a one-line recap of last week in your chat (only you see it).
 - **Sources window:** Details-style bars showing which mobs give you the most XP or gold.

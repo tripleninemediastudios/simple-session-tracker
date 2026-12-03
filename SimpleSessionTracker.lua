@@ -37,6 +37,7 @@ local DEFAULTS = {
     view = "session",
     afkPause = true,
     showETA = true,
+    flightTimer = true,
     collapsed = false,
     sources = { show = false, mode = "xp" },
     days = {},
@@ -604,6 +605,7 @@ function spend.Install()
     -- (each also feeds the Auction house row: deposits, buys and cancels per item)
     local ah = spend.ah
     -- remember the item put in the auction slot (the slot can be empty again by the time the post goes through)
+    spend.Hook("TakeTaxiNode", function(index) spend.FlightTaken(index) end)
     spend.Hook("ClickAuctionSellItemButton", function()
         local name = GetAuctionSellItemInfo and GetAuctionSellItemInfo()
         if name then ah.sellName = name end
@@ -1785,7 +1787,7 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -3549,6 +3551,10 @@ local function BuildOptions()
         "Adds rates like 87.0k/hr next to XP, gold and net gold.")
     Box("Show time to level", function() return db.showETA end, function(v) db.showETA = v; Render() end,
         "Adds \"lvl 42m\" to the XP row: how long to your next level at your current XP per hour.")
+    Box("Flight timer", function() return db.flightTimer end, function(v)
+        db.flightTimer = v
+        if not v and spend.flightBar then spend.flightBar:Hide() end
+    end, "While you're on a flight path, a small bar shows the time left. Each route is learned the first time you fly it (for all your characters). Drag the bar to move it.")
     lockCheck = Box("Lock window position", function() return db.locked end, SetLocked,
         "Stops the windows being dragged by accident. Same as the padlock in the title bar.")
     Box("Show minimap button", function() return db.minimap.show end, function(v)
@@ -3671,6 +3677,107 @@ end
 -- The clock runs here rather than on the window, so it keeps counting while the window is hidden.
 local acc, syncAcc, bgKB = 0, 0, nil
 local activity = "other"
+-- Flight timer: each flight path's length is learned the first time you fly it (saved for the whole account),
+-- then later flights on that route show a countdown bar.
+spend.flight = {}
+function spend.FlightName(i)
+    local n = TaxiNodeName and TaxiNodeName(i)
+    return n and (n:match("^([^,]+)") or n)
+end
+
+function spend.FlightTaken(index)
+    local from
+    for i = 1, (NumTaxiNodes and NumTaxiNodes() or 0) do
+        if TaxiNodeGetType(i) == "CURRENT" then from = spend.FlightName(i) end
+    end
+    local to = spend.FlightName(index)
+    if from and to then spend.flight.pending = { from = from, to = to, at = GetTime() } end
+end
+
+function spend.FlightBar()
+    local b = spend.flightBar
+    if b then return b end
+    b = CreateFrame("Frame", "SimpleSessionTrackerFlight", UIParent)
+    spend.flightBar = b
+    b:SetSize(220, 30)
+    b:SetFrameStrata("MEDIUM")
+    b:SetClampedToScreen(true)
+    b:SetMovable(true)
+    b:EnableMouse(true)
+    b:RegisterForDrag("LeftButton")
+    b:SetScript("OnDragStart", function(self) if not db.locked then self:StartMoving() end end)
+    b:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); db.flightPos = SnapWindow(self) end)
+    local p = db.flightPos
+    if p then b:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else b:SetPoint("TOP", UIParent, "TOP", 0, -150) end
+    local bg = b:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.05, 0.06, 0.8)
+    b.fill = b:CreateTexture(nil, "ARTWORK")
+    b.fill:SetPoint("BOTTOMLEFT", 2, 2); b.fill:SetHeight(4)
+    b.fill:SetColorTexture(0.30, 0.65, 1.00, 0.9)
+    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    b.text:SetPoint("TOPLEFT", 6, -4); b.text:SetPoint("TOPRIGHT", -46, -4); b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
+    b.time = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    b.time:SetPoint("TOPRIGHT", -6, -4)
+    b:SetScript("OnUpdate", function(self)
+        local f = spend.flight.cur
+        if not f then self:Hide(); return end
+        local t = GetTime() - f.start
+        local full = self:GetWidth() - 4
+        if f.len then
+            local left = math.max(0, f.len - t)
+            self.time:SetText(string.format("%d:%02d", math.floor(left / 60), math.floor(left % 60)))
+            self.fill:SetWidth(math.max(1, full * math.min(1, t / f.len)))
+        else
+            self.time:SetText("|cff999999" .. string.format("%d:%02d", math.floor(t / 60), math.floor(t % 60)) .. "|r")
+            self.fill:SetWidth(1)
+        end
+    end)
+    b:SetScript("OnEnter", function(self)
+        local f = spend.flight.cur
+        if not f then return end
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        TipTitle("Flight: " .. f.from .. " to " .. f.to, f.len and ("This route takes about " .. Dur(f.len) .. ". Drag to move the bar.")
+            or "First time on this route: it's being timed now, so next time you'll see a countdown. Drag to move the bar.")
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return b
+end
+
+-- once a second: notice take-off and landing
+function spend.FlightTick()
+    local fl = spend.flight
+    local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
+    if onTaxi and not fl.cur then
+        local p = fl.pending
+        fl.pending = nil
+        if p and GetTime() - p.at < 15 then
+            local acct = SimpleSessionTrackerAccountDB
+            acct.flights = acct.flights or {}
+            fl.cur = { from = p.from, to = p.to, start = p.at, len = acct.flights[p.from .. " > " .. p.to] }
+            -- the clock starts when you click the destination; take-off follows within a second or two
+            if db.flightTimer then
+                local b = spend.FlightBar()
+                b.text:SetText((fl.cur.len and "" or "|cff999999(timing)|r ") .. fl.cur.to)
+                b:Show()
+            end
+        else
+            fl.cur = { unknown = true, start = GetTime() }
+        end
+    elseif not onTaxi and fl.cur then
+        local f = fl.cur
+        fl.cur = nil
+        if spend.flightBar then spend.flightBar:Hide() end
+        if not f.unknown then
+            local t = GetTime() - f.start
+            -- save it if the flight looks complete (not cut short by a disconnect): within 25% of the known time
+            if t > 10 and (not f.len or math.abs(t - f.len) < f.len * 0.25) then
+                SimpleSessionTrackerAccountDB.flights[f.from .. " > " .. f.to] = math.floor(t + 0.5)
+            end
+        end
+    end
+end
+
 local function AddTime(seg, dt)
     seg.elapsed = seg.elapsed + dt
     if activity ~= "combat" then -- combat time comes from the combat events
@@ -3696,6 +3803,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         if run and run.outsideSince and time() - run.outsideSince > RUN_GRACE then FinishRun() end
         if ses and not ses.paused then spend.Sample(ses) end -- one timeline point a minute for the session graph
         spend.AfkCheck()
+        spend.FlightTick()
         spend.ZoneTick(1)
         spend.BrokerText()
         syncAcc = syncAcc + 1
