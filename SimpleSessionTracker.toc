@@ -4,5 +4,6 @@
 ## Version: @project-version@
 ## IconTexture: Interface\AddOns\SimpleSessionTracker\icon
 ## SavedVariablesPerCharacter: SimpleSessionTrackerDB
+## X-Curse-Project-ID: 1847897
 
 SimpleSessionTracker.lua
