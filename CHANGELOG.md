@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+- Turning off "Pause while AFK" while the timer is paused for being AFK resumes it right away
+
 ## 1.3.0
 
 - Graph window rebuilt: resize it from the bottom-right corner (size is remembered), numbers down the side with light gridlines

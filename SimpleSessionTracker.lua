@@ -3435,7 +3435,11 @@ local function BuildOptions()
         db.recordPvP = v
         if v then CheckZone() elseif db.run and db.run.pvp then FinishRun() end
     end, "Track each battleground or arena on its own (honor, kills, deaths, win or loss) while the session and the day keep counting too.")
-    Box("Pause while AFK", function() return db.afkPause end, function(v) db.afkPause = v end,
+    Box("Pause while AFK", function() return db.afkPause end, function(v)
+        db.afkPause = v
+        local ses = db.session
+        if not v and ses.paused and not ses.manual then ses.paused, ses.afkPaused = false, nil; Render() end -- off: resume now
+    end,
         "Pauses the timer when you go AFK and starts it again when you're back, so your per-hour rates stay honest.")
     Box("Reset session on login", function() return db.resetOnLogin end, function(v) db.resetOnLogin = v end,
         "Start a fresh session each time you log in to this character (the old one is kept in the history). A /reload never resets it.")
