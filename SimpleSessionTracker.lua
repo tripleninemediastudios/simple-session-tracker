@@ -338,11 +338,12 @@ local function BuffAt(i)
     if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
         -- this client hides auras from addons at times (in combat): treat that as "can't see", never an error
         local ok, a = pcall(C_UnitAuras.GetBuffDataByIndex, "player", i)
-        if ok and a then
-            if issecretvalue and issecretvalue(a.name) then return nil end
+        if not ok then return false end -- hidden: skip it
+        if a then
+            if issecretvalue and issecretvalue(a.name) then return false end
             return a.name, a.spellId, a.applications, a.duration, a.expirationTime
         end
-        return nil
+        return nil -- end of the list
     end
     if UnitBuff then
         local name, _, count, _, dur, expires, _, _, _, id = UnitBuff("player", i)
@@ -350,43 +351,60 @@ local function BuffAt(i)
     end
 end
 
--- eating or drinking: the game's "Food", "Drink" and mage "Refreshment" buffs (and anything named like them)
-local foodNames
-local function Eating()
+-- What your buffs say, read in one pass and only after they change (UNIT_AURA marks the list dirty),
+-- never in combat (this client hides auras from addons then). Between changes the saved answer is used.
+--   food: eating or drinking (the game's "Food", "Drink" and mage "Refreshment" buffs, and anything named like them)
+--   resting: in a WoW Forever sleeping bag ("Resting"); fire: at a campfire ("Welcoming Campfire")
+--   wrStacks / wrExp: the sleeping bag's Well-Rested stacks and when they run out
+-- (one table rather than several locals: the main chunk is close to Lua's 200-local limit)
+local aura = { state = {}, dirty = true, WELL_RESTED_ID = 429959 }
+function aura.Scan()
+    local foodNames = aura.foodNames
     if not foodNames then
         foodNames = { "food", "drink", "refreshment" }
         for _, id in ipairs({ 433, 430 }) do
             local n = SpellName(id)
             if n then foodNames[#foodNames + 1] = n:lower() end
         end
+        aura.foodNames = foodNames
     end
+    local st = {}
     for i = 1, 40 do
-        local name = BuffAt(i)
-        if not name then return false end
-        name = name:lower()
-        for _, f in ipairs(foodNames) do
-            if name == f or name:find(f, 1, true) then return true end
+        local name, id, count, dur, expires = BuffAt(i)
+        if name == nil then break end
+        if name then
+            local n = name:lower()
+            for _, f in ipairs(foodNames) do
+                if n == f or n:find(f, 1, true) then st.food = true end
+            end
+            if n == "resting" then st.resting, st.restDur, st.restExp = true, dur, expires end
+            if n:find("campfire") then st.fire = true end
+            -- a Legacy perk shares the Well-Rested name; the sleeping bag's buff is the one on a timer
+            if id == aura.WELL_RESTED_ID or ((n == "well-rested" or n == "well rested") and dur and dur > 0) then
+                st.wrStacks, st.wrExp = math.max(1, count or 1), expires
+            end
         end
     end
-    return false
+    return st
+end
+function aura.Get()
+    if aura.dirty and not (UnitAffectingCombat("player") or (InCombatLockdown and InCombatLockdown())) then
+        aura.dirty = false
+        local ok, st = pcall(aura.Scan)
+        if ok then aura.state = st else aura.dirty = true end
+    end
+    return aura.state
 end
 
 local function Activity()
     if UnitIsDeadOrGhost("player") then return "dead" end
     if UnitOnTaxi and UnitOnTaxi("player") then return "flight" end
     if UnitAffectingCombat("player") then return "combat" end
-    if Eating() then return "food" end
+    local b = aura.Get()
+    if b.food then return "food" end
     if IsMounted and IsMounted() then return "mount" end
-    -- WoW Forever camping: the sleeping bag gives a "Resting" buff, the campfire "Welcoming Campfire"
-    local fire
-    for i = 1, 40 do
-        local name = BuffAt(i)
-        if not name then break end
-        local n = name:lower()
-        if n == "resting" then return "sleep" end
-        if n:find("campfire") then fire = true end
-    end
-    if fire then return "camp" end
+    if b.resting then return "sleep" end
+    if b.fire then return "camp" end
     if IsResting and IsResting() then return "town" end
     return "other"
 end
@@ -3852,7 +3870,7 @@ for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "
     "CHAT_MSG_COMBAT_FACTION_CHANGE", "PLAYER_MONEY", "QUEST_TURNED_IN", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ACCEPTED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
     "MAIL_SHOW", "MAIL_CLOSED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "UPDATE_INVENTORY_DURABILITY",
-    "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do
+    "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "UNIT_AURA" }) do
     pcall(ev.RegisterEvent, ev, e) -- some events only exist on some clients (CRAFT_SHOW is gone on newer ones)
 end
 
@@ -4018,29 +4036,9 @@ end
 -- adds a stack of Well-Rested (1% XP each, 3 max, lasts 2 hours). From nothing that takes 3 minutes; if you
 -- already have Well-Rested, 1 minute refreshes all 3 stacks. Getting up early just ends the timer.
 spend.camp = {}
-local WELL_RESTED_ID = 429959
-local function WellRested()
-    for i = 1, 40 do
-        local name, id, count, dur, expires = BuffAt(i)
-        if not name then return nil end
-        local n = name:lower()
-        -- a Legacy perk shares the name; the sleeping bag's buff is the one on a timer
-        if id == WELL_RESTED_ID or ((n == "well-rested" or n == "well rested") and dur and dur > 0) then
-            return math.max(1, count or 1), expires
-        end
-    end
-end
-local function RestingAura()
-    for i = 1, 40 do
-        local name, _, _, dur, expires = BuffAt(i)
-        if not name then return nil end
-        if name:lower() == "resting" then return true, dur, expires end
-    end
-end
 
 function spend.CampTick()
-    -- buffs can't be read in combat on this client, and you can't be sleeping then anyway
-    if UnitAffectingCombat("player") or (InCombatLockdown and InCombatLockdown()) then return end
+    -- the buff list is only re-read when it changes (see aura.Get); this just runs the clock
     if not pcall(spend.CampCheck) then
         spend.camp.cur = nil
         if spend.campBar then spend.campBar:Hide() end
@@ -4048,8 +4046,9 @@ function spend.CampTick()
 end
 function spend.CampCheck()
     local c = spend.camp
-    local on, dur, expires = RestingAura()
-    local stacks, wrExp = WellRested()
+    local b = aura.Get()
+    local on, dur, expires = b.resting, b.restDur, b.restExp
+    local stacks, wrExp = b.wrStacks, b.wrExp
     if on and not c.cur then
         local now = GetTime()
         c.cur = { start = now, len = stacks and 60 or 180, refresh = stacks ~= nil, wrExp = wrExp, stacks = stacks or 0 }
@@ -4264,6 +4263,12 @@ end
 -- diagnostics: when the game blocks something and blames this addon, keep a note of what and when
 local recentEvents = {}
 ev:SetScript("OnEvent", function(_, event, ...)
+    if event == "UNIT_AURA" then
+        -- fires a lot (often in combat): only note that your buffs changed, they're read later
+        if ... == "player" then aura.dirty = true end
+        return
+    end
+    if event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_ENTERING_WORLD" then aura.dirty = true end
     if event ~= "UPDATE_BATTLEFIELD_SCORE" then
         table.insert(recentEvents, 1, date("%H:%M:%S") .. " " .. event)
         recentEvents[13] = nil
