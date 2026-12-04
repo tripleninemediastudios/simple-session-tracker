@@ -7,7 +7,7 @@ local ADDON_TITLE = "Simple Session Tracker"
 local TAG = "|cff4da6ffSimple Session Tracker|r "
 local ROW_H, WIDTH, TITLE_H = 18, 250, 20
 local PAGE = 15               -- runs / sessions listed at a time (all are kept)
-local SUB_ROWS = 30           -- most source lines under a clicked row; the window's height picks how many show (scroll for more)
+local SUB_ROWS = 30           -- most lines under a clicked row (the "Lines under an opened row" setting; scroll for more)
 local SUB_MAX = 100           -- most lines kept in that list
 local SUB_H = 14
 local RUN_GRACE = 600         -- seconds a run stays open after leaving it dead (corpse run)
@@ -867,6 +867,7 @@ function spend.CraftDone(spellID)
         t.crafts = t.crafts or {}
         local e = t.crafts[prof]
         if not e then e = { t = 0, n = 0, items = {} }; t.crafts[prof] = e end
+        if e.cost == nil and e.n > 0 then e.unpriced = e.n end -- made before prices were tracked
         e.n = e.n + 1
         e.items[name] = (e.items[name] or 0) + 1
         e.cost, e.val, e.vend = (e.cost or 0) + cost, (e.val or 0) + val, (e.vend or 0) + vend
@@ -1259,6 +1260,7 @@ function spend.ProfText(seg)
     local parts = {}
     if gathered > 0 then parts[#parts + 1] = gathered .. " gathered" end
     if made > 0 then parts[#parts + 1] = made .. " made" end
+    if #parts == 0 then return SignedMoney(worth, true) end
     return SignedMoney(worth, true) .. "  |cff999999(" .. table.concat(parts, ", ") .. ")|r"
 end
 function spend.ProfList(seg)
@@ -1272,9 +1274,12 @@ function spend.ProfList(seg)
             out[#out + 1] = { name = sign .. d.prof .. "  |cff999999x" .. g.n .. "|r", v = math.abs(d.v), header = key,
                 vtext = Money(d.v, true) .. (g.ah and "  |cff999999AH|r" or "") }
             if open[key] then
-                for i, it in ipairs(GatherItems(seg, d.prof)) do
+                local items = GatherItems(seg, d.prof)
+                local top = items[1] and items[1].v or 1
+                for i, it in ipairs(items) do
                     if i > SUB_MAX then break end
-                    out[#out + 1] = { name = "     " .. it.name, v = it.v, vtext = "x" .. it.v, child = true }
+                    -- bars scaled to the profession's own bar: counts and copper don't share a scale
+                    out[#out + 1] = { name = "     " .. it.name, v = math.abs(d.v) * it.v / math.max(1, top), vtext = "x" .. it.v, child = true }
                 end
             end
         else
@@ -1284,6 +1289,9 @@ function spend.ProfList(seg)
                 vtext = (e.val or e.cost) and SignedMoney(d.v, true) or "|cff999999" .. e.n .. " made|r" }
             if open[key] then
                 local function Line(label, text) out[#out + 1] = { name = "     |cffbbbbbb" .. label .. "|r", v = 0, vtext = text, child = true } end
+                if e.unpriced or not e.cost then
+                    Line("Made before prices were tracked", "|cff999999" .. (e.unpriced or e.n) .. " (not in the profit)|r")
+                end
                 Line("Mats used", "|cffff6666-|r" .. Money(e.cost or 0, true))
                 Line("What you made" .. (e.ah and " (AH)" or " (vendor)"), Money(e.val or 0, true))
                 if e.ah then Line("Vendor value", Money(e.vend or 0, true)) end
@@ -1291,8 +1299,9 @@ function spend.ProfList(seg)
                 local items = {}
                 for name, c in pairs(e.items or {}) do items[#items + 1] = { name = name, c = c } end
                 table.sort(items, function(a, b) return a.c > b.c end)
+                local top = items[1] and items[1].c or 1
                 for i = 1, math.min(#items, SUB_MAX) do
-                    out[#out + 1] = { name = "     " .. items[i].name, v = items[i].c, vtext = "x" .. items[i].c, child = true }
+                    out[#out + 1] = { name = "     " .. items[i].name, v = math.abs(d.v) * items[i].c / math.max(1, top), vtext = "x" .. items[i].c, child = true }
                 end
             end
         end
@@ -2108,7 +2117,7 @@ local function RestoreDefaults()
     end
     db.minimap.show = true
     db.expanded = nil
-    db.width, db.subRows = nil, nil -- size set with the resize grip
+    db.width, db.subRows = nil, nil -- width and lines under an opened row back to the defaults
     if frame then frame:SetWidth(WIDTH) end
     -- graph choices too (its position and whether it's open are kept)
     for _, k in ipairs({ "metric", "perHour", "group", "char", "style", "running", "range", "view", "compare", "split", "avg" }) do db.graph[k] = DEFAULTS.graph[k] end
@@ -2138,8 +2147,8 @@ end
 -- shared with the other windows), around its top-left corner. Width on its own is a setting.
 function spend.MainGrip()
     local grip = CreateFrame("Button", nil, frame)
-    grip:SetSize(14, 14)
-    grip:SetPoint("BOTTOMRIGHT", -1, 1)
+    grip:SetSize(12, 12)
+    grip:SetPoint("TOPLEFT", frame, "BOTTOMRIGHT", -4, 4) -- mostly outside the window, off the bottom row
     grip:SetFrameLevel(frame:GetFrameLevel() + 20)
     grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
@@ -3946,6 +3955,9 @@ local function BuildOptions()
     Slider(o, "Width", y, 180, 500, 5, function() return db.width or WIDTH end, function(v)
         db.width = v; if frame then frame:SetWidth(v) end
     end, "%d"); y = y - 44
+    Slider(o, "Lines under an opened row", y, 5, SUB_ROWS, 1, function() return db.subRows or 10 end, function(v)
+        db.subRows = v; Layout()
+    end, "%d"); y = y - 44
     Slider(o, "Background opacity", y, 0, 1, 0.05, function() return db.alpha end, function(v)
         db.alpha = v; bg:SetColorTexture(0.05, 0.05, 0.06, v)
         if srcFrame then srcFrame.bg:SetColorTexture(0.05, 0.05, 0.06, v) end
@@ -4296,8 +4308,12 @@ function spend.FlightTick()
             local acct = SimpleSessionTrackerAccountDB
             local learned = false
             if f.map then learned = select(2, spend.FlightRate(f.map)) end
+            -- a built-in time (or the flight back) can be wrong, so allow a much wider range for those: your flight
+            -- replaces it; only your own saved times need the 25% check (a disconnect can cut a flight short)
+            local own = f.known and not f.base
             local ok = t > 10 and (
-                (f.known and math.abs(t - f.len) < f.len * 0.25)
+                (own and math.abs(t - f.len) < f.len * 0.25)
+                or ((f.base or f.rev) and t > f.len * 0.4 and t < f.len * 2.5)
                 or (not f.known and (not (f.len and learned) or math.abs(t - f.len) < f.len * 0.5)))
             if ok then
                 acct.flights[f.from .. " > " .. f.to] = math.floor(t + 0.5)
@@ -4306,7 +4322,10 @@ function spend.FlightTick()
                 if f.full then
                     acct.flightLog = acct.flightLog or {}
                     local fac = UnitFactionGroup and UnitFactionGroup("player") or "?"
-                    acct.flightLog[fac .. "|" .. f.full] = math.floor(t + 0.5)
+                    -- at normal flight speed: undo the Frequent Flier speed-up if this character has it
+                    local sc = spend.FlightScale()
+                    if sc > 0.92 and sc < 1.08 then sc = 1 end
+                    acct.flightLog[fac .. "|" .. f.full] = math.floor(t / sc + 0.5)
                 end
                 -- how your flights compare with the built-in times (the Frequent Flier perk, or a patch): learn it
                 if f.base and f.base > 20 then
@@ -4615,9 +4634,10 @@ local function OnLoot(msg)
         if prof then
             local g = t.gather[prof]
             if not g then g = { n = 0, v = 0, items = {} }; t.gather[prof] = g end
+            if g.av == nil then g.av = g.v end -- saved before auction values: start from its vendor value
             g.n = g.n + count
             g.v = g.v + value
-            g.av = (g.av or 0) + gval
+            g.av = g.av + gval
             if gah then g.ah = true end
             AddTo(g.items, itemName, count)
         end

@@ -4,6 +4,8 @@ Reads the flight log from your SimpleSessionTracker SavedVariables (written in g
 leaves your PC), then:
   - adds routes FlightTimes.lua doesn't have yet
   - replaces a built-in time with your measured one when they differ
+Times in the log are at normal flight speed: SST undoes the Frequent Flier speed-up before logging, so the
+list stays right for everyone. (Older short-name times saved before the log existed are used as they are.)
 Run it with WoW closed or after a /reload (SavedVariables are written on logout and /reload):
     py -3 tools\\merge-flights.py            (shows what would change)
     py -3 tools\\merge-flights.py --write    (changes FlightTimes.lua)
