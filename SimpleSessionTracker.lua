@@ -4209,7 +4209,7 @@ function spend.SetApprox(fs, text, approx, r, g, b)
     end
     if not tl then
         tl = fs:GetParent():CreateFontString(nil, "OVERLAY")
-        tl:SetFontObject(fs:GetFontObject())
+        if fs:GetFontObject() then tl:SetFontObject(fs:GetFontObject()) end
         tl:SetText("~")
         fs.tilde = tl
     end
