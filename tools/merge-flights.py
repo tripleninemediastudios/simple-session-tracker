@@ -95,7 +95,8 @@ def main():
             if fac in data and ' > ' in route:
                 seen.setdefault((fac, route), []).append(v)
     # several accounts on this PC can disagree: take the middle time, so no file just wins by being read last
-    mine = {k: sorted(v)[len(v) // 2] for k, v in seen.items()}
+    # (the lower middle with an even count: a laggy flight runs long, never short)
+    mine = {k: sorted(v)[(len(v) - 1) // 2] for k, v in seen.items()}
     added = changed = same = 0
     for (fac, route), v in sorted(mine.items()):
         old = data[fac].get(route)
