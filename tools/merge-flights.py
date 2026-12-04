@@ -29,31 +29,52 @@ def lua_table(text, key):
     return {k.replace('\\"', '"'): int(round(float(v))) for k, v in re.findall(r'\["((?:[^"\\]|\\.)*)"\]\s*=\s*([\d.]+)', body)}
 
 
-def read_ft():
-    s = open(FT, encoding='utf8').read()
+def parse(text):
     out = {}
-    for fac in re.findall(r'^    \["(\w+)"\] = \{', s, re.M):
-        b = s[s.index('    ["%s"] = {' % fac):]
+    for fac in re.findall(r'^    \["(\w+)"\] = \{', text, re.M):
+        b = text[text.index('    ["%s"] = {' % fac):]
         b = b[:b.index('\n    },')]
         out[fac] = {k: int(v) for k, v in re.findall(r'\["([^"]*)"\] = (\d+),', b)}
-    head = s[:s.index('SimpleSessionTrackerFlightTimes')]
-    return head, out
+    return out
 
 
-def write_ft(head, data):
-    lines = [head.rstrip('\n'), 'SimpleSessionTrackerFlightTimes = {']
+def block(name, data):
+    lines = [name + ' = {']
     for fac in sorted(data):
         lines.append('    ["%s"] = {' % fac)
         for k in sorted(data[fac]):
             lines.append('        ["%s"] = %d,' % (k, data[fac][k]))
         lines.append('    },')
     lines.append('}')
-    open(FT, 'w', encoding='utf8', newline='\n').write('\n'.join(lines) + '\n')
+    return '\n'.join(lines)
+
+
+def read_ft():
+    """the file: comment head, the flight times, then the estimates section (with its own comment lines)"""
+    s = open(FT, encoding='utf8').read()
+    i = s.index('SimpleSessionTrackerFlightTimes')
+    main_end = s.index('\n}\n', i) + 3
+    e = s.find('SimpleSessionTrackerFlightEstimates')
+    if e < 0:
+        return s[:i], parse(s[i:main_end]), '', {}
+    return s[:i], parse(s[i:main_end]), s[main_end:e], parse(s[e:])
+
+
+def write_ft(head, data, mid, est):
+    # a route you've timed is no longer an estimate
+    for fac in est:
+        for k in list(est[fac]):
+            if k in data.get(fac, {}):
+                del est[fac][k]
+    text = head + block('SimpleSessionTrackerFlightTimes', data) + '\n'
+    if est:
+        text += mid + block('SimpleSessionTrackerFlightEstimates', est) + '\n'
+    open(FT, 'w', encoding='utf8', newline='\n').write(text)
 
 
 def main():
     write = '--write' in sys.argv
-    head, data = read_ft()
+    head, data, mid, est = read_ft()
     # short name ("Aerie Peak") -> full names per faction, from the names already in the file
     full = {}
     for fac, routes in data.items():
@@ -97,7 +118,7 @@ def main():
         data[fac][route] = v
     print('your flights: %d  (new %d, changed %d, same %d)' % (len(mine), added, changed, same))
     if write and (added or changed):
-        write_ft(head, data)
+        write_ft(head, data, mid, est)
         print('FlightTimes.lua updated.')
     elif added or changed:
         print('Run again with --write to update FlightTimes.lua.')
