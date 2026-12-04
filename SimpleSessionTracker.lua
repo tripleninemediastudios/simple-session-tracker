@@ -789,8 +789,8 @@ function spend.CraftOpen(kind)
     else c.prof, c.want = nil, nil end
     if c.prof == "UNKNOWN" or c.prof == "" then c.prof = nil end
 end
--- What an item is worth, in copper each: the auction price from Auctionator or TSM when one is installed
--- (and has seen the item), otherwise what a vendor pays. Second value: the vendor price; third: true if AH.
+-- What an item is worth, in copper each: the auction price from TSM, or Auctionator if TSM doesn't know it
+-- (both optional), otherwise what a vendor pays. Second value: the vendor price; third: true if AH.
 function spend.ItemValue(link)
     local id = link and tonumber(link:match("item:(%d+)"))
     if not id then return 0, 0, false end
@@ -1246,7 +1246,8 @@ end
 function spend.ProfList(seg)
     local open, out = db.lootOpen, {}
     for _, d in ipairs(spend.ProfData(seg)) do
-        local key = "prof_" .. d.prof
+        -- gathering and crafting can share a name (Mining: mining nodes, and smelting), so keep them apart
+        local key = (d.gather and "profg_" or "profc_") .. d.prof
         local sign = open[key] and "- " or "+ "
         if d.gather then
             local g = d.gather
@@ -1260,7 +1261,8 @@ function spend.ProfList(seg)
             end
         else
             local e = d.craft
-            out[#out + 1] = { name = sign .. d.prof .. "  |cff999999" .. Dur(e.t) .. ", " .. e.n .. " made|r", v = math.abs(d.v), header = key,
+            local label = (seg.gather and seg.gather[d.prof]) and (d.prof .. " crafting") or d.prof
+            out[#out + 1] = { name = sign .. label .. "  |cff999999" .. Dur(e.t) .. ", " .. e.n .. " made|r", v = math.abs(d.v), header = key,
                 vtext = (e.val or e.cost) and SignedMoney(d.v, true) or "|cff999999" .. e.n .. " made|r" }
             if open[key] then
                 local function Line(label, text) out[#out + 1] = { name = "     |cffbbbbbb" .. label .. "|r", v = 0, vtext = text, child = true } end
@@ -1303,7 +1305,10 @@ function spend.ProfTip(seg)
     if #list == 0 then GameTooltip:AddLine("None yet.", 0.6, 0.6, 0.6) end
     for _, d in ipairs(list) do
         if d.gather then TipLine(d.prof, d.gather.n .. " gathered  " .. Money(d.v, true))
-        else TipLine(d.prof .. "  |cff999999" .. Dur(d.craft.t) .. "|r", d.craft.n .. " made  " .. SignedMoney(d.v, true)) end
+        else
+            local label = (seg.gather and seg.gather[d.prof]) and (d.prof .. " crafting") or d.prof
+            TipLine(label .. "  |cff999999" .. Dur(d.craft.t) .. "|r", d.craft.n .. " made  " .. SignedMoney(d.v, true))
+        end
     end
 end
 
