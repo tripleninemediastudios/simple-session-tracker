@@ -4239,7 +4239,7 @@ function spend.FlightTick()
                 base = ft and fac and ft[fac] and p.full and ft[fac][p.full] -- full names, as the game shows them
                 if base then known = base * spend.FlightScale() end
             end
-            fl.cur = { from = p.from, to = p.to, start = p.at, len = known, known = known ~= nil, dist = p.dist, map = p.map, base = base }
+            fl.cur = { from = p.from, to = p.to, start = p.at, len = known, known = known ~= nil, dist = p.dist, map = p.map, base = base, full = p.full }
             -- a route not flown yet: estimate it from its length on the flight map
             if not known and p.dist then fl.cur.len = p.dist * spend.FlightRate(p.map) end
             -- the clock starts when you click the destination; take-off follows within a second or two
@@ -4268,6 +4268,13 @@ function spend.FlightTick()
                 or (not f.known and (not (f.len and learned) or math.abs(t - f.len) < f.len * 0.5)))
             if ok then
                 acct.flights[f.from .. " > " .. f.to] = math.floor(t + 0.5)
+                -- the flight log: full flight master names and faction, for adding new routes to FlightTimes.lua
+                -- (tools/merge-flights.py reads it from your SavedVariables; it never leaves your PC)
+                if f.full then
+                    acct.flightLog = acct.flightLog or {}
+                    local fac = UnitFactionGroup and UnitFactionGroup("player") or "?"
+                    acct.flightLog[fac .. "|" .. f.full] = math.floor(t + 0.5)
+                end
                 -- how your flights compare with the built-in times (the Frequent Flier perk, or a patch): learn it
                 if f.base and f.base > 20 then
                     local r = t / f.base
