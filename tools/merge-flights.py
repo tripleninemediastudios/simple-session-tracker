@@ -37,8 +37,17 @@ def parse(text):
     for fac in re.findall(r'^    \["(\w+)"\] = \{', text, re.M):
         b = text[text.index('    ["%s"] = {' % fac):]
         b = b[:b.index('\n    },')]
-        out[fac] = {k: int(v) for k, v in re.findall(r'\["([^"]*)"\] = (\d+),', b)}
+        out[fac] = {unq(k): int(v) for k, v in re.findall(r'\["((?:[^"\\]|\\.)*)"\] = (\d+),', b)}
     return out
+
+
+def unq(k):
+    return re.sub(r'\\(.)', r'\1', k)
+
+
+def q(k):
+    """a route name as a Lua string (a quote or backslash in a name would otherwise break the file)"""
+    return k.replace('\\', '\\\\').replace('"', '\\"')
 
 
 def block(name, data):
@@ -46,7 +55,7 @@ def block(name, data):
     for fac in sorted(data):
         lines.append('    ["%s"] = {' % fac)
         for k in sorted(data[fac]):
-            lines.append('        ["%s"] = %d,' % (k, data[fac][k]))
+            lines.append('        ["%s"] = %d,' % (q(k), data[fac][k]))
         lines.append('    },')
     lines.append('}')
     return '\n'.join(lines)
@@ -91,11 +100,12 @@ def main():
         if old is None:
             added += 1
             print('  + %-8s %-70s %ds' % (fac, route, v))
-        elif old != v:
+        elif abs(old - v) > max(3, old * 0.02):
             changed += 1
             print('  ~ %-8s %-70s %ds -> %ds' % (fac, route, old, v))
         else:
-            same += 1
+            same += 1  # within a few seconds: flights vary that much anyway, so leave the list alone
+            continue
         data[fac][route] = v
     print('your flights: %d  (new %d, changed %d, same %d)' % (len(mine), added, changed, same))
     if write and (added or changed):
