@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Campfire timer: sitting at a campfire pops up a bar (orange) counting down the Welcoming Campfire minute until your camp buffs start, like the flight and sleeping bag bars. Moving away just ends it. Same setting as the sleeping bag timer
 - Main window: drag the bottom-right corner to make the whole window bigger or smaller (same as the Size setting). New Width setting for the width on its own
 - Flight timer: routes you haven't flown yet now count down too, with an estimate (~1:20) from the route's length on the flight map. The estimate gets better with every flight you take, and once you've flown a route its time is exact. Time spent flying still counts in the Time row
 - Professions row: Gathering and Crafting are now one row, one line per profession (your old Gathering or Crafting choice carries over). Gathering shows what you gathered and what it's worth; crafting shows time, how many you made, mats used vs what you made is worth, profit, profit per hour and vendor value. Click a profession to open it. Prices come from TSM, or Auctionator if TSM doesn't know the item (marked AH), otherwise vendor prices
