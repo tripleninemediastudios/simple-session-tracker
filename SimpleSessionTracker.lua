@@ -4497,7 +4497,7 @@ function spend.CampCheck()
         cur.start, cur.len = GetTime(), 180
     elseif c.cur and not c.cur.done then
         local cur = c.cur
-        cur.stacks = stacks or 0
+        cur.stacks = cur.wrExp and 0 or stacks or 0 -- the buff you lay down with isn't new stacks yet
         local t = GetTime() - cur.start
         -- done when the time is up, or as soon as the game shows 3 fresh stacks
         -- (the Well-Rested you lay down with doesn't count: only new stacks, or the same buff renewed)
