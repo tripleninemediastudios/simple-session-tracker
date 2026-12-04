@@ -5,7 +5,8 @@ leaves your PC), then:
   - adds routes FlightTimes.lua doesn't have yet
   - replaces a built-in time with your measured one when they differ
 Times in the log are at normal flight speed: SST undoes the Frequent Flier speed-up before logging, so the
-list stays right for everyone. (Older short-name times saved before the log existed are used as they are.)
+list stays right for everyone. Older short-name times (saved before the log) are only used where a built-in time
+shows their speed, and Frequent Flier ones are slowed back to normal.
 Run it with WoW closed or after a /reload (SavedVariables are written on logout and /reload):
     py -3 tools\\merge-flights.py            (shows what would change)
     py -3 tools\\merge-flights.py --write    (changes FlightTimes.lua)
@@ -104,8 +105,19 @@ def main():
                 known = [h for h in hits if h[1] in data[h[0]]]
                 hits = [min(known, key=lambda h: abs(data[h[0]][h[1]] - v))] if known else []
             for h in hits:
-                if h not in mine:
-                    mine[h] = v
+                if h in mine:
+                    continue
+                # these older times may be at Frequent Flier speed (20% faster), and nothing says which:
+                # only use one if a built-in time shows its speed. About 0.83 of it: perk, so slow it back down.
+                built = data[h[0]].get(h[1])
+                if not built:
+                    continue
+                r = v / built
+                if 0.77 < r < 0.90:
+                    v = round(v * 1.2)
+                elif not 0.90 <= r <= 1.15:
+                    continue
+                mine[h] = v
     added = changed = same = 0
     for (fac, route), v in sorted(mine.items()):
         old = data[fac].get(route)
