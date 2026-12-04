@@ -4126,11 +4126,23 @@ spend.FLIER = 1 / 1.2
 function spend.FlightSpeed()
     local ok, b = pcall(aura.Get)
     if ok and b and b.flier then return spend.FLIER, true, true end
-    local fs = db.flightScale
-    if fs and fs.n and fs.n >= 3 then
-        return (math.abs(fs.r - spend.FLIER) < math.abs(fs.r - 1)) and spend.FLIER or 1, true, false
+    -- the last few flights, each one "N" (normal speed) or "F" (Frequent Flier): certain while the last 3 agree,
+    -- so unlocking the perk later (or one odd flight) changes it within a few flights
+    local list = db.flightScale and db.flightScale.list
+    local n = list and #list or 0
+    if n >= 3 and list[n] == list[n - 1] and list[n] == list[n - 2] then
+        return list[n] == "F" and spend.FLIER or 1, true, false
     end
     return 1, false, false
+end
+function spend.FlightLearn(t, ref)
+    local r = t / ref
+    local kind = (math.abs(r - 1) < 0.07 and "N") or (math.abs(r - spend.FLIER) < 0.07 and "F") or nil
+    if not kind then return end -- neither speed: the reference is probably wrong, so it says nothing
+    local fs = db.flightScale
+    if not (fs and fs.list) then fs = { list = {} }; db.flightScale = fs end -- (older format: start over)
+    table.insert(fs.list, kind)
+    while #fs.list > 5 do table.remove(fs.list, 1) end
 end
 
 -- seconds per unit of flight-map distance on this map: learned from your own flights, a rough guess until then
@@ -4292,7 +4304,9 @@ function spend.FlightTick()
             local route = p.from .. " > " .. p.to
             local fac = UnitFactionGroup and UnitFactionGroup("player")
             local sc = spend.FlightSpeed()
-            local cur = { from = p.from, to = p.to, start = p.at, dist = p.dist, map = p.map, full = p.full }
+            -- timed from take-off, not from clicking the destination (the 2-3 s before it would make short flights
+            -- look slower than they are)
+            local cur = { from = p.from, to = p.to, start = GetTime(), dist = p.dist, map = p.map, full = p.full }
             -- 1) this character's own time (its own speed, so exact)  2) the account's shared times and
             -- 3) the built-in times (both at normal speed: sped up for this character)  4) the flight back the other
             -- way  5) a time saved before 1.5.0 (speed unknown)  6) the route's length on the flight map
@@ -4304,11 +4318,12 @@ function spend.FlightTick()
             local fe = SimpleSessionTrackerFlightEstimates
             local est = fe and fac and fe[fac] and p.full and fe[fac][p.full]
             local old = acct.flights and acct.flights[route]
+            cur.ref = shared or base -- normal speed: what this flight is compared with to learn the speed
             if mine then cur.len, cur.known, cur.mine = mine, true, true
-            elseif shared then cur.len, cur.known, cur.ref = shared * sc, true, shared
-            elseif base then cur.len, cur.known, cur.ref = base * sc, true, base
-            elseif est then cur.len, cur.rev = est * sc, true
+            elseif shared then cur.len, cur.known = shared * sc, true
+            elseif base then cur.len, cur.known = base * sc, true
             elseif old then cur.len, cur.old = old, true
+            elseif est then cur.len, cur.rev = est * sc, true
             elseif p.dist then cur.len = p.dist * spend.FlightRate(p.map) * sc end
             fl.cur = cur
             -- the clock starts when you click the destination; take-off follows within a second or two
@@ -4354,13 +4369,8 @@ function spend.FlightTick()
                 db.myFlights[route] = math.floor(t + 0.5) -- this character, at its own speed
                 -- learn this character's speed from normal-speed times (not while the perk buff already says it)
                 local _, _, buff = spend.FlightSpeed()
-                if f.ref and f.ref > 20 and not buff then
-                    local r = t / f.ref
-                    if r > 0.7 and r < 1.15 then
-                        local fs = db.flightScale
-                        db.flightScale = { r = fs and (fs.r * fs.n + r) / (fs.n + 1) or r, n = math.min(10, (fs and fs.n or 0) + 1) }
-                    end
-                end
+                -- only routes of a minute or more: on short ones a second or two of timing hides the difference
+                if f.ref and f.ref >= 60 and not buff then spend.FlightLearn(t, f.ref) end
                 -- the account's shared times, the flight log and the map estimate: only when the speed is certain
                 local sc, sure = spend.FlightSpeed()
                 if sure then
