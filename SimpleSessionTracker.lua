@@ -1,4 +1,4 @@
--- Simple Session Tracker: a Details!-style window for time, XP, gold looted and loot vendor value.
+-- Simple Session Tracker: a small window for time, XP, gold looted and loot vendor value.
 -- Read-only: it only listens to game events and draws text. No automation.
 -- Minimap button: left-click show/hide, shift-click reset, right-click settings, drag to move.
 -- Commands: /sst  reset | pause | lock | hide | show | options | runs | sources | report | minimap | scale 1.2
@@ -948,7 +948,7 @@ function spend.WeeklyRecap(force)
     if force then print(spend.WeekLine(0, "This week so far")) end
 end
 
--- data broker feed (Titan Panel, ElvUI, Bazooka...): only when one of them already loaded LibDataBroker
+-- data broker feed for info bars: only when an info bar already loaded LibDataBroker
 function spend.Broker()
     local ldb = LibStub and LibStub("LibDataBroker-1.1", true)
     if not ldb or spend.ldb then return end
@@ -1543,7 +1543,7 @@ local function RowTip(r)
 end
 
 ------------------------------------------------------------------------
--- main window (Details!-like: title bar with buttons, one bar per stat)
+-- main window: title bar with buttons, one bar per stat
 ------------------------------------------------------------------------
 local ROWS = {
     { key = "time",   label = "Time",          color = { 0.30, 0.65, 1.00 } },
@@ -2332,7 +2332,7 @@ local function BuildFrame()
 end
 
 ------------------------------------------------------------------------
--- session / dungeon run list (click the title), like Details! segments
+-- session / dungeon run list (click the title)
 ------------------------------------------------------------------------
 do -- own scope: keeps its helpers out of the file's 200-local limit
 local function MenuItem(i)
@@ -2471,7 +2471,7 @@ end
 end -- session / dungeon run list
 
 ------------------------------------------------------------------------
--- sources window: Details!-style bars of which mobs give the most XP or gold
+-- sources window: bars of which mobs give the most XP or gold
 ------------------------------------------------------------------------
 do -- own scope: keeps its helpers out of the file's 200-local limit
 local MODES = {
@@ -3996,7 +3996,7 @@ local function BuildOptions()
     y = y - 6
     Section("Other windows")
     Box("Show sources window", function() return db.sources.show end, function(v) SetSourcesShown(v) end,
-        "A second window with Details-style bars: which mobs give you the most XP or gold.")
+        "A second window with bars: which mobs give you the most XP or gold.")
     local graph = CreateFrame("Button", nil, o, "UIPanelButtonTemplate")
     graph:SetPoint("TOPLEFT", x + 4, y)
     graph:SetText("Open graph")

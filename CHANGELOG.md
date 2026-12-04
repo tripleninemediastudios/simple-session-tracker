@@ -40,7 +40,7 @@
 - Time to 60: hover the XP row to see the XP left to max level and about how long it will take at your last 7 days' XP per hour
 - New optional Zones row: time in each zone with XP and gold per hour there
 - Weekly summary: the first time you log in on a new week, a one-line recap of last week goes in your chat window (only you see it). Turn it off in settings; `/sst week` shows it any time
-- Data broker feed for Titan Panel, ElvUI, Bazooka and similar bars: XP and gold per hour, hover for more, click to show or hide (only if one of those is installed)
+- Data broker feed for info bars: XP and gold per hour, hover for more, click to show or hide (only if you use one)
 - Graph toolbar is one clean row: stat, Compare, time range (This session, last 7 to 90, all time, by day/week/month), character and Options (per hour, running total, average and goal lines, split, line or bars)
 - Graph: axis numbers in whole units (5s, 1g 50s), and days you didn't play are gaps instead of zeros
 - The graph and settings windows can overlap either way: the one you click or open last is on top
@@ -64,7 +64,7 @@
 
 - Dungeon runs (setting, on by default): each dungeon or raid run is tracked on its own while the session keeps counting. The window switches to the run (titled with the dungeon name) while you are inside, and back to the session when you leave. Runs are saved when you leave (a corpse run keeps the run open for 10 minutes)
 - Session history: resetting keeps the old session. Click the window title to switch between the current session, past sessions and dungeon runs; hover one for a full summary
-- Sources: click the XP, Coin, Loot or Total row to list which mobs and sources it came from, or turn on the sources window for Details-style XP and gold bars
+- Sources: click the XP, Coin, Loot or Total row to list which mobs and sources it came from, or turn on the sources window for XP and gold bars
 - XP row: time to next level, and a "rested" tag while you have rested XP
 - Hover any row for details: XP per hour, kills and XP per kill, kills to level, quest vs kill XP, loot by quality, best drops
 - Hover explanations on every button and setting
@@ -94,7 +94,7 @@
 
 First release.
 
-- Small Details-style window showing your session: time, XP gained, coin looted, and the vendor value of looted items
+- Small window showing your session: time, XP gained, coin looted, and the vendor value of looted items
 - Optional per-hour rates and a Total row (coin + loot value)
 - Session keeps counting across logins and only resets when you press Reset; time pauses while you're logged out
 - Pause button, plus a confirm dialog before resetting
