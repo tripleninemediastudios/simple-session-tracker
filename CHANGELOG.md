@@ -1,6 +1,5 @@
 # Changelog
 
-- Professions row: Gathering and Crafting are now one row, one line per profession (your old Gathering or Crafting choice carries over). Gathering shows what you gathered and what it's worth; crafting shows time, how many you made, mats used vs what you made is worth, profit, profit per hour and vendor value. Click a profession to open it. Prices come from TSM, or Auctionator if TSM doesn't know the item (marked AH), otherwise vendor prices
 ## Unreleased
 
 - Professions row: Gathering and Crafting are now one row, one line per profession (your old Gathering or Crafting choice carries over). Gathering shows what you gathered and what it's worth; crafting shows time, how many you made, mats used vs what you made is worth, profit, profit per hour and vendor value. Click a profession to open it. Prices come from TSM, or Auctionator if TSM doesn't know the item (marked AH), otherwise vendor prices
