@@ -4311,7 +4311,7 @@ function spend.CampText()
     if cur.fire then
         if cur.done then return "|cffffb060Camp buffs on|r  |cff999999for 1 hour|r", "|cffffb060done|r", 1 end
         local left = math.max(0, cur.len - t)
-        return "|cffffb060By the campfire|r  |cff999999stay put|r", string.format("|cffffc080%d:%02d|r", math.floor(left / 60), math.floor(left % 60)), math.min(1, t / cur.len)
+        return "|cffffb060By the campfire|r  |cff999999roasting marshmallows|r", string.format("|cffffc080%d:%02d|r", math.floor(left / 60), math.floor(left % 60)), math.min(1, t / cur.len)
     end
     if cur.done then return "|cff66ff66Well-Rested x3|r  |cff999999you can get up|r", "|cff66ff66done|r", 1 end
     local left = math.max(0, cur.len - t)
