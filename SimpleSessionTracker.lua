@@ -4036,6 +4036,7 @@ end
 -- adds a stack of Well-Rested (1% XP each, 3 max, lasts 2 hours). From nothing that takes 3 minutes; if you
 -- already have Well-Rested, 1 minute refreshes all 3 stacks. Getting up early just ends the timer.
 spend.camp = {}
+spend.aura = aura -- the event handler reaches it through spend: it is at Lua's 60-upvalue limit
 
 function spend.CampTick()
     -- the buff list is only re-read when it changes (see aura.Get); this just runs the clock
@@ -4265,10 +4266,10 @@ local recentEvents = {}
 ev:SetScript("OnEvent", function(_, event, ...)
     if event == "UNIT_AURA" then
         -- fires a lot (often in combat): only note that your buffs changed, they're read later
-        if ... == "player" then aura.dirty = true end
+        if ... == "player" then spend.aura.dirty = true end
         return
     end
-    if event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_ENTERING_WORLD" then aura.dirty = true end
+    if event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_ENTERING_WORLD" then spend.aura.dirty = true end
     if event ~= "UPDATE_BATTLEFIELD_SCORE" then
         table.insert(recentEvents, 1, date("%H:%M:%S") .. " " .. event)
         recentEvents[13] = nil
