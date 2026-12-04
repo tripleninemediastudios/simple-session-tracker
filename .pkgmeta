@@ -5,6 +5,7 @@ ignore:
   - curseforge-page.md
   - README.md
   - dev-install.cmd
+  - tools
 
 manual-changelog:
   filename: CHANGELOG.md
