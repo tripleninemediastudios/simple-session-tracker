@@ -85,7 +85,7 @@ Choose rows and what the PvP row shows. Also: per-hour rates, time to level, loc
 - Each character keeps its own sessions. The graph can show all your characters together.
 - Auction sales and expired auctions count when you take them from the mailbox.
 - Shows XP and gold per hour on data broker info bars if you use one.
-- Lightweight: no libraries, no dependencies, one Lua file.
+- Lightweight: no libraries and no dependencies.
 - Read-only: it listens to normal game events and draws text. It automates nothing.
 
 ---
