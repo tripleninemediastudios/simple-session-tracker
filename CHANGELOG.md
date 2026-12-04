@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- AFK time: the Time tooltip shows how long you were AFK and what share of your logged-in time that was, for sessions, days, runs and lifetime. It is kept apart from your totals and never changes per-hour rates. The Lifetime views also get their own Time tooltip text.
 - Campfire timer: sitting at a campfire pops up a bar (orange) counting down the Welcoming Campfire minute until your camp buffs start, like the flight and sleeping bag bars. Moving away just ends it. Same setting as the sleeping bag timer
 - Main window: drag the bottom-right corner to make the whole window bigger or smaller (same as the Size setting). New Width setting for the width on its own
 - Flight timer: routes you haven't flown yet now count down too, with an estimate (~1:20) from the route's length on the flight map. The estimate gets better with every flight you take, and once you've flown a route its time is exact. Time spent flying still counts in the Time row
