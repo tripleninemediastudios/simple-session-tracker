@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0
 
 - Flight timer: knows about the Frequent Flier Legacy perk (flights 20% faster), and learns from your first landed flight how your flights compare with the built-in times, so the countdown stays right either way.
 - Flight timer: exact times for every flight path built in, Alliance and Horde, so the countdown is right the first time you fly a route. Your own timed flights still take over; the map estimate is only for routes not in the list.

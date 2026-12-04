@@ -24,10 +24,9 @@ Four rows are on by default. Turn the others on in settings.
 | **Net gold** | Your real gold change: everything gained minus everything spent. Click it for Gained and Spent by type |
 | Quests *(extra)* | Quests turned in, with their XP and gold |
 | Expenses *(extra)* | Repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank and stable slots |
-| Crafting *(extra)* | Time spent crafting per profession, how many you made (and per hour), and what you made |
 | Zones *(extra)* | Time in each zone with XP and gold per hour there, to find the best place to level or farm |
 | Auction house *(extra)* | Net auction house gold. Click it for items sold and bought (gold and count), deposits and fees, and failed auctions (expired or cancelled) per item |
-| Gathering *(extra)* | What you got from mining, herbalism, skinning and fishing, with counts and vendor value |
+| Professions *(extra)* | One line per profession, gathering and crafting together: what you gathered and what it's worth, and for crafting the time spent, mats used vs what you made is worth, and the profit. Uses auction prices from TSM or Auctionator if you have one, otherwise vendor prices |
 | Skill-ups *(extra)* | Skill points gained per profession and weapon skill |
 | Reputation *(extra)* | Reputation gained per faction |
 | Combat *(extra)* | Share of time in combat, number of fights, average fight |
@@ -40,7 +39,8 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 - **Battlegrounds:** each battleground or arena is saved like a run, with win or loss.
 - **History:** pressing reset keeps the old session. Click the window title to switch between the current session, past sessions, dungeon runs and single days. Everything is kept.
 - **Graph:** a resizable window with numbers and gridlines. Days, weeks or months over the last 7, 14, 30 or 90, or all time, for this character, another one or all of them (split into one line per character if you like). Pick from 16 stats, including XP, gold, net gold, income, expenses, auction house, time, kills, quests, deaths, levels and honor. Show it as a line or as bars, per hour or as a running total, with average and goal lines. Compare with the previous period or a second stat. Switch to **This session** to see the current session minute by minute. Hover anywhere for that point, click a day to open it in the main window.
-- **Flight timer:** while you're on a flight path, a bar under the Time row counts down the time left to your destination (or a separate bar you can move, if you like). Each route is learned the first time you fly it.
+- **Flight timer:** while you're on a flight path, a bar under the Time row counts down the time left to your destination (or a separate bar you can move, if you like). Flight times are built in, so it's right the first time; any route you fly is timed and used from then on. It keeps going across a logout or /reload.
+- **Sleeping bag and campfire timers:** in a sleeping bag, a bar counts down until your Well-Rested stacks are full. At a campfire, it counts down the minute until your camp buffs start.
 - **Lifetime totals (optional):** a running total for this character and one for your whole account that never resets. You're asked once; change it any time in settings.
 - **Weekly summary:** the first time you log in on a new week, a one-line recap of last week in your chat (only you see it).
 - **Sources window:** Details-style bars showing which mobs give you the most XP or gold.
@@ -54,10 +54,12 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 - **X**: hide the window (`/sst show` brings it back)
 - Click the title for the history list. Double-click it to shrink the window to one line.
 
+**Bottom-right corner:** drag it to make the whole window bigger or smaller.
+
 **Minimap button:** left-click to show or hide, right-click for settings, shift-click to reset, drag to move.
 
 ### Settings
-Choose rows and what the PvP row shows. Also: per-hour rates, time to level, lock, minimap button, size and background opacity, recording dungeon runs and battlegrounds, pausing while AFK, resetting on login, and gold and XP per hour goals (the rate turns green when you beat them). **Restore defaults** puts everything back to the recommended set and keeps your data.
+Choose rows and what the PvP row shows. Also: per-hour rates, time to level, lock, minimap button, size, width and background opacity, recording dungeon runs and battlegrounds, pausing while AFK (the Time tooltip shows your AFK time either way), resetting on login, and gold and XP per hour goals (the rate turns green when you beat them). **Restore defaults** puts everything back to the recommended set and keeps your data.
 
 ### Commands
 | Command | Does |
