@@ -378,7 +378,12 @@ function aura.Scan()
                 if n == f or n:find(f, 1, true) then st.food = true end
             end
             if n == "resting" then st.resting, st.restDur, st.restExp = true, dur, expires end
-            if n:find("campfire") then st.fire = true end
+            if n:find("campfire") then
+                st.fire = true
+                -- "Welcoming Campfire": a one-minute countdown while you sit at a fire; stay put and you get
+                -- the camp buffs for an hour (a longer campfire buff is the result, not the countdown)
+                if n == "welcoming campfire" or (dur and dur > 0 and dur <= 120) then st.fireT, st.fireDur, st.fireExp = true, dur, expires end
+            end
             -- a Legacy perk shares the Well-Rested name; the sleeping bag's buff is the one on a timer
             if id == aura.WELL_RESTED_ID or ((n == "well-rested" or n == "well rested") and dur and dur > 0) then
                 st.wrStacks, st.wrExp = math.max(1, count or 1), expires
@@ -3897,16 +3902,16 @@ local function BuildOptions()
         if not v and spend.flightBar then spend.flightBar:Hide() end
         Render()
     end, "While you're on a flight path, a bar under the Time row shows where you're going and the time left. Each route is learned the first time you fly it (for all your characters).")
-    Box("Sleeping bag timer", function() return db.campTimer end, function(v)
+    Box("Sleeping bag & campfire timer", function() return db.campTimer end, function(v)
         db.campTimer = v
         if not v and spend.campBar then spend.campBar:Hide() end
         Render()
-    end, "While you're in a sleeping bag, a bar under the Time row counts down until your Well-Rested stacks are full: 3 minutes from nothing, 1 minute if you already have Well-Rested. Getting up early just ends it.")
+    end, "While you're in a sleeping bag, a bar under the Time row counts down until your Well-Rested stacks are full: 3 minutes from nothing, 1 minute if you already have Well-Rested. At a campfire, it counts down the minute until your camp buffs start. Getting up or moving away just ends it.")
     Box("Timers: separate bar too", function() return db.flightBar end, function(v)
         db.flightBar = v
         if not v and spend.flightBar then spend.flightBar:Hide() end
         if not v and spend.campBar then spend.campBar:Hide() end
-    end, "Also show the flight and sleeping bag countdowns as their own small bars you can drag anywhere, handy if you hide the main window. Starts with your next flight or sleep.")
+    end, "Also show the flight, sleeping bag and campfire countdowns as their own small bars you can drag anywhere, handy if you hide the main window. Starts with your next flight or sleep.")
     lockCheck = Box("Lock window position", function() return db.locked end, SetLocked,
         "Stops the windows being dragged by accident. Same as the padlock in the title bar.")
     Box("Show minimap button", function() return db.minimap.show end, function(v)
@@ -4235,10 +4240,36 @@ spend.aura = aura -- the event handler reaches it through spend: it is at Lua's 
 
 function spend.CampTick()
     -- the buff list is only re-read when it changes (see aura.Get); this just runs the clock
-    if not pcall(spend.CampCheck) then
-        spend.camp.cur = nil
+    if not (pcall(spend.CampCheck) and pcall(spend.FireCheck)) then
+        spend.camp.cur, spend.camp.fire = nil, nil
         if spend.campBar then spend.campBar:Hide() end
     end
+end
+-- Campfire timer: sitting at a fire gives "Welcoming Campfire", a 60-second countdown (its own timer is used);
+-- when it runs out you have the camp buffs for an hour. Moving cancels it: the bar just goes away.
+function spend.FireCheck()
+    local c = spend.camp
+    local b = aura.Get()
+    local now, f = GetTime(), c.fire
+    if b.fireT and (not f or f.done) then
+        local len, start = 60, now
+        if b.fireDur and b.fireDur > 0 and b.fireExp and b.fireExp > now then len, start = b.fireDur, b.fireExp - b.fireDur end
+        c.fire = { fire = true, start = start, len = len }
+        if db.campTimer and db.flightBar then spend.CampBar():Show() end
+    elseif b.fireT and f and b.fireDur and b.fireDur > 0 and b.fireExp and math.abs(f.start + f.len - b.fireExp) > 1 then
+        f.start, f.len = b.fireExp - b.fireDur, b.fireDur -- the countdown restarted (sat down again)
+    elseif not b.fireT and f then
+        if not f.done and now >= f.start + f.len - 2 then
+            f.done, f.doneAt = true, now -- ran its full minute: camp buffs are on
+        elseif not f.done or now - (f.doneAt or now) > 8 then
+            c.fire = nil -- moved away early, or the "done" note has shown for a few seconds
+            if spend.campBar and not c.cur then spend.campBar:Hide() end
+        end
+    end
+end
+-- what the camp bar shows: the sleeping bag first, else the campfire
+function spend.CampCur()
+    return spend.camp.cur or spend.camp.fire
 end
 function spend.CampCheck()
     local c = spend.camp
@@ -4255,7 +4286,7 @@ function spend.CampCheck()
         if db.campTimer and db.flightBar then spend.CampBar():Show() end
     elseif not on and c.cur then
         c.cur = nil -- got up (finished or cancelled)
-        if spend.campBar then spend.campBar:Hide() end
+        if spend.campBar and not c.fire then spend.campBar:Hide() end
     elseif c.cur and not c.cur.done then
         local cur = c.cur
         cur.stacks = stacks or 0
@@ -4270,13 +4301,18 @@ function spend.CampCheck()
 end
 
 function spend.CampNow()
-    local cur = spend.camp.cur
+    local cur = spend.CampCur()
     if not (cur and db.campTimer and db.view == "session") then return nil end
     return cur, GetTime() - cur.start
 end
 function spend.CampText()
-    local cur = spend.camp.cur
+    local cur = spend.CampCur()
     local t = GetTime() - cur.start
+    if cur.fire then
+        if cur.done then return "|cffffb060Camp buffs on|r  |cff999999for 1 hour|r", "|cffffb060done|r", 1 end
+        local left = math.max(0, cur.len - t)
+        return "|cffffb060By the campfire|r  |cff999999stay put|r", string.format("|cffffc080%d:%02d|r", math.floor(left / 60), math.floor(left % 60)), math.min(1, t / cur.len)
+    end
     if cur.done then return "|cff66ff66Well-Rested x3|r  |cff999999you can get up|r", "|cff66ff66done|r", 1 end
     local left = math.max(0, cur.len - t)
     local label = cur.refresh and "|cffa0e0a0Sleeping|r  |cff999999refreshing|r"
@@ -4284,8 +4320,13 @@ function spend.CampText()
     return label, string.format("|cff88dd88%d:%02d|r", math.floor(left / 60), math.floor(left % 60)), math.min(1, t / cur.len)
 end
 function spend.CampTip()
-    local cur = spend.camp.cur
+    local cur = spend.CampCur()
     if not cur then return end
+    if cur.fire then
+        TipTitle("Campfire", cur.done and "You stayed for the full minute: the camp buffs are on for an hour."
+            or "Sitting at a campfire: stay put until the countdown ends and you get the camp buffs for an hour. Moving away stops it.")
+        return
+    end
     TipTitle("Sleeping bag", cur.done and "Your Well-Rested stacks are full (3% more XP for 2 hours). You can get up."
         or cur.refresh and "You already had Well-Rested, so 1 minute in the bag refreshes all 3 stacks. Getting up early just stops the timer."
         or "Each minute in the bag adds a stack of Well-Rested (1% more XP each, 3 max, lasts 2 hours). Getting up early just stops the timer.")
@@ -4296,7 +4337,7 @@ function spend.CampRow()
     local label, value, pct = spend.CampText()
     fr.label:SetText(label)
     fr.value:SetText(value)
-    fr.fill:SetColorTexture(0.45, 0.85, 0.45, 0.35)
+    if spend.CampCur().fire then fr.fill:SetColorTexture(1.00, 0.60, 0.25, 0.35) else fr.fill:SetColorTexture(0.45, 0.85, 0.45, 0.35) end
     fr.fill:SetWidth(math.max(1, (fr:GetWidth() or 200) * pct))
     fr.fill:Show()
 end
@@ -4325,10 +4366,11 @@ function spend.CampBar()
     b.time = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     b.time:SetPoint("TOPRIGHT", -6, -4)
     b:SetScript("OnUpdate", function(self)
-        if not spend.camp.cur then self:Hide(); return end
+        if not spend.CampCur() then self:Hide(); return end
         local label, value, pct = spend.CampText()
         self.text:SetText(label)
         self.time:SetText(value)
+        if spend.CampCur().fire then self.fill:SetColorTexture(1.00, 0.60, 0.25, 0.9) else self.fill:SetColorTexture(0.45, 0.85, 0.45, 0.9) end
         self.fill:SetWidth(math.max(1, (self:GetWidth() - 4) * pct))
     end)
     b:SetScript("OnEnter", function(self)
