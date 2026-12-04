@@ -21,7 +21,7 @@ local SRC_OTHER = "Other"
 
 local DEFAULTS = {
     rows = { time = true, xp = true, value = true, net = true,
-        skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, crafting = false, quests = false, combat = false },
+        skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, quests = false, combat = false },
     goals = { gold = 0, xp = 0 },
     lootOpen = { coin = false, items = false, quest = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
     ahBids = {}, -- bids placed and not yet won or outbid
@@ -649,8 +649,8 @@ function spend.Install()
     local ah = spend.ah
     -- remember the item put in the auction slot (the slot can be empty again by the time the post goes through)
     spend.Hook("TakeTaxiNode", function(index) spend.FlightTaken(index) end)
-    spend.Hook("DoTradeSkill", function(index) spend.CraftStart(GetTradeSkillInfo and (GetTradeSkillInfo(index))) end)
-    spend.Hook("DoCraft", function(index) spend.CraftStart(GetCraftInfo and (GetCraftInfo(index))) end)
+    spend.Hook("DoTradeSkill", function(index) spend.CraftStart(GetTradeSkillInfo and (GetTradeSkillInfo(index)), "trade", index) end)
+    spend.Hook("DoCraft", function(index) spend.CraftStart(GetCraftInfo and (GetCraftInfo(index)), "craft", index) end)
     spend.Hook("ClickAuctionSellItemButton", function()
         local name = GetAuctionSellItemInfo and GetAuctionSellItemInfo()
         if name then ah.sellName = name end
@@ -789,9 +789,52 @@ function spend.CraftOpen(kind)
     else c.prof, c.want = nil, nil end
     if c.prof == "UNKNOWN" or c.prof == "" then c.prof = nil end
 end
--- the recipe you clicked (Create or Create All), so only that spell counts as a craft
-function spend.CraftStart(name)
-    if name then spend.craft.want, spend.craft.last = name, GetTime() end
+-- What an item is worth, in copper each: the auction price from Auctionator or TSM when one is installed
+-- (and has seen the item), otherwise what a vendor pays. Second value: the vendor price; third: true if AH.
+function spend.ItemValue(link)
+    local id = link and tonumber(link:match("item:(%d+)"))
+    if not id then return 0, 0, false end
+    local vend = select(11, GetInfo(link)) or 0
+    local ah
+    -- TSM's market value first, Auctionator's last-scanned price if TSM doesn't know the item
+    if TSM_API and TSM_API.GetCustomPriceValue then
+        local ok, v = pcall(TSM_API.GetCustomPriceValue, "dbmarket", "i:" .. id)
+        if ok and type(v) == "number" and v > 0 then ah = v end
+    end
+    local api = Auctionator and Auctionator.API and Auctionator.API.v1
+    if not ah and api and api.GetAuctionPriceByItemID then
+        local ok, v = pcall(api.GetAuctionPriceByItemID, "SimpleSessionTracker", id)
+        if ok and type(v) == "number" and v > 0 then ah = v end
+    end
+    return ah or vend, vend, ah ~= nil
+end
+
+-- the recipe you clicked (Create or Create All), so only that spell counts as a craft;
+-- its mats and what it makes are noted now, while the profession window still shows them
+function spend.CraftStart(name, kind, index)
+    if not name then return end
+    local c = spend.craft
+    c.want, c.last, c.recipe = name, GetTime(), nil
+    if not index then return end
+    pcall(function()
+        local r = { mats = {} }
+        local num, matInfo, matLink
+        if kind == "trade" then
+            num, matInfo, matLink = GetTradeSkillNumReagents, GetTradeSkillReagentInfo, GetTradeSkillReagentItemLink
+            r.out = GetTradeSkillItemLink and GetTradeSkillItemLink(index)
+            local lo, hi = 1, 1
+            if GetTradeSkillNumMade then lo, hi = GetTradeSkillNumMade(index) end
+            r.made = ((lo or 1) + (hi or lo or 1)) / 2
+        else
+            num, matInfo, matLink = GetCraftNumReagents, GetCraftReagentInfo, GetCraftReagentItemLink
+        end
+        for i = 1, (num and num(index) or 0) do
+            local _, _, count = matInfo(index, i)
+            local link = matLink and matLink(index, i)
+            if link and count then r.mats[#r.mats + 1] = { link = link, n = count } end
+        end
+        c.recipe = r
+    end)
 end
 function spend.CraftDone(spellID)
     local c = spend.craft
@@ -799,12 +842,29 @@ function spend.CraftDone(spellID)
     if not (c.prof and c.want and name and name == c.want) then return end
     c.last = GetTime()
     local prof = c.prof
+    -- what this one craft cost in mats and what it made is worth (prices as of now)
+    local cost, val, vend, ah = 0, 0, 0, false
+    local r = c.recipe
+    if r then
+        for _, m in ipairs(r.mats) do
+            local p, _, isAH = spend.ItemValue(m.link)
+            cost = cost + p * m.n
+            ah = ah or isAH
+        end
+        if r.out then
+            local p, v, isAH = spend.ItemValue(r.out)
+            val, vend = p * (r.made or 1), v * (r.made or 1)
+            ah = ah or isAH
+        end
+    end
     Each(function(t)
         t.crafts = t.crafts or {}
         local e = t.crafts[prof]
         if not e then e = { t = 0, n = 0, items = {} }; t.crafts[prof] = e end
         e.n = e.n + 1
         e.items[name] = (e.items[name] or 0) + 1
+        e.cost, e.val, e.vend = (e.cost or 0) + cost, (e.val or 0) + val, (e.vend or 0) + vend
+        if ah then e.ah = true end
     end)
 end
 -- what you're doing now: crafting wins over everything but dead, flying and combat
@@ -1155,6 +1215,70 @@ local function GatherItems(seg, prof)
     return list
 end
 
+-- Professions row: gathering (what you gathered and its worth) and crafting (time, mats cost vs what you made
+-- is worth, profit) together, one line per profession. Worth = auction price when known, else vendor.
+function spend.ProfData(seg)
+    local list, worth, gathered, made = {}, 0, 0, 0
+    for prof, g in pairs(seg.gather or {}) do
+        local v = g.av or g.v or 0
+        list[#list + 1] = { prof = prof, gather = g, v = v }
+        worth, gathered = worth + v, gathered + g.n
+    end
+    for prof, e in pairs(seg.crafts or {}) do
+        if e.t >= 1 or e.n > 0 then
+            -- value added: what you made minus what the mats were worth (enchants make no item: cost only)
+            local profit = (e.val or 0) - (e.cost or 0)
+            list[#list + 1] = { prof = prof, craft = e, v = profit }
+            worth, made = worth + profit, made + e.n
+        end
+    end
+    table.sort(list, function(a, b) return math.abs(a.v) > math.abs(b.v) end)
+    return list, worth, gathered, made
+end
+function spend.ProfText(seg)
+    local list, worth, gathered, made = spend.ProfData(seg)
+    if #list == 0 then return "|cff888888none yet|r" end
+    local parts = {}
+    if gathered > 0 then parts[#parts + 1] = gathered .. " gathered" end
+    if made > 0 then parts[#parts + 1] = made .. " made" end
+    return SignedMoney(worth, true) .. "  |cff999999(" .. table.concat(parts, ", ") .. ")|r"
+end
+function spend.ProfList(seg)
+    local open, out = db.lootOpen, {}
+    for _, d in ipairs(spend.ProfData(seg)) do
+        local key = "prof_" .. d.prof
+        local sign = open[key] and "- " or "+ "
+        if d.gather then
+            local g = d.gather
+            out[#out + 1] = { name = sign .. d.prof .. "  |cff999999x" .. g.n .. "|r", v = math.abs(d.v), header = key,
+                vtext = Money(d.v, true) .. (g.ah and "  |cff999999AH|r" or "") }
+            if open[key] then
+                for i, it in ipairs(GatherItems(seg, d.prof)) do
+                    if i > SUB_MAX then break end
+                    out[#out + 1] = { name = "     " .. it.name, v = it.v, vtext = "x" .. it.v, child = true }
+                end
+            end
+        else
+            local e = d.craft
+            out[#out + 1] = { name = sign .. d.prof .. "  |cff999999" .. Dur(e.t) .. ", " .. e.n .. " made|r", v = math.abs(d.v), header = key,
+                vtext = (e.val or e.cost) and SignedMoney(d.v, true) or "|cff999999" .. e.n .. " made|r" }
+            if open[key] then
+                local function Line(label, text) out[#out + 1] = { name = "     |cffbbbbbb" .. label .. "|r", v = 0, vtext = text, child = true } end
+                Line("Mats used", "|cffff6666-|r" .. Money(e.cost or 0, true))
+                Line("What you made" .. (e.ah and " (AH)" or " (vendor)"), Money(e.val or 0, true))
+                if e.ah then Line("Vendor value", Money(e.vend or 0, true)) end
+                if e.t >= 60 then Line("Profit per hour", SignedMoney(d.v / e.t * 3600, true)) end
+                local items = {}
+                for name, c in pairs(e.items or {}) do items[#items + 1] = { name = name, c = c } end
+                table.sort(items, function(a, b) return a.c > b.c end)
+                for i = 1, math.min(#items, SUB_MAX) do
+                    out[#out + 1] = { name = "     " .. items[i].name, v = items[i].c, vtext = "x" .. items[i].c, child = true }
+                end
+            end
+        end
+    end
+    return out
+end
 ------------------------------------------------------------------------
 -- tooltips
 ------------------------------------------------------------------------
@@ -1170,6 +1294,17 @@ end
 
 local function TipLine(left, right)
     GameTooltip:AddDoubleLine(left, right, 0.7, 0.7, 0.7, 1, 1, 1)
+end
+
+function spend.ProfTip(seg)
+    TipTitle("Professions", "What you gathered and what it's worth, and what you crafted: time, mats used vs what you made is worth, and the profit. "
+        .. "Prices are auction prices from TSM (or Auctionator if TSM doesn't know the item), marked AH, otherwise vendor prices. Click a profession to open it.")
+    local list = spend.ProfData(seg)
+    if #list == 0 then GameTooltip:AddLine("None yet.", 0.6, 0.6, 0.6) end
+    for _, d in ipairs(list) do
+        if d.gather then TipLine(d.prof, d.gather.n .. " gathered  " .. Money(d.v, true))
+        else TipLine(d.prof .. "  |cff999999" .. Dur(d.craft.t) .. "|r", d.craft.n .. " made  " .. SignedMoney(d.v, true)) end
+    end
 end
 
 -- biggest entries of a name -> value table
@@ -1337,17 +1472,8 @@ local function RowTip(r)
         local sk = SkillList(s)
         if #sk == 0 then GameTooltip:AddLine("None yet.", 0.6, 0.6, 0.6) end
         for _, e in ipairs(sk) do TipLine(e.name, "+" .. e.v) end
-    elseif k == "crafting" then
-        TipTitle("Crafting", "Time spent making things with your professions (Create or Create All), and what you made.")
-        local list = spend.CraftList(s)
-        if #list == 0 then GameTooltip:AddLine("None yet.", 0.6, 0.6, 0.6) end
-        for _, e in ipairs(list) do
-            TipLine(e.name .. "  |cff999999" .. Dur(e.t) .. "|r", spend.CraftMade(e))
-            local items = {}
-            for name, c in pairs(e.items) do items[#items + 1] = { name = name, c = c } end
-            table.sort(items, function(a, b) return a.c > b.c end)
-            for i = 1, math.min(#items, 5) do TipLine("     |cffbbbbbb" .. items[i].name .. "|r", "x" .. items[i].c) end
-        end
+    elseif k == "gather" then
+        spend.ProfTip(s)
     elseif k == "zones" then
         TipTitle("Zones", "Time spent in each zone, with XP and gold (loot) per hour there, to find the best place to level or farm.")
         local list = spend.ZoneList(s)
@@ -1395,8 +1521,7 @@ local ROWS = {
     { key = "exp",    label = "Expenses",      color = { 0.85, 0.35, 0.35 } },
     { key = "ah",     label = "Auction house", color = { 0.90, 0.60, 0.25 } },
     { key = "zones",  label = "Zones",         color = { 0.45, 0.80, 0.55 } },
-    { key = "crafting", label = "Crafting",    color = { 0.80, 0.60, 0.95 } },
-    { key = "gather", label = "Gathering",     color = { 0.30, 0.80, 0.75 } },
+    { key = "gather", label = "Professions",   color = { 0.30, 0.80, 0.75 } }, -- gathering + crafting (key kept for saved settings)
     { key = "skills", label = "Skill-ups",     color = { 0.95, 0.55, 0.25 } },
     { key = "rep",    label = "Reputation",    color = { 0.35, 0.75, 0.95 } },
     { key = "pvp",    label = "PvP",           color = { 0.90, 0.25, 0.25 } },
@@ -1499,13 +1624,6 @@ local function SubList()
         return list
     end
     if k == "exp" then return Top(s.exp, SUB_MAX) end
-    if k == "crafting" then
-        local list = {}
-        for _, e in ipairs(spend.CraftList(s)) do
-            list[#list + 1] = { name = e.name .. "  |cff999999" .. Dur(e.t) .. "|r", v = e.t, vtext = spend.CraftMade(e) }
-        end
-        return list
-    end
     if k == "zones" then
         local list = {}
         for _, e in ipairs(spend.ZoneList(s)) do
@@ -1550,11 +1668,7 @@ local function SubList()
         for i = #list, SUB_MAX + 1, -1 do list[i] = nil end
         return list
     end
-    if k == "gather" then
-        local list = GatherItems(s)
-        for i = #list, SUB_MAX + 1, -1 do list[i] = nil end
-        return list
-    end
+    if k == "gather" then return spend.ProfList(s) end
     if k == "skills" then
         local list = SkillList(s)
         for i = #list, SUB_MAX + 1, -1 do list[i] = nil end
@@ -1602,12 +1716,6 @@ Render = function()
                     if e == 0 then return "|cff888888none yet|r" end
                     return "|cffff6666-|r" .. Money(e) .. Rate(Money(PerHour(e), true))
                 end)(),
-                crafting = (function()
-                    local list, t, n = spend.CraftList(s), 0, 0
-                    if #list == 0 then return "|cff888888none yet|r" end
-                    for _, e in ipairs(list) do t, n = t + e.t, n + e.n end
-                    return Dur(t) .. "  |cff999999(" .. n .. " made)|r"
-                end)(),
                 zones = (function()
                     local list = spend.ZoneList(s)
                     if #list == 0 then return "|cff888888none yet|r" end
@@ -1631,11 +1739,7 @@ Render = function()
                     for _, e in ipairs(list) do total = total + e.v end
                     return Signed(total) .. "  |cff999999(" .. #list .. (#list == 1 and " faction)" or " factions)") .. "|r"
                 end)(),
-                gather = (function()
-                    local n, gv = GatherTotals(s)
-                    if n == 0 then return "|cff888888none yet|r" end
-                    return Money(gv, true) .. "  |cff999999(" .. n .. ")|r"
-                end)(),
+                gather = spend.ProfText(s),
                 skills = (function()
                     local g, n = SkillTotal(s)
                     if n == 0 then return "|cff888888none yet|r" end
@@ -1655,8 +1759,8 @@ Render = function()
             if want ~= laidOutSubs then Layout(); return end
             local money = db.expanded ~= "xp" and db.expanded ~= "skills" and db.expanded ~= "gather" and db.expanded ~= "rep"
             local whole = (db.expanded == "xp" and s.xp) or (db.expanded == "time" and s.elapsed) or (db.expanded == "skills" and SkillTotal(s))
-                or (db.expanded == "gather" and GatherTotals(s))
-                or (db.expanded == "rep" and 0) or (db.expanded == "net" and 0) or (db.expanded == "ah" and 0) or (db.expanded == "zones" and 0) or (db.expanded == "crafting" and 0)
+                or (db.expanded == "gather" and 0)
+                or (db.expanded == "rep" and 0) or (db.expanded == "net" and 0) or (db.expanded == "ah" and 0) or (db.expanded == "zones" and 0)
                 or (db.expanded == "exp" and SumTbl(s.exp)) or total
             local top = 0
             for _, e in ipairs(list) do if e.v > top then top = e.v end end
@@ -3714,10 +3818,9 @@ local function BuildOptions()
         value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted and vendor value at the top, then items by where they dropped.",
         net = "Your real gold change: all income minus all expenses. Hover for the breakdown.",
         exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots.",
-        crafting = "Time spent crafting with each profession, and what you made.",
         zones = "Time in each zone with XP and gold per hour there, to find the best place to level or farm.",
         ah = "Auction house trading: gold made and spent per item, deposits, and expired or cancelled auctions. Click the row for the lists.",
-        gather = "Items from mining, herbalism, skinning and fishing.",
+        gather = "Your professions: what you gathered and what it's worth, and what you crafted: time, mats used vs what you made is worth, profit. Uses TSM (or Auctionator) prices when you have them, else vendor prices. Click a profession for details.",
         skills = "Skill points gained in professions and weapon skills.",
         rep = "Reputation gained per faction.",
         combat = "Share of time spent in combat, and number of fights.",
@@ -4234,6 +4337,12 @@ local function OnLoot(msg)
     local src, prof
     if quest then src = SRC_QUEST else src, prof = CurrentLootSource() end
     itemName = itemName or link:match("%[(.-)%]") or link
+    -- gathered items are also valued at their auction price when Auctionator or TSM knows it
+    local gval, gah = 0, false
+    if prof then
+        local p, _, isAH = spend.ItemValue(link)
+        gval, gah = p * count, isAH
+    end
     Each(function(t)
         t.items = t.items + count
         t.loot = t.loot + value
@@ -4251,6 +4360,8 @@ local function OnLoot(msg)
             if not g then g = { n = 0, v = 0, items = {} }; t.gather[prof] = g end
             g.n = g.n + count
             g.v = g.v + value
+            g.av = (g.av or 0) + gval
+            if gah then g.ah = true end
             AddTo(g.items, itemName, count)
         end
         if value > 0 then
@@ -4306,7 +4417,12 @@ ev:SetScript("OnEvent", function(_, event, ...)
             db.defaultsVersion = 3
             db.pendingDefaults = true
         end
-        db.defaultsVersion = 4
+        if (db.defaultsVersion or 0) < 5 then -- Gathering and Crafting became one Professions row
+            if db.rows and db.rows.crafting then db.rows.gather = true end
+            if db.rows then db.rows.crafting = nil end
+            if db.expanded == "crafting" then db.expanded = "gather" end
+        end
+        db.defaultsVersion = 5
         if db.demoSaved then -- settings left over from a pre-release test build
             local d = db.demoSaved
             db.rows, db.perHour, db.scale, db.alpha = d.rows, d.perHour, d.scale, d.alpha
