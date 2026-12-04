@@ -2101,12 +2101,9 @@ local function ConfirmReset()
     StaticPopup_Show("SIMPLESESSIONTRACKER_RESET")
 end
 
--- Resize grip, bottom right of the main window (like Details!). Width is free. The window's height follows
--- its rows, so dragging it taller or shorter sets how many lines show under a clicked row (the rest scroll).
+-- Resize grip, bottom right of the main window: dragging it scales the whole window evenly (the Size setting,
+-- shared with the other windows), around its top-left corner. Width on its own is a setting.
 function spend.MainGrip()
-    frame:SetResizable(true)
-    if frame.SetResizeBounds then frame:SetResizeBounds(180, TITLE_H, 600, 1200)
-    elseif frame.SetMinResize then frame:SetMinResize(180, TITLE_H); frame:SetMaxResize(600, 1200) end
     local grip = CreateFrame("Button", nil, frame)
     grip:SetSize(14, 14)
     grip:SetPoint("BOTTOMRIGHT", -1, 1)
@@ -2114,28 +2111,32 @@ function spend.MainGrip()
     grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
-    local startH, startSubs
+    -- where the drag started, in screen pixels, and the window's size there
+    local sx, sy, sScale, sW, sH
+    local function Drag()
+        local x, y = GetCursorPosition()
+        local r = ((sW + x - sx) / sW + (sH + sy - y) / sH) / 2 -- right and down both make it bigger
+        local v = math.max(0.5, math.min(2, math.floor(sScale * r / 0.05 + 0.5) * 0.05))
+        if v ~= db.scale then db.scale = v; ScaleWindow(frame) end
+    end
     grip:SetScript("OnMouseDown", function()
         if db.locked then return end
-        startH, startSubs = frame:GetHeight(), laidOutSubs
-        frame:StartSizing("BOTTOMRIGHT")
+        sx, sy = GetCursorPosition()
+        sScale = db.scale
+        local es = frame:GetEffectiveScale()
+        sW, sH = math.max(1, frame:GetWidth() * es), math.max(1, frame:GetHeight() * es)
+        grip:SetScript("OnUpdate", Drag)
     end)
     grip:SetScript("OnMouseUp", function()
-        if not startH then return end
-        frame:StopMovingOrSizing()
-        db.width = math.floor(frame:GetWidth() + 0.5)
-        if startSubs > 0 then
-            local lines = startSubs + math.floor((frame:GetHeight() - startH) / (SUB_H + 1) + 0.5)
-            db.subRows = math.max(3, math.min(SUB_ROWS, lines))
-        end
-        startH = nil
+        if not grip:GetScript("OnUpdate") then return end
+        grip:SetScript("OnUpdate", nil)
         SnapFrame()
-        Layout()
+        Layout() -- the other windows follow the new size
+        if options and options:IsShown() then options:Hide(); options:Show() end -- Size slider shows it
     end)
     grip:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine("Resize", 1, 0.82, 0)
-        GameTooltip:AddLine("Drag sideways for width. With a row opened, drag up or down for how many lines show under it.", 0.8, 0.8, 0.8, true)
         GameTooltip:Show()
     end)
     grip:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -3909,6 +3910,9 @@ local function BuildOptions()
     end, "Left-click shows or hides the window, right-click opens settings, shift-click resets. /sst minimap brings it back.")
     y = y - 6
     Slider(o, "Size", y, 0.5, 2, 0.05, function() return db.scale end, function(v) db.scale = v; Layout() end, "%.2f"); y = y - 44
+    Slider(o, "Width", y, 180, 500, 5, function() return db.width or WIDTH end, function(v)
+        db.width = v; if frame then frame:SetWidth(v) end
+    end, "%d"); y = y - 44
     Slider(o, "Background opacity", y, 0, 1, 0.05, function() return db.alpha end, function(v)
         db.alpha = v; bg:SetColorTexture(0.05, 0.05, 0.06, v)
         if srcFrame then srcFrame.bg:SetColorTexture(0.05, 0.05, 0.06, v) end
