@@ -4108,6 +4108,7 @@ function spend.FlightRate(map)
 end
 function spend.FlightTipText(f)
     if f.known then return "This route takes about " .. Dur(f.len) .. "." end
+    if f.len and f.rev then return "First time on this route: about " .. Dur(f.len) .. ", from the flight back the other way. It's being timed now, so next time it's exact." end
     if f.len then return "First time on this route: about " .. Dur(f.len) .. ", estimated from its length on the flight map. It's being timed now, so next time it's exact." end
     return "First time on this route: it's being timed now, so next time you'll see a countdown."
 end
@@ -4263,9 +4264,17 @@ function spend.FlightTick()
                 base = ft and fac and ft[fac] and p.full and ft[fac][p.full] -- full names, as the game shows them
                 if base then known = base * spend.FlightScale() end
             end
+            -- not timed in this direction yet: the flight back the other way, shown as an estimate ("~")
+            local est
+            if not known and p.full then
+                local fe = SimpleSessionTrackerFlightEstimates
+                local fac = UnitFactionGroup and UnitFactionGroup("player")
+                est = fe and fac and fe[fac] and fe[fac][p.full]
+            end
             fl.cur = { from = p.from, to = p.to, start = p.at, len = known, known = known ~= nil, dist = p.dist, map = p.map, base = base, full = p.full }
             -- a route not flown yet: estimate it from its length on the flight map
-            if not known and p.dist then fl.cur.len = p.dist * spend.FlightRate(p.map) end
+            if est then fl.cur.len, fl.cur.rev = est * spend.FlightScale(), true
+            elseif not known and p.dist then fl.cur.len = p.dist * spend.FlightRate(p.map) end
             -- the clock starts when you click the destination; take-off follows within a second or two
             if db.flightTimer and db.flightBar then
                 local b = spend.FlightBar()
