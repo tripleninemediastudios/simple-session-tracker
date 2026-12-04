@@ -378,6 +378,7 @@ function aura.Scan()
                 if n == f or n:find(f, 1, true) then st.food = true end
             end
             if n == "resting" then st.resting, st.restDur, st.restExp = true, dur, expires end
+            if n == "frequent flier" or n == "frequent flyer" then st.flier = true end -- Legacy perk: flights 20% faster
             if n:find("campfire") then
                 st.fire = true
                 -- "Welcoming Campfire": a one-minute countdown while you sit at a fire; stay put and you get
@@ -4087,6 +4088,16 @@ function spend.FlightTaken(index)
     spend.flight.pending = { from = from, to = to, at = GetTime(), dist = dist > 0 and dist or nil, map = tostring(map) }
 end
 
+-- built-in flight times are for a normal-speed flight: Frequent Flier (Legacy perk) flies 20% faster. Once you've
+-- landed a flight or two, the real ratio of your flights to the built-in times is used instead, so it fixes itself.
+function spend.FlightScale()
+    local fs = db.flightScale
+    if fs and fs.n and fs.n >= 1 then return fs.r end
+    local ok, b = pcall(aura.Get)
+    if ok and b and b.flier then return 1 / 1.2 end
+    return 1
+end
+
 -- seconds per unit of flight-map distance on this map: learned from your own flights, a rough guess until then
 spend.FLIGHT_RATE_GUESS = 700
 function spend.FlightRate(map)
@@ -4221,12 +4232,14 @@ function spend.FlightTick()
             local route = p.from .. " > " .. p.to
             -- your own timed flight first, else the built-in flight times (FlightTimes.lua)
             local known = acct.flights[route]
+            local base
             if not known then
                 local ft = SimpleSessionTrackerFlightTimes
                 local fac = UnitFactionGroup and UnitFactionGroup("player")
-                known = ft and fac and ft[fac] and ft[fac][route]
+                base = ft and fac and ft[fac] and ft[fac][route]
+                if base then known = base * spend.FlightScale() end
             end
-            fl.cur = { from = p.from, to = p.to, start = p.at, len = known, known = known ~= nil, dist = p.dist, map = p.map }
+            fl.cur = { from = p.from, to = p.to, start = p.at, len = known, known = known ~= nil, dist = p.dist, map = p.map, base = base }
             -- a route not flown yet: estimate it from its length on the flight map
             if not known and p.dist then fl.cur.len = p.dist * spend.FlightRate(p.map) end
             -- the clock starts when you click the destination; take-off follows within a second or two
@@ -4255,6 +4268,14 @@ function spend.FlightTick()
                 or (not f.known and (not (f.len and learned) or math.abs(t - f.len) < f.len * 0.5)))
             if ok then
                 acct.flights[f.from .. " > " .. f.to] = math.floor(t + 0.5)
+                -- how your flights compare with the built-in times (the Frequent Flier perk, or a patch): learn it
+                if f.base and f.base > 20 then
+                    local r = t / f.base
+                    if r > 0.5 and r < 1.3 then
+                        local fs = db.flightScale
+                        db.flightScale = { r = fs and (fs.r * fs.n + r) / (fs.n + 1) or r, n = math.min(10, (fs and fs.n or 0) + 1) }
+                    end
+                end
                 -- and teach the estimate: seconds per unit of map distance on this map
                 if f.dist and f.map then
                     acct.flightCal = acct.flightCal or {}
