@@ -4467,7 +4467,9 @@ function spend.CampCheck()
     local stacks, wrExp = b.wrStacks, b.wrExp
     if on and not c.cur then
         local now = GetTime()
-        c.cur = { start = now, len = stacks and 60 or 180, refresh = stacks ~= nil, wrExp = wrExp, stacks = stacks or 0 }
+        -- a refresh only works if Well-Rested is still on when the minute is up; about to run out = a full sleep
+        local refresh = stacks ~= nil and not (wrExp and wrExp > 0 and wrExp - now < 65)
+        c.cur = { start = now, len = refresh and 60 or 180, refresh = refresh, wrExp = wrExp, stacks = stacks or 0 }
         -- if the game puts a short timer on the sleep itself, trust that instead
         if dur and dur > 0 and dur <= 600 and expires and expires > now then
             c.cur.len = dur; c.cur.start = expires - dur
@@ -4476,6 +4478,11 @@ function spend.CampCheck()
     elseif not on and c.cur then
         c.cur = nil -- got up (finished or cancelled)
         if spend.campBar and not c.fire then spend.campBar:Hide() end
+    elseif c.cur and c.cur.refresh and not stacks then
+        -- Well-Rested ran out during a refresh: the stacks build from nothing, so it's the full 3 minutes after all
+        local cur = c.cur
+        cur.refresh, cur.done, cur.stacks = false, nil, 0
+        cur.len = math.max(180, GetTime() - cur.start + 1)
     elseif c.cur and not c.cur.done then
         local cur = c.cur
         cur.stacks = stacks or 0
