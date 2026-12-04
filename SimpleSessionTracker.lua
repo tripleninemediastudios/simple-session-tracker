@@ -336,8 +336,12 @@ local TIME_ORDER = { "combat", "dead", "flight", "craft", "mount", "sleep", "cam
 -- your buff number i: name and spell ID (newer clients dropped UnitBuff for C_UnitAuras)
 local function BuffAt(i)
     if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
-        local a = C_UnitAuras.GetBuffDataByIndex("player", i)
-        if a then return a.name, a.spellId, a.applications, a.duration, a.expirationTime end
+        -- this client hides auras from addons at times (in combat): treat that as "can't see", never an error
+        local ok, a = pcall(C_UnitAuras.GetBuffDataByIndex, "player", i)
+        if ok and a then
+            if issecretvalue and issecretvalue(a.name) then return nil end
+            return a.name, a.spellId, a.applications, a.duration, a.expirationTime
+        end
         return nil
     end
     if UnitBuff then
@@ -4035,6 +4039,14 @@ local function RestingAura()
 end
 
 function spend.CampTick()
+    -- buffs can't be read in combat on this client, and you can't be sleeping then anyway
+    if UnitAffectingCombat("player") or (InCombatLockdown and InCombatLockdown()) then return end
+    if not pcall(spend.CampCheck) then
+        spend.camp.cur = nil
+        if spend.campBar then spend.campBar:Hide() end
+    end
+end
+function spend.CampCheck()
     local c = spend.camp
     local on, dur, expires = RestingAura()
     local stacks, wrExp = WellRested()
