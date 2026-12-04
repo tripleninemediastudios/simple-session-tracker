@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.0
+
+- Flight timer: knows about the Frequent Flier Legacy perk (flights 20% faster), and works out each character's speed over a few flights. Each character keeps its own flight times, so the countdown is right whatever its speed.
+- Flight timer: exact times for every flight path built in, Alliance and Horde, so the countdown is right the first time you fly a route. Your own timed flights still take over; the map estimate is only for routes not in the list.
+- Flight timer keeps going across a logout or /reload: log back in still on the flight and the countdown picks up where it was.
+- AFK time: the Time tooltip shows how long you were AFK and what share of your logged-in time that was, for sessions, days, runs and lifetime. It is kept apart from your totals and never changes per-hour rates. The Lifetime views also get their own Time tooltip text.
+- Campfire timer: sitting at a campfire pops up a bar (orange) counting down the Welcoming Campfire minute until your camp buffs start, like the flight and sleeping bag bars. Moving away just ends it. Same setting as the sleeping bag timer
+- Main window: drag the bottom-right corner to make the whole window bigger or smaller (same as the Size setting). New settings: Width, and Lines under an opened row (5 to 30)
+- Flight timer: routes you haven't flown yet now count down too, with an estimate (~1:20) from the route's length on the flight map. The estimate gets better with every flight you take, and once you've flown a route its time is exact. Time spent flying still counts in the Time row
+- Professions row: Gathering and Crafting are now one row, one line per profession (your old Gathering or Crafting choice carries over). Gathering shows what you gathered and what it's worth; crafting shows time, how many you made, mats used vs what you made is worth, profit, profit per hour and vendor value. Click a profession to open it. Prices come from TSM, or Auctionator if TSM doesn't know the item (marked AH), otherwise vendor prices
+- Sleeping bag timer: while you're in a sleeping bag, a bar under the Time row counts down until your Well-Rested stacks are full (3 minutes from nothing, 1 minute if you already have Well-Rested) and turns green when you can get up. Getting up early just ends it. Turn it off in settings; "Timers: separate bar too" gives it its own draggable bar like the flight timer
+
 ## 1.4.0
 
 - Graph: drag it from anywhere (the chart or the toolbar), not just the title bar
@@ -28,7 +40,7 @@
 - Time to 60: hover the XP row to see the XP left to max level and about how long it will take at your last 7 days' XP per hour
 - New optional Zones row: time in each zone with XP and gold per hour there
 - Weekly summary: the first time you log in on a new week, a one-line recap of last week goes in your chat window (only you see it). Turn it off in settings; `/sst week` shows it any time
-- Data broker feed for Titan Panel, ElvUI, Bazooka and similar bars: XP and gold per hour, hover for more, click to show or hide (only if one of those is installed)
+- Data broker feed for info bars: XP and gold per hour, hover for more, click to show or hide (only if you use one)
 - Graph toolbar is one clean row: stat, Compare, time range (This session, last 7 to 90, all time, by day/week/month), character and Options (per hour, running total, average and goal lines, split, line or bars)
 - Graph: axis numbers in whole units (5s, 1g 50s), and days you didn't play are gaps instead of zeros
 - The graph and settings windows can overlap either way: the one you click or open last is on top
@@ -52,7 +64,7 @@
 
 - Dungeon runs (setting, on by default): each dungeon or raid run is tracked on its own while the session keeps counting. The window switches to the run (titled with the dungeon name) while you are inside, and back to the session when you leave. Runs are saved when you leave (a corpse run keeps the run open for 10 minutes)
 - Session history: resetting keeps the old session. Click the window title to switch between the current session, past sessions and dungeon runs; hover one for a full summary
-- Sources: click the XP, Coin, Loot or Total row to list which mobs and sources it came from, or turn on the sources window for Details-style XP and gold bars
+- Sources: click the XP, Coin, Loot or Total row to list which mobs and sources it came from, or turn on the sources window for XP and gold bars
 - XP row: time to next level, and a "rested" tag while you have rested XP
 - Hover any row for details: XP per hour, kills and XP per kill, kills to level, quest vs kill XP, loot by quality, best drops
 - Hover explanations on every button and setting
@@ -82,7 +94,7 @@
 
 First release.
 
-- Small Details-style window showing your session: time, XP gained, coin looted, and the vendor value of looted items
+- Small window showing your session: time, XP gained, coin looted, and the vendor value of looted items
 - Optional per-hour rates and a Total row (coin + loot value)
 - Session keeps counting across logins and only resets when you press Reset; time pauses while you're logged out
 - Pause button, plus a confirm dialog before resetting

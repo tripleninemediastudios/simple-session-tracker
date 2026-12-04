@@ -1,8 +1,8 @@
 # Simple Session Tracker
 
-A small Details!-style World of Warcraft addon (Classic / WoW Forever) that tracks your play session in one window.
+A small World of Warcraft addon (Classic / WoW Forever) that tracks your play session in one window.
 
-- **Rows:** time, XP (per hour, time to level), loot value, net gold. Optional rows: quests, expenses, auction house, gathering, skill-ups, reputation, combat, PvP. Click a row for its breakdown, hover it for details.
+- **Rows:** time, XP (per hour, time to level), loot value, net gold. Optional rows: quests, expenses, auction house, professions (gathering and crafting), skill-ups, reputation, combat, PvP. Click a row for its breakdown, hover it for details.
 - **Dungeon runs and battlegrounds** are tracked on their own while the session keeps counting.
 - **History:** past sessions, runs and every day are kept. Click the window title to switch between them.
 - **Graph:** days, weeks or months, for one character or all of them. Pick from 16 stats and show them as a line or bars, per hour or as a running total.

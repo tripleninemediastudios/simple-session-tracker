@@ -1,4 +1,4 @@
--- Simple Session Tracker: a Details!-style window for time, XP, gold looted and loot vendor value.
+-- Simple Session Tracker: a small window for time, XP, gold looted and loot vendor value.
 -- Read-only: it only listens to game events and draws text. No automation.
 -- Minimap button: left-click show/hide, shift-click reset, right-click settings, drag to move.
 -- Commands: /sst  reset | pause | lock | hide | show | options | runs | sources | report | minimap | scale 1.2
@@ -7,7 +7,7 @@ local ADDON_TITLE = "Simple Session Tracker"
 local TAG = "|cff4da6ffSimple Session Tracker|r "
 local ROW_H, WIDTH, TITLE_H = 18, 250, 20
 local PAGE = 15               -- runs / sessions listed at a time (all are kept)
-local SUB_ROWS = 10           -- source lines shown under a clicked row (scroll for more)
+local SUB_ROWS = 30           -- most lines under a clicked row (the "Lines under an opened row" setting; scroll for more)
 local SUB_MAX = 100           -- most lines kept in that list
 local SUB_H = 14
 local RUN_GRACE = 600         -- seconds a run stays open after leaving it dead (corpse run)
@@ -21,7 +21,7 @@ local SRC_OTHER = "Other"
 
 local DEFAULTS = {
     rows = { time = true, xp = true, value = true, net = true,
-        skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, crafting = false, quests = false, combat = false },
+        skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, quests = false, combat = false },
     goals = { gold = 0, xp = 0 },
     lootOpen = { coin = false, items = false, quest = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
     ahBids = {}, -- bids placed and not yet won or outbid
@@ -39,6 +39,7 @@ local DEFAULTS = {
     showETA = true,
     flightTimer = true,
     flightBar = false,
+    campTimer = true,
     collapsed = false,
     sources = { show = false, mode = "xp" },
     days = {},
@@ -335,53 +336,81 @@ local TIME_ORDER = { "combat", "dead", "flight", "craft", "mount", "sleep", "cam
 -- your buff number i: name and spell ID (newer clients dropped UnitBuff for C_UnitAuras)
 local function BuffAt(i)
     if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
-        local a = C_UnitAuras.GetBuffDataByIndex("player", i)
-        if a then return a.name, a.spellId end
-        return nil
+        -- this client hides auras from addons at times (in combat): treat that as "can't see", never an error
+        local ok, a = pcall(C_UnitAuras.GetBuffDataByIndex, "player", i)
+        if not ok then return false end -- hidden: skip it
+        if a then
+            if issecretvalue and issecretvalue(a.name) then return false end
+            return a.name, a.spellId, a.applications, a.duration, a.expirationTime
+        end
+        return nil -- end of the list
     end
     if UnitBuff then
-        local name, _, _, _, _, _, _, _, _, id = UnitBuff("player", i)
-        return name, id
+        local name, _, count, _, dur, expires, _, _, _, id = UnitBuff("player", i)
+        return name, id, count, dur, expires
     end
 end
 
--- eating or drinking: the game's "Food", "Drink" and mage "Refreshment" buffs (and anything named like them)
-local foodNames
-local function Eating()
+-- What your buffs say, read in one pass and only after they change (UNIT_AURA marks the list dirty),
+-- never in combat (this client hides auras from addons then). Between changes the saved answer is used.
+--   food: eating or drinking (the game's "Food", "Drink" and mage "Refreshment" buffs, and anything named like them)
+--   resting: in a WoW Forever sleeping bag ("Resting"); fire: at a campfire ("Welcoming Campfire")
+--   wrStacks / wrExp: the sleeping bag's Well-Rested stacks and when they run out
+-- (one table rather than several locals: the main chunk is close to Lua's 200-local limit)
+local aura = { state = {}, dirty = true, WELL_RESTED_ID = 429959 }
+function aura.Scan()
+    local foodNames = aura.foodNames
     if not foodNames then
         foodNames = { "food", "drink", "refreshment" }
         for _, id in ipairs({ 433, 430 }) do
             local n = SpellName(id)
             if n then foodNames[#foodNames + 1] = n:lower() end
         end
+        aura.foodNames = foodNames
     end
+    local st = {}
     for i = 1, 40 do
-        local name = BuffAt(i)
-        if not name then return false end
-        name = name:lower()
-        for _, f in ipairs(foodNames) do
-            if name == f or name:find(f, 1, true) then return true end
+        local name, id, count, dur, expires = BuffAt(i)
+        if name == nil then break end
+        if name then
+            local n = name:lower()
+            for _, f in ipairs(foodNames) do
+                if n == f or n:find(f, 1, true) then st.food = true end
+            end
+            if n == "resting" then st.resting, st.restDur, st.restExp = true, dur, expires end
+            if n == "frequent flier" or n == "frequent flyer" then st.flier = true end -- Legacy perk: flights 20% faster
+            if n:find("campfire") then
+                st.fire = true
+                -- "Welcoming Campfire": a one-minute countdown while you sit at a fire; stay put and you get
+                -- the camp buffs for an hour (a longer campfire buff is the result, not the countdown)
+                if n == "welcoming campfire" or (dur and dur > 0 and dur <= 120) then st.fireT, st.fireDur, st.fireExp = true, dur, expires end
+            end
+            -- a Legacy perk shares the Well-Rested name; the sleeping bag's buff is the one on a timer
+            if id == aura.WELL_RESTED_ID or ((n == "well-rested" or n == "well rested") and dur and dur > 0) then
+                st.wrStacks, st.wrExp = math.max(1, count or 1), expires
+            end
         end
     end
-    return false
+    return st
+end
+function aura.Get()
+    if aura.dirty and not (UnitAffectingCombat("player") or (InCombatLockdown and InCombatLockdown())) then
+        aura.dirty = false
+        local ok, st = pcall(aura.Scan)
+        if ok then aura.state = st else aura.dirty = true end
+    end
+    return aura.state
 end
 
 local function Activity()
     if UnitIsDeadOrGhost("player") then return "dead" end
     if UnitOnTaxi and UnitOnTaxi("player") then return "flight" end
     if UnitAffectingCombat("player") then return "combat" end
-    if Eating() then return "food" end
+    local b = aura.Get()
+    if b.food then return "food" end
     if IsMounted and IsMounted() then return "mount" end
-    -- WoW Forever camping: the sleeping bag gives a "Resting" buff, the campfire "Welcoming Campfire"
-    local fire
-    for i = 1, 40 do
-        local name = BuffAt(i)
-        if not name then break end
-        local n = name:lower()
-        if n == "resting" then return "sleep" end
-        if n:find("campfire") then fire = true end
-    end
-    if fire then return "camp" end
+    if b.resting then return "sleep" end
+    if b.fire then return "camp" end
     if IsResting and IsResting() then return "town" end
     return "other"
 end
@@ -626,8 +655,8 @@ function spend.Install()
     local ah = spend.ah
     -- remember the item put in the auction slot (the slot can be empty again by the time the post goes through)
     spend.Hook("TakeTaxiNode", function(index) spend.FlightTaken(index) end)
-    spend.Hook("DoTradeSkill", function(index) spend.CraftStart(GetTradeSkillInfo and (GetTradeSkillInfo(index))) end)
-    spend.Hook("DoCraft", function(index) spend.CraftStart(GetCraftInfo and (GetCraftInfo(index))) end)
+    spend.Hook("DoTradeSkill", function(index) spend.CraftStart(GetTradeSkillInfo and (GetTradeSkillInfo(index)), "trade", index) end)
+    spend.Hook("DoCraft", function(index) spend.CraftStart(GetCraftInfo and (GetCraftInfo(index)), "craft", index) end)
     spend.Hook("ClickAuctionSellItemButton", function()
         local name = GetAuctionSellItemInfo and GetAuctionSellItemInfo()
         if name then ah.sellName = name end
@@ -766,9 +795,52 @@ function spend.CraftOpen(kind)
     else c.prof, c.want = nil, nil end
     if c.prof == "UNKNOWN" or c.prof == "" then c.prof = nil end
 end
--- the recipe you clicked (Create or Create All), so only that spell counts as a craft
-function spend.CraftStart(name)
-    if name then spend.craft.want, spend.craft.last = name, GetTime() end
+-- What an item is worth, in copper each: the auction price from TSM, or Auctionator if TSM doesn't know it
+-- (both optional), otherwise what a vendor pays. Second value: the vendor price; third: true if AH.
+function spend.ItemValue(link)
+    local id = link and tonumber(link:match("item:(%d+)"))
+    if not id then return 0, 0, false end
+    local vend = select(11, GetInfo(link)) or 0
+    local ah
+    -- TSM's market value first, Auctionator's last-scanned price if TSM doesn't know the item
+    if TSM_API and TSM_API.GetCustomPriceValue then
+        local ok, v = pcall(TSM_API.GetCustomPriceValue, "dbmarket", "i:" .. id)
+        if ok and type(v) == "number" and v > 0 then ah = v end
+    end
+    local api = Auctionator and Auctionator.API and Auctionator.API.v1
+    if not ah and api and api.GetAuctionPriceByItemID then
+        local ok, v = pcall(api.GetAuctionPriceByItemID, "SimpleSessionTracker", id)
+        if ok and type(v) == "number" and v > 0 then ah = v end
+    end
+    return ah or vend, vend, ah ~= nil
+end
+
+-- the recipe you clicked (Create or Create All), so only that spell counts as a craft;
+-- its mats and what it makes are noted now, while the profession window still shows them
+function spend.CraftStart(name, kind, index)
+    if not name then return end
+    local c = spend.craft
+    c.want, c.last, c.recipe = name, GetTime(), nil
+    if not index then return end
+    pcall(function()
+        local r = { mats = {} }
+        local num, matInfo, matLink
+        if kind == "trade" then
+            num, matInfo, matLink = GetTradeSkillNumReagents, GetTradeSkillReagentInfo, GetTradeSkillReagentItemLink
+            r.out = GetTradeSkillItemLink and GetTradeSkillItemLink(index)
+            local lo, hi = 1, 1
+            if GetTradeSkillNumMade then lo, hi = GetTradeSkillNumMade(index) end
+            r.made = ((lo or 1) + (hi or lo or 1)) / 2
+        else
+            num, matInfo, matLink = GetCraftNumReagents, GetCraftReagentInfo, GetCraftReagentItemLink
+        end
+        for i = 1, (num and num(index) or 0) do
+            local _, _, count = matInfo(index, i)
+            local link = matLink and matLink(index, i)
+            if link and count then r.mats[#r.mats + 1] = { link = link, n = count } end
+        end
+        c.recipe = r
+    end)
 end
 function spend.CraftDone(spellID)
     local c = spend.craft
@@ -776,12 +848,30 @@ function spend.CraftDone(spellID)
     if not (c.prof and c.want and name and name == c.want) then return end
     c.last = GetTime()
     local prof = c.prof
+    -- what this one craft cost in mats and what it made is worth (prices as of now)
+    local cost, val, vend, ah = 0, 0, 0, false
+    local r = c.recipe
+    if r then
+        for _, m in ipairs(r.mats) do
+            local p, _, isAH = spend.ItemValue(m.link)
+            cost = cost + p * m.n
+            ah = ah or isAH
+        end
+        if r.out then
+            local p, v, isAH = spend.ItemValue(r.out)
+            val, vend = p * (r.made or 1), v * (r.made or 1)
+            ah = ah or isAH
+        end
+    end
     Each(function(t)
         t.crafts = t.crafts or {}
         local e = t.crafts[prof]
         if not e then e = { t = 0, n = 0, items = {} }; t.crafts[prof] = e end
+        if e.cost == nil and e.n > 0 then e.unpriced = e.n end -- made before prices were tracked
         e.n = e.n + 1
         e.items[name] = (e.items[name] or 0) + 1
+        e.cost, e.val, e.vend = (e.cost or 0) + cost, (e.val or 0) + val, (e.vend or 0) + vend
+        if ah then e.ah = true end
     end)
 end
 -- what you're doing now: crafting wins over everything but dead, flying and combat
@@ -801,17 +891,6 @@ function spend.CraftTick(dt, act)
         if not e then e = { t = 0, n = 0, items = {} }; t.crafts[prof] = e end
         e.t = e.t + dt
     end)
-end
-function spend.CraftList(seg)
-    local list = {}
-    for name, e in pairs(seg.crafts or {}) do
-        if e.t >= 1 or e.n > 0 then list[#list + 1] = { name = name, t = e.t, n = e.n, items = e.items or {} } end
-    end
-    table.sort(list, function(a, b) return a.t > b.t end)
-    return list
-end
-function spend.CraftMade(e)
-    return e.n .. " made" .. (e.t >= 60 and e.n > 0 and ("  |cff999999(" .. Short(e.n / e.t * 3600) .. "/hr)|r") or "")
 end
 
 -- weekly summary: last week (Monday to Sunday) once, the first time you log in on a new week
@@ -859,7 +938,7 @@ function spend.WeeklyRecap(force)
     if force then print(spend.WeekLine(0, "This week so far")) end
 end
 
--- data broker feed (Titan Panel, ElvUI, Bazooka...): only when one of them already loaded LibDataBroker
+-- data broker feed for info bars: only when an info bar already loaded LibDataBroker
 function spend.Broker()
     local ldb = LibStub and LibStub("LibDataBroker-1.1", true)
     if not ldb or spend.ldb then return end
@@ -899,8 +978,23 @@ end
 
 -- AFK pause: pause when you go AFK. Any pause you didn't make yourself ends the moment you're not AFK
 -- (checked on the event and every second, so it also restarts after a logout or /reload)
+-- AFK time: counted on its own (seg.afk), whether or not the timer pauses for it. seg.afkOff is the part
+-- the timer didn't count (it was paused), so logged-in time = elapsed + afkOff. Never changes any rate.
+function spend.AfkAdd(seg, dt, off)
+    seg.afk = (seg.afk or 0) + dt
+    seg.afkOff = (seg.afkOff or 0) + off
+end
+function spend.AddAfk(ses, dt)
+    local off = ses.paused and dt or 0
+    spend.AfkAdd(ses, dt, off)
+    if db.run and not db.run.outsideSince then spend.AfkAdd(db.run, dt, off) end
+    spend.AfkAdd(Today(), dt, off)
+    for _, seg in ipairs(spend.lifeList) do spend.AfkAdd(seg, dt, off) end
+end
+
 function spend.AfkCheck()
     local ses = db and db.session
+    spend.isAfk = ses and UnitIsAFK("player") or nil
     if not ses then return end
     if UnitIsAFK("player") then
         if db.afkPause and not ses.paused then
@@ -928,7 +1022,9 @@ spend.LIFE_SKIP = { name = true, started = true, ended = true, day = true, pause
                     tl = true, result = true, outsideSince = true, pvp = true, rank = true }
 function spend.Merge(dst, src, top)
     for k, v in pairs(src) do
-        if not (top and spend.LIFE_SKIP[k]) then
+        if top and (k == "gather" or k == "crafts") and type(v) == "table" then
+            spend.MergeProf(dst, k, v)
+        elseif not (top and spend.LIFE_SKIP[k]) then
             if type(v) == "number" then
                 dst[k] = (type(dst[k]) == "number" and dst[k] or 0) + v
             elseif type(v) == "table" then
@@ -952,6 +1048,27 @@ function spend.Merge(dst, src, top)
         end
     end
     return dst
+end
+
+-- Professions entries saved before 1.5.0 have no auction value (gathering) or prices (crafts): merge them so the
+-- older part still counts (vendor value) or is marked as not priced, and keep the AH tag
+function spend.MergeProf(dst, k, src)
+    dst[k] = type(dst[k]) == "table" and dst[k] or {}
+    for prof, e in pairs(src) do
+        local d = dst[k][prof]
+        if not d then d = { t = 0, n = 0, v = 0, items = {} }; dst[k][prof] = d end
+        if k == "gather" then
+            local dav, sav = d.av or d.v or 0, e.av or e.v or 0
+            spend.Merge(d, e, false)
+            d.av = dav + sav
+        else
+            local function Unpriced(x) return x.unpriced or (x.cost == nil and (x.n or 0) > 0 and x.n) or 0 end
+            local un = Unpriced(d) + Unpriced(e)
+            spend.Merge(d, e, false)
+            d.unpriced = un > 0 and un or nil
+        end
+        if e.ah then d.ah = true end
+    end
 end
 
 -- keep lifetime lists to the top 100 items, mobs and zones so the saved file stays small
@@ -1132,6 +1249,80 @@ local function GatherItems(seg, prof)
     return list
 end
 
+-- Professions row: gathering (what you gathered and its worth) and crafting (time, mats cost vs what you made
+-- is worth, profit) together, one line per profession. Worth = auction price when known, else vendor.
+function spend.ProfData(seg)
+    local list, worth, gathered, made = {}, 0, 0, 0
+    for prof, g in pairs(seg.gather or {}) do
+        local v = g.av or g.v or 0
+        list[#list + 1] = { prof = prof, gather = g, v = v }
+        worth, gathered = worth + v, gathered + g.n
+    end
+    for prof, e in pairs(seg.crafts or {}) do
+        if e.t >= 1 or e.n > 0 then
+            -- value added: what you made minus what the mats were worth (enchants make no item: cost only)
+            local profit = (e.val or 0) - (e.cost or 0)
+            list[#list + 1] = { prof = prof, craft = e, v = profit }
+            worth, made = worth + profit, made + e.n
+        end
+    end
+    table.sort(list, function(a, b) return math.abs(a.v) > math.abs(b.v) end)
+    return list, worth, gathered, made
+end
+function spend.ProfText(seg)
+    local list, worth, gathered, made = spend.ProfData(seg)
+    if #list == 0 then return "|cff888888none yet|r" end
+    local parts = {}
+    if gathered > 0 then parts[#parts + 1] = gathered .. " gathered" end
+    if made > 0 then parts[#parts + 1] = made .. " made" end
+    if #parts == 0 then return worth ~= 0 and SignedMoney(worth, true) or "|cff888888none yet|r" end
+    return SignedMoney(worth, true) .. "  |cff999999(" .. table.concat(parts, ", ") .. ")|r"
+end
+function spend.ProfList(seg)
+    local open, out = db.lootOpen, {}
+    for _, d in ipairs(spend.ProfData(seg)) do
+        -- gathering and crafting can share a name (Mining: mining nodes, and smelting), so keep them apart
+        local key = (d.gather and "profg_" or "profc_") .. d.prof
+        local sign = open[key] and "- " or "+ "
+        if d.gather then
+            local g = d.gather
+            out[#out + 1] = { name = sign .. d.prof .. "  |cff999999x" .. g.n .. "|r", v = math.abs(d.v), header = key,
+                vtext = Money(d.v, true) .. (g.ah and "  |cff999999AH|r" or "") }
+            if open[key] then
+                local items = GatherItems(seg, d.prof)
+                local top = items[1] and items[1].v or 1
+                for i, it in ipairs(items) do
+                    if i > SUB_MAX then break end
+                    -- bars scaled to the profession's own bar: counts and copper don't share a scale
+                    out[#out + 1] = { name = "     " .. it.name, v = math.abs(d.v) * it.v / math.max(1, top), vtext = "x" .. it.v, child = true }
+                end
+            end
+        else
+            local e = d.craft
+            local label = (seg.gather and seg.gather[d.prof]) and (d.prof .. " crafting") or d.prof
+            out[#out + 1] = { name = sign .. label .. "  |cff999999" .. Dur(e.t) .. ", " .. e.n .. " made|r", v = math.abs(d.v), header = key,
+                vtext = (e.val or e.cost) and SignedMoney(d.v, true) or "|cff999999" .. e.n .. " made|r" }
+            if open[key] then
+                local function Line(label, text) out[#out + 1] = { name = "     |cffbbbbbb" .. label .. "|r", v = 0, vtext = text, child = true } end
+                if e.unpriced or not e.cost then
+                    Line("Made before prices were tracked", "|cff999999" .. (e.unpriced or e.n) .. " (not in the profit)|r")
+                end
+                Line("Mats used", "|cffff6666-|r" .. Money(e.cost or 0, true))
+                Line("What you made" .. (e.ah and " (AH)" or " (vendor)"), Money(e.val or 0, true))
+                if e.ah then Line("Vendor value", Money(e.vend or 0, true)) end
+                if e.t >= 60 then Line("Profit per hour", SignedMoney(d.v / e.t * 3600, true)) end
+                local items = {}
+                for name, c in pairs(e.items or {}) do items[#items + 1] = { name = name, c = c } end
+                table.sort(items, function(a, b) return a.c > b.c end)
+                local top = items[1] and items[1].c or 1
+                for i = 1, math.min(#items, SUB_MAX) do
+                    out[#out + 1] = { name = "     " .. items[i].name, v = math.abs(d.v) * items[i].c / math.max(1, top), vtext = "x" .. items[i].c, child = true }
+                end
+            end
+        end
+    end
+    return out
+end
 ------------------------------------------------------------------------
 -- tooltips
 ------------------------------------------------------------------------
@@ -1147,6 +1338,27 @@ end
 
 local function TipLine(left, right)
     GameTooltip:AddDoubleLine(left, right, 0.7, 0.7, 0.7, 1, 1, 1)
+end
+function spend.AfkTip(s)
+    local afk = s.afk or 0
+    if afk < 60 then return end
+    local total = (s.elapsed or 0) + (s.afkOff or 0)
+    TipLine("AFK", Dur(afk) .. (total > 0 and string.format("  |cff999999(%d%% of logged-in time)|r", afk / total * 100) or ""))
+    if (s.afkOff or 0) >= 60 then TipLine("Logged in", Dur(total) .. "  |cff999999(time + AFK pauses)|r") end
+end
+
+function spend.ProfTip(seg)
+    TipTitle("Professions", "What you gathered and what it's worth, and what you crafted: time, mats used vs what you made is worth, and the profit. "
+        .. "Prices are auction prices from TSM (or Auctionator if TSM doesn't know the item), marked AH, otherwise vendor prices. Click a profession to open it.")
+    local list = spend.ProfData(seg)
+    if #list == 0 then GameTooltip:AddLine("None yet.", 0.6, 0.6, 0.6) end
+    for _, d in ipairs(list) do
+        if d.gather then TipLine(d.prof, d.gather.n .. " gathered  " .. Money(d.v, true))
+        else
+            local label = (seg.gather and seg.gather[d.prof]) and (d.prof .. " crafting") or d.prof
+            TipLine(label .. "  |cff999999" .. Dur(d.craft.t) .. "|r", d.craft.n .. " made  " .. SignedMoney(d.v, true))
+        end
+    end
 end
 
 -- biggest entries of a name -> value table
@@ -1242,6 +1454,8 @@ local function RowTip(r)
                 .. (db.resetOnLogin and "Starts over when you log in or press R." or "It keeps going until you press R."))
         elseif db.view == "run" then
             TipTitle("Time: " .. s.name, "Time spent inside this dungeon run. It's saved to the run history when you leave. If you leave dead, it stays open for 10 minutes for the corpse run.")
+        elseif db.view == "life" or db.view == "acct" then
+            TipTitle("Time: " .. SegmentName(db.view), "All your playing time since lifetime tracking started. It counts only while logged in and not paused.")
         elseif db.view:sub(1, 2) == "p:" then
             TipTitle("Time: past session", "A session from before your last reset.")
         else
@@ -1258,6 +1472,7 @@ local function RowTip(r)
                 or "Paused: press > in the title bar to resume.", 1, 0.4, 0.4, true)
         end
         if s.fights > 0 then TipLine("In combat", string.format("%d%%  |cff999999(%d fights)|r", CombatPct(s), s.fights)) end
+        spend.AfkTip(s)
         GameTooltip:AddLine("Double-click the title to shrink the window to one line.", 0.6, 0.6, 0.6, true)
     elseif k == "xp" then
         TipTitle("XP", "All XP gained: kills, quests, exploring and anything else.")
@@ -1314,17 +1529,8 @@ local function RowTip(r)
         local sk = SkillList(s)
         if #sk == 0 then GameTooltip:AddLine("None yet.", 0.6, 0.6, 0.6) end
         for _, e in ipairs(sk) do TipLine(e.name, "+" .. e.v) end
-    elseif k == "crafting" then
-        TipTitle("Crafting", "Time spent making things with your professions (Create or Create All), and what you made.")
-        local list = spend.CraftList(s)
-        if #list == 0 then GameTooltip:AddLine("None yet.", 0.6, 0.6, 0.6) end
-        for _, e in ipairs(list) do
-            TipLine(e.name .. "  |cff999999" .. Dur(e.t) .. "|r", spend.CraftMade(e))
-            local items = {}
-            for name, c in pairs(e.items) do items[#items + 1] = { name = name, c = c } end
-            table.sort(items, function(a, b) return a.c > b.c end)
-            for i = 1, math.min(#items, 5) do TipLine("     |cffbbbbbb" .. items[i].name .. "|r", "x" .. items[i].c) end
-        end
+    elseif k == "gather" then
+        spend.ProfTip(s)
     elseif k == "zones" then
         TipTitle("Zones", "Time spent in each zone, with XP and gold (loot) per hour there, to find the best place to level or farm.")
         local list = spend.ZoneList(s)
@@ -1361,7 +1567,7 @@ local function RowTip(r)
 end
 
 ------------------------------------------------------------------------
--- main window (Details!-like: title bar with buttons, one bar per stat)
+-- main window: title bar with buttons, one bar per stat
 ------------------------------------------------------------------------
 local ROWS = {
     { key = "time",   label = "Time",          color = { 0.30, 0.65, 1.00 } },
@@ -1372,8 +1578,7 @@ local ROWS = {
     { key = "exp",    label = "Expenses",      color = { 0.85, 0.35, 0.35 } },
     { key = "ah",     label = "Auction house", color = { 0.90, 0.60, 0.25 } },
     { key = "zones",  label = "Zones",         color = { 0.45, 0.80, 0.55 } },
-    { key = "crafting", label = "Crafting",    color = { 0.80, 0.60, 0.95 } },
-    { key = "gather", label = "Gathering",     color = { 0.30, 0.80, 0.75 } },
+    { key = "gather", label = "Professions",   color = { 0.30, 0.80, 0.75 } }, -- gathering + crafting (key kept for saved settings)
     { key = "skills", label = "Skill-ups",     color = { 0.95, 0.55, 0.25 } },
     { key = "rep",    label = "Reputation",    color = { 0.35, 0.75, 0.95 } },
     { key = "pvp",    label = "PvP",           color = { 0.90, 0.25, 0.25 } },
@@ -1476,13 +1681,6 @@ local function SubList()
         return list
     end
     if k == "exp" then return Top(s.exp, SUB_MAX) end
-    if k == "crafting" then
-        local list = {}
-        for _, e in ipairs(spend.CraftList(s)) do
-            list[#list + 1] = { name = e.name .. "  |cff999999" .. Dur(e.t) .. "|r", v = e.t, vtext = spend.CraftMade(e) }
-        end
-        return list
-    end
     if k == "zones" then
         local list = {}
         for _, e in ipairs(spend.ZoneList(s)) do
@@ -1527,11 +1725,7 @@ local function SubList()
         for i = #list, SUB_MAX + 1, -1 do list[i] = nil end
         return list
     end
-    if k == "gather" then
-        local list = GatherItems(s)
-        for i = #list, SUB_MAX + 1, -1 do list[i] = nil end
-        return list
-    end
+    if k == "gather" then return spend.ProfList(s) end
     if k == "skills" then
         local list = SkillList(s)
         for i = #list, SUB_MAX + 1, -1 do list[i] = nil end
@@ -1579,12 +1773,6 @@ Render = function()
                     if e == 0 then return "|cff888888none yet|r" end
                     return "|cffff6666-|r" .. Money(e) .. Rate(Money(PerHour(e), true))
                 end)(),
-                crafting = (function()
-                    local list, t, n = spend.CraftList(s), 0, 0
-                    if #list == 0 then return "|cff888888none yet|r" end
-                    for _, e in ipairs(list) do t, n = t + e.t, n + e.n end
-                    return Dur(t) .. "  |cff999999(" .. n .. " made)|r"
-                end)(),
                 zones = (function()
                     local list = spend.ZoneList(s)
                     if #list == 0 then return "|cff888888none yet|r" end
@@ -1608,11 +1796,7 @@ Render = function()
                     for _, e in ipairs(list) do total = total + e.v end
                     return Signed(total) .. "  |cff999999(" .. #list .. (#list == 1 and " faction)" or " factions)") .. "|r"
                 end)(),
-                gather = (function()
-                    local n, gv = GatherTotals(s)
-                    if n == 0 then return "|cff888888none yet|r" end
-                    return Money(gv, true) .. "  |cff999999(" .. n .. ")|r"
-                end)(),
+                gather = spend.ProfText(s),
                 skills = (function()
                     local g, n = SkillTotal(s)
                     if n == 0 then return "|cff888888none yet|r" end
@@ -1625,15 +1809,15 @@ Render = function()
                 if r.key == "xp" then r.label:SetText(rested and "XP |cff4da6ffrested|r" or "XP") end
             end
 
-            if (db.rows.time and spend.FlightNow() ~= nil or false) ~= (spend.flightLaid or false) then Layout(); return end
-            spend.FlightRow()
+            if (db.rows.time and spend.SubTimerNow() ~= nil or false) ~= (spend.flightLaid or false) then Layout(); return end
+            spend.SubTimerRow()
             local list = SubList()
-            local want = db.expanded and db.rows[db.expanded] and math.max(1, math.min(#list, SUB_ROWS)) or 0
+            local want = db.expanded and db.rows[db.expanded] and math.max(1, math.min(#list, db.subRows or 10, SUB_ROWS)) or 0
             if want ~= laidOutSubs then Layout(); return end
             local money = db.expanded ~= "xp" and db.expanded ~= "skills" and db.expanded ~= "gather" and db.expanded ~= "rep"
             local whole = (db.expanded == "xp" and s.xp) or (db.expanded == "time" and s.elapsed) or (db.expanded == "skills" and SkillTotal(s))
-                or (db.expanded == "gather" and GatherTotals(s))
-                or (db.expanded == "rep" and 0) or (db.expanded == "net" and 0) or (db.expanded == "ah" and 0) or (db.expanded == "zones" and 0) or (db.expanded == "crafting" and 0)
+                or (db.expanded == "gather" and 0)
+                or (db.expanded == "rep" and 0) or (db.expanded == "net" and 0) or (db.expanded == "ah" and 0) or (db.expanded == "zones" and 0)
                 or (db.expanded == "exp" and SumTbl(s.exp)) or total
             local top = 0
             for _, e in ipairs(list) do if e.v > top then top = e.v end end
@@ -1743,7 +1927,7 @@ end
 Layout = function()
     if not frame then return end
     local y = TITLE_H + 1
-    local subs = (db.expanded and db.rows[db.expanded]) and math.max(1, math.min(#SubList(), SUB_ROWS)) or 0
+    local subs = (db.expanded and db.rows[db.expanded]) and math.max(1, math.min(#SubList(), db.subRows or 10, SUB_ROWS)) or 0
     laidOutSubs = 0
     spend.flightLaid = false
     if spend.flightRow then spend.flightRow:Hide() end
@@ -1760,8 +1944,8 @@ Layout = function()
                 r:SetPoint("TOPRIGHT", -1, -y)
                 r:Show()
                 y = y + ROW_H + 1
-                if r.key == "time" and spend.FlightNow() then
-                    -- on a flight path: its own bar right under the Time row
+                if r.key == "time" and spend.SubTimerNow() then
+                    -- on a flight path or in a sleeping bag: its own bar right under the Time row
                     local fr = spend.FlightRowFrame()
                     fr:ClearAllPoints()
                     fr:SetPoint("TOPLEFT", 10, -y)
@@ -1943,11 +2127,13 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
     db.expanded = nil
+    db.width, db.subRows = nil, nil -- width and lines under an opened row back to the defaults
+    if frame then frame:SetWidth(WIDTH) end
     -- graph choices too (its position and whether it's open are kept)
     for _, k in ipairs({ "metric", "perHour", "group", "char", "style", "running", "range", "view", "compare", "split", "avg" }) do db.graph[k] = DEFAULTS.graph[k] end
     db.graph.offset = 0
@@ -1972,9 +2158,51 @@ local function ConfirmReset()
     StaticPopup_Show("SIMPLESESSIONTRACKER_RESET")
 end
 
+-- Resize grip, bottom right of the main window: dragging it scales the whole window evenly (the Size setting,
+-- shared with the other windows), around its top-left corner. Width on its own is a setting.
+function spend.MainGrip()
+    local grip = CreateFrame("Button", nil, frame)
+    grip:SetSize(12, 12)
+    grip:SetPoint("TOPLEFT", frame, "BOTTOMRIGHT", -4, 4) -- mostly outside the window, off the bottom row
+    grip:SetFrameLevel(frame:GetFrameLevel() + 20)
+    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+    -- where the drag started, in screen pixels, and the window's size there
+    local sx, sy, sScale, sW, sH
+    local function Drag()
+        local x, y = GetCursorPosition()
+        local r = db.collapsed and (sW + x - sx) / sW -- collapsed: one line high, so go by the width alone
+            or ((sW + x - sx) / sW + (sH + sy - y) / sH) / 2 -- right and down both make it bigger
+        local v = math.max(0.5, math.min(2, math.floor(sScale * r / 0.05 + 0.5) * 0.05))
+        if v ~= db.scale then db.scale = v; ScaleWindow(frame) end
+    end
+    grip:SetScript("OnMouseDown", function()
+        if db.locked then return end
+        sx, sy = GetCursorPosition()
+        sScale = db.scale
+        local es = frame:GetEffectiveScale()
+        sW, sH = math.max(1, frame:GetWidth() * es), math.max(1, frame:GetHeight() * es)
+        grip:SetScript("OnUpdate", Drag)
+    end)
+    grip:SetScript("OnMouseUp", function()
+        if not grip:GetScript("OnUpdate") then return end
+        grip:SetScript("OnUpdate", nil)
+        SnapFrame()
+        Layout() -- the other windows follow the new size
+        if options and options:IsShown() then options:Hide(); options:Show() end -- Size slider shows it
+    end)
+    grip:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Resize", 1, 0.82, 0)
+        GameTooltip:Show()
+    end)
+    grip:SetScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
 local function BuildFrame()
     frame = CreateFrame("Frame", "SimpleSessionTrackerFrame", UIParent)
-    frame:SetWidth(WIDTH)
+    frame:SetWidth(db.width or WIDTH)
     frame:SetScale(db.scale) -- before placing it: the saved spot is stored at this size
     frame:SetFrameStrata("MEDIUM")
     frame:SetClampedToScreen(true)
@@ -2117,6 +2345,7 @@ local function BuildFrame()
         sr:Hide()
         subRows[i] = sr
     end
+    spend.MainGrip()
 
     frame:ClearAllPoints()
     local p = db.pos
@@ -2128,7 +2357,7 @@ local function BuildFrame()
 end
 
 ------------------------------------------------------------------------
--- session / dungeon run list (click the title), like Details! segments
+-- session / dungeon run list (click the title)
 ------------------------------------------------------------------------
 do -- own scope: keeps its helpers out of the file's 200-local limit
 local function MenuItem(i)
@@ -2267,7 +2496,7 @@ end
 end -- session / dungeon run list
 
 ------------------------------------------------------------------------
--- sources window: Details!-style bars of which mobs give the most XP or gold
+-- sources window: bars of which mobs give the most XP or gold
 ------------------------------------------------------------------------
 do -- own scope: keeps its helpers out of the file's 200-local limit
 local MODES = {
@@ -3691,10 +3920,9 @@ local function BuildOptions()
         value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted and vendor value at the top, then items by where they dropped.",
         net = "Your real gold change: all income minus all expenses. Hover for the breakdown.",
         exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots.",
-        crafting = "Time spent crafting with each profession, and what you made.",
         zones = "Time in each zone with XP and gold per hour there, to find the best place to level or farm.",
         ah = "Auction house trading: gold made and spent per item, deposits, and expired or cancelled auctions. Click the row for the lists.",
-        gather = "Items from mining, herbalism, skinning and fishing.",
+        gather = "Your professions: what you gathered and what it's worth, and what you crafted: time, mats used vs what you made is worth, profit. Uses TSM (or Auctionator) prices when you have them, else vendor prices. Click a profession for details.",
         skills = "Skill points gained in professions and weapon skills.",
         rep = "Reputation gained per faction.",
         combat = "Share of time spent in combat, and number of fights.",
@@ -3722,10 +3950,16 @@ local function BuildOptions()
         if not v and spend.flightBar then spend.flightBar:Hide() end
         Render()
     end, "While you're on a flight path, a bar under the Time row shows where you're going and the time left. Each route is learned the first time you fly it (for all your characters).")
-    Box("Flight timer: separate bar too", function() return db.flightBar end, function(v)
+    Box("Sleeping bag & campfire timer", function() return db.campTimer end, function(v)
+        db.campTimer = v
+        if not v and spend.campBar then spend.campBar:Hide() end
+        Render()
+    end, "While you're in a sleeping bag, a bar under the Time row counts down until your Well-Rested stacks are full: 3 minutes from nothing, 1 minute if you already have Well-Rested. At a campfire, it counts down the minute until your camp buffs start. Getting up or moving away just ends it.")
+    Box("Timers: separate bar too", function() return db.flightBar end, function(v)
         db.flightBar = v
         if not v and spend.flightBar then spend.flightBar:Hide() end
-    end, "Also show the countdown as its own small bar you can drag anywhere, handy if you hide the main window. Starts with your next flight.")
+        if not v and spend.campBar then spend.campBar:Hide() end
+    end, "Also show the flight, sleeping bag and campfire countdowns as their own small bars you can drag anywhere, handy if you hide the main window. Starts with your next flight or sleep.")
     lockCheck = Box("Lock window position", function() return db.locked end, SetLocked,
         "Stops the windows being dragged by accident. Same as the padlock in the title bar.")
     Box("Show minimap button", function() return db.minimap.show end, function(v)
@@ -3734,6 +3968,12 @@ local function BuildOptions()
     end, "Left-click shows or hides the window, right-click opens settings, shift-click resets. /sst minimap brings it back.")
     y = y - 6
     Slider(o, "Size", y, 0.5, 2, 0.05, function() return db.scale end, function(v) db.scale = v; Layout() end, "%.2f"); y = y - 44
+    Slider(o, "Width", y, 180, 500, 5, function() return db.width or WIDTH end, function(v)
+        db.width = v; if frame then frame:SetWidth(v) end
+    end, "%d"); y = y - 44
+    Slider(o, "Lines under an opened row", y, 5, SUB_ROWS, 1, function() return db.subRows or 10 end, function(v)
+        db.subRows = v; Layout()
+    end, "%d"); y = y - 44
     Slider(o, "Background opacity", y, 0, 1, 0.05, function() return db.alpha end, function(v)
         db.alpha = v; bg:SetColorTexture(0.05, 0.05, 0.06, v)
         if srcFrame then srcFrame.bg:SetColorTexture(0.05, 0.05, 0.06, v) end
@@ -3784,7 +4024,7 @@ local function BuildOptions()
     y = y - 6
     Section("Other windows")
     Box("Show sources window", function() return db.sources.show end, function(v) SetSourcesShown(v) end,
-        "A second window with Details-style bars: which mobs give you the most XP or gold.")
+        "A second window with bars: which mobs give you the most XP or gold.")
     local graph = CreateFrame("Button", nil, o, "UIPanelButtonTemplate")
     graph:SetPoint("TOPLEFT", x + 4, y)
     graph:SetText("Open graph")
@@ -3841,7 +4081,7 @@ for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "
     "CHAT_MSG_COMBAT_FACTION_CHANGE", "PLAYER_MONEY", "QUEST_TURNED_IN", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ACCEPTED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
     "MAIL_SHOW", "MAIL_CLOSED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "UPDATE_INVENTORY_DURABILITY",
-    "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN" }) do
+    "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "UNIT_AURA" }) do
     pcall(ev.RegisterEvent, ev, e) -- some events only exist on some clients (CRAFT_SHOW is gone on newer ones)
 end
 
@@ -3857,12 +4097,75 @@ function spend.FlightName(i)
 end
 
 function spend.FlightTaken(index)
-    local from
+    local from, fromFull
     for i = 1, (NumTaxiNodes and NumTaxiNodes() or 0) do
-        if TaxiNodeGetType(i) == "CURRENT" then from = spend.FlightName(i) end
+        if TaxiNodeGetType(i) == "CURRENT" then from, fromFull = spend.FlightName(i), TaxiNodeName(i) end
     end
-    local to = spend.FlightName(index)
-    if from and to then spend.flight.pending = { from = from, to = to, at = GetTime() } end
+    local to, toFull = spend.FlightName(index), TaxiNodeName and TaxiNodeName(index)
+    if not (from and to) then return end
+    -- the route's length on the flight map (every hop), for an estimate on routes not flown yet
+    local dist = 0
+    pcall(function()
+        for r = 1, (GetNumRoutes and GetNumRoutes(index) or 0) do
+            local dx = TaxiGetDestX(index, r) - TaxiGetSrcX(index, r)
+            local dy = TaxiGetDestY(index, r) - TaxiGetSrcY(index, r)
+            dist = dist + math.sqrt(dx * dx + dy * dy)
+        end
+    end)
+    local map = (GetTaxiMapID and GetTaxiMapID()) or "map"
+    spend.flight.pending = { from = from, to = to, full = fromFull and toFull and (fromFull .. " > " .. toFull), at = GetTime(), dist = dist > 0 and dist or nil, map = tostring(map) }
+end
+
+spend.FLIER = 1 / 1.2
+-- This character's flight speed: Frequent Flier (Legacy perk) flies 20% faster. Returns the speed factor and
+-- whether it's certain: the perk shows as a buff, or this character's last 3 flights of a minute or more agreed on
+-- one of the two speeds, each compared with a normal-speed time it didn't save itself (built-in, or another
+-- character's). Only characters whose speed is certain add times to the account's shared list (and the flight
+-- log), so a hidden perk can't put fast times in it.
+function spend.FlightSpeed()
+    local ok, b = pcall(aura.Get)
+    if ok and b and b.flier then return spend.FLIER, true, true end
+    -- the last few flights, each one "N" (normal speed) or "F" (Frequent Flier): certain while the last 3 agree,
+    -- so unlocking the perk later (or one odd flight) changes it within a few flights
+    local fs = db.flightScale
+    if fs and fs.r and not fs.list then
+        -- saved by an earlier test build as an average: keep what it had worked out
+        local kind = math.abs(fs.r - spend.FLIER) < math.abs(fs.r - 1) and "F" or "N"
+        fs.list = {}
+        for i = 1, math.min(3, fs.n or 0) do fs.list[i] = kind end
+        fs.r, fs.n = nil, nil
+    end
+    local list = fs and fs.list
+    local n = list and #list or 0
+    if n >= 3 and list[n] == list[n - 1] and list[n] == list[n - 2] then
+        return list[n] == "F" and spend.FLIER or 1, true, false
+    end
+    return 1, false, false
+end
+function spend.FlightLearn(t, ref)
+    local r = t / ref
+    local kind = (math.abs(r - 1) < 0.07 and "N") or (math.abs(r - spend.FLIER) < 0.07 and "F") or nil
+    if not kind then return end -- neither speed: the reference is probably wrong, so it says nothing
+    local fs = db.flightScale
+    if not (fs and fs.list) then fs = { list = {} }; db.flightScale = fs end -- (older format: start over)
+    table.insert(fs.list, kind)
+    while #fs.list > 5 do table.remove(fs.list, 1) end
+end
+
+-- seconds per unit of flight-map distance on this map: learned from your own flights, a rough guess until then
+spend.FLIGHT_RATE_GUESS = 700
+function spend.FlightRate(map)
+    local cal = SimpleSessionTrackerAccountDB.flightCal2 -- normal speed, from characters whose speed is certain
+    local c = cal and cal[map]
+    if c and c.d > 0 then return c.t / c.d, true end
+    return spend.FLIGHT_RATE_GUESS, false
+end
+function spend.FlightTipText(f)
+    if f.known then return "This route takes about " .. Dur(f.len) .. "." end
+    if f.len and f.old then return "Timed before an update: about " .. Dur(f.len) .. ". It's being timed again now, so next time it's exact." end
+    if f.len and f.rev then return "First time on this route: about " .. Dur(f.len) .. ", from the flight back the other way. It's being timed now, so next time it's exact." end
+    if f.len then return "First time on this route: about " .. Dur(f.len) .. ", estimated from its length on the flight map. It's being timed now, so next time it's exact." end
+    return "First time on this route: it's being timed now, so next time you'll see a countdown."
 end
 
 function spend.FlightBar()
@@ -3896,10 +4199,10 @@ function spend.FlightBar()
         local full = self:GetWidth() - 4
         if f.len then
             local left = math.max(0, f.len - t)
-            self.time:SetText(string.format("%d:%02d", math.floor(left / 60), math.floor(left % 60)))
+            spend.SetApprox(self.time, string.format("%d:%02d", math.floor(left / 60), math.floor(left % 60)), not f.known)
             self.fill:SetWidth(math.max(1, full * math.min(1, t / f.len)))
         else
-            self.time:SetText("|cff999999" .. string.format("%d:%02d", math.floor(t / 60), math.floor(t % 60)) .. "|r")
+            spend.SetApprox(self.time, "|cff999999" .. string.format("%d:%02d", math.floor(t / 60), math.floor(t % 60)) .. "|r", false)
             self.fill:SetWidth(1)
         end
     end)
@@ -3907,8 +4210,7 @@ function spend.FlightBar()
         local f = spend.flight.cur
         if not f then return end
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        TipTitle("Flight: " .. f.from .. " to " .. f.to, f.len and ("This route takes about " .. Dur(f.len) .. ". Drag to move the bar.")
-            or "First time on this route: it's being timed now, so next time you'll see a countdown. Drag to move the bar.")
+        TipTitle("Flight: " .. f.from .. " to " .. f.to, spend.FlightTipText(f) .. " Drag to move the bar.")
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -3937,17 +4239,44 @@ function spend.FlightRowFrame()
     fr.label:SetJustifyH("LEFT"); fr.label:SetWordWrap(false)
     Draggable(fr, frame)
     fr:SetScript("OnEnter", function(self)
+        if not spend.FlightNow() and spend.CampNow() then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.CampTip(); GameTooltip:Show()
+            return
+        end
         local f = spend.flight.cur
         if not f then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        TipTitle("Flight: " .. (f.from or "?") .. " to " .. (f.to or "?"), f.len and ("This route takes about " .. Dur(f.len) .. ".")
-            or "First time on this route: it's being timed now, so next time you'll see a countdown.")
+        TipTitle("Flight: " .. (f.from or "?") .. " to " .. (f.to or "?"), spend.FlightTipText(f))
         GameTooltip:Show()
     end)
     fr:SetScript("OnLeave", function() GameTooltip:Hide() end)
     spend.flightRow = fr
     return fr
 end
+-- right-aligned time with an estimate mark: the font draws "~" near the top of the line, so it gets its own
+-- text, placed just left of the time and moved down to the middle of the numbers
+spend.TILDE_DROP = 0.22 -- how far down, as a share of the font size
+function spend.SetApprox(fs, text, approx, r, g, b)
+    fs:SetText(text)
+    local tl = fs.tilde
+    if not approx then
+        if tl then tl:Hide() end
+        return
+    end
+    if not tl then
+        tl = fs:GetParent():CreateFontString(nil, "OVERLAY")
+        if fs:GetFontObject() then tl:SetFontObject(fs:GetFontObject()) end
+        tl:SetText("~")
+        fs.tilde = tl
+    end
+    local font, size, flags = fs:GetFont()
+    if font then tl:SetFont(font, size, flags) end
+    if r then tl:SetTextColor(r, g, b) else tl:SetTextColor(fs:GetTextColor()) end
+    tl:ClearAllPoints()
+    tl:SetPoint("RIGHT", fs, "RIGHT", -(fs:GetStringWidth() + 1), -math.floor((size or 10) * spend.TILDE_DROP + 0.5))
+    tl:Show()
+end
+
 function spend.FlightRow()
     local fr = spend.flightRow
     local f, t = spend.FlightNow()
@@ -3955,12 +4284,12 @@ function spend.FlightRow()
     if f.len then
         local left = math.max(0, f.len - t)
         fr.label:SetText("|cff99ccffFlying to|r " .. f.to)
-        fr.value:SetText(string.format("|cff66ccff%d:%02d|r", math.floor(left / 60), math.floor(left % 60)))
+        spend.SetApprox(fr.value, string.format("|cff66ccff%d:%02d|r", math.floor(left / 60), math.floor(left % 60)), not f.known, 0.4, 0.8, 1)
         fr.fill:SetWidth(math.max(1, (fr:GetWidth() or 200) * math.min(1, t / f.len)))
         fr.fill:Show()
     else
         fr.label:SetText("|cff99ccffFlying to|r " .. f.to .. "  |cff888888(timing)|r")
-        fr.value:SetText(string.format("|cff7799aa%d:%02d|r", math.floor(t / 60), math.floor(t % 60)))
+        spend.SetApprox(fr.value, string.format("|cff7799aa%d:%02d|r", math.floor(t / 60), math.floor(t % 60)), false)
         fr.fill:Hide()
     end
 end
@@ -3969,33 +4298,308 @@ end
 function spend.FlightTick()
     local fl = spend.flight
     local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
+    -- a saved flight you didn't come back to (landed while logged out): forget it after 10 s on the ground
+    if onTaxi then fl.ground = 0 elseif db.flightSave and not fl.cur then
+        fl.ground = (fl.ground or 0) + 1
+        if fl.ground >= 10 then db.flightSave = nil end
+    end
     if onTaxi and not fl.cur then
         local p = fl.pending
         fl.pending = nil
         if p and GetTime() - p.at < 15 then
             local acct = SimpleSessionTrackerAccountDB
-            acct.flights = acct.flights or {}
-            fl.cur = { from = p.from, to = p.to, start = p.at, len = acct.flights[p.from .. " > " .. p.to] }
-            -- the clock starts when you click the destination; take-off follows within a second or two
+            local route = p.from .. " > " .. p.to
+            local fac = UnitFactionGroup and UnitFactionGroup("player")
+            local sc = spend.FlightSpeed()
+            -- timed from take-off, not from clicking the destination (the 2-3 s before it would make short flights
+            -- look slower than they are)
+            local cur = { from = p.from, to = p.to, start = GetTime(), dist = p.dist, map = p.map, full = p.full }
+            -- 1) this character's own time (its own speed, so exact)  2) the account's shared times and
+            -- 3) the built-in times (both at normal speed: sped up for this character)  4) the flight back the other
+            -- way  5) a time saved before 1.5.0 (speed unknown)  6) the route's length on the flight map
+            -- 4 to 6 are estimates ("~"). Anything but 1 is replaced by a real flight over a wide range.
+            local mine = db.myFlights and db.myFlights[route]
+            local shared = acct.flights2 and acct.flights2[route]
+            local ft = SimpleSessionTrackerFlightTimes
+            local base = ft and fac and ft[fac] and p.full and ft[fac][p.full]
+            local fe = SimpleSessionTrackerFlightEstimates
+            local est = fe and fac and fe[fac] and p.full and fe[fac][p.full]
+            local old = acct.flights and acct.flights[route]
+            -- normal speed, to learn this character's speed from: the built-in time, or a shared time another
+            -- character saved (never one it saved itself: that would only agree with what it already believes)
+            local me = (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?")
+            local who = acct.flights2Who and acct.flights2Who[route]
+            cur.ref = base or (shared and who and who ~= me and shared) or nil
+            if mine then cur.len, cur.known, cur.mine = mine, true, true
+            elseif shared then cur.len, cur.known = shared * sc, true
+            elseif base then cur.len, cur.known = base * sc, true
+            elseif old then cur.len, cur.old = old, true
+            elseif est then cur.len, cur.rev = est * sc, true
+            elseif p.dist then cur.len = p.dist * spend.FlightRate(p.map) * sc end
+            fl.cur = cur
             if db.flightTimer and db.flightBar then
                 local b = spend.FlightBar()
                 b.text:SetText((fl.cur.len and "" or "|cff999999(timing)|r ") .. fl.cur.to)
                 b:Show()
             end
-        else
+        elseif not spend.FlightResume() then
             fl.cur = { unknown = true, start = GetTime() }
         end
+        db.flightSave = nil
     elseif not onTaxi and fl.cur then
         local f = fl.cur
         fl.cur = nil
         if spend.flightBar then spend.flightBar:Hide() end
-        if not f.unknown then
+        if not f.unknown and not f.resumed then
             local t = GetTime() - f.start
-            -- save it if the flight looks complete (not cut short by a disconnect): within 25% of the known time
-            if t > 10 and (not f.len or math.abs(t - f.len) < f.len * 0.25) then
-                SimpleSessionTrackerAccountDB.flights[f.from .. " > " .. f.to] = math.floor(t + 0.5)
+            local acct = SimpleSessionTrackerAccountDB
+            local route = f.from .. " > " .. f.to
+            -- does it look like a whole flight (not cut short by a disconnect)?
+            local ok
+            if t <= 10 then ok = false
+            elseif f.mine then
+                -- this character's own time: within 25%, or two flights in a row that agree replace it
+                ok = math.abs(t - f.len) < f.len * 0.25
+                if not ok then
+                    db.flightMiss = db.flightMiss or {}
+                    local prev = db.flightMiss[route]
+                    if prev and math.abs(t - prev) < prev * 0.1 then ok = true else db.flightMiss[route] = t end
+                end
+            elseif f.len and (f.known or f.rev or f.old) then
+                ok = t > f.len * 0.4 and t < f.len * 2.5 -- a built-in or estimated time can be quite wrong
+            elseif f.len then
+                local learned = f.map and select(2, spend.FlightRate(f.map))
+                ok = not learned or math.abs(t - f.len) < f.len * 0.5
+            else
+                ok = true
+            end
+            if ok then
+                if db.flightMiss then db.flightMiss[route] = nil end
+                db.myFlights = db.myFlights or {}
+                db.myFlights[route] = math.floor(t + 0.5) -- this character, at its own speed
+                -- learn this character's speed from normal-speed times (not while the perk buff already says it)
+                local _, _, buff = spend.FlightSpeed()
+                -- only routes of a minute or more: on short ones a second or two of timing hides the difference
+                if f.ref and f.ref >= 60 and not buff then spend.FlightLearn(t, f.ref) end
+                -- the account's shared times, the flight log and the map estimate: only when the speed is certain
+                local sc, sure = spend.FlightSpeed()
+                if sure then
+                    local tn = math.floor(t / sc + 0.5)
+                    acct.flights2 = acct.flights2 or {}
+                    acct.flights2[route] = tn
+                    acct.flights2Who = acct.flights2Who or {}
+                    acct.flights2Who[route] = (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?")
+                    -- full names and faction, for adding routes to FlightTimes.lua (tools/merge-flights.py reads it
+                    -- from your SavedVariables; it never leaves your PC)
+                    if f.full then
+                        acct.flightLog = acct.flightLog or {}
+                        acct.flightLog[(UnitFactionGroup and UnitFactionGroup("player") or "?") .. "|" .. f.full] = tn
+                    end
+                    if f.dist and f.map then
+                        acct.flightCal2 = acct.flightCal2 or {}
+                        local c = acct.flightCal2[f.map] or { t = 0, d = 0 }
+                        c.t, c.d = c.t + t / sc, c.d + f.dist
+                        acct.flightCal2[f.map] = c
+                    end
+                end
             end
         end
+    end
+end
+
+-- Flights across a logout or /reload: the flight is saved when you log out, and picked up again when you
+-- come back still on the taxi. After a /reload (a short gap) the flight kept going, so the gap is taken off;
+-- after a real logout you're only still flying if the flight waited for you, so it carries on from where it was.
+function spend.FlightSave()
+    local f = spend.flight.cur
+    if f and not f.unknown and UnitOnTaxi and UnitOnTaxi("player") then
+        db.flightSave = { from = f.from, to = f.to, len = f.len, known = f.known, el = GetTime() - f.start, at = time() }
+    else
+        db.flightSave = nil
+    end
+end
+function spend.FlightResume()
+    local sv = db.flightSave
+    if not (sv and sv.from and sv.at) then return false end
+    local gap = time() - sv.at
+    if gap > 6 * 3600 then return false end
+    local el = sv.el + (gap < 60 and gap or 0)
+    spend.flight.cur = { from = sv.from, to = sv.to, len = sv.len, known = sv.known, start = GetTime() - el, resumed = true }
+    if db.flightTimer and db.flightBar then
+        local b = spend.FlightBar()
+        b.text:SetText((sv.len and "" or "|cff999999(timing)|r ") .. sv.to)
+        b:Show()
+    end
+    return true
+end
+
+-- Sleeping bag timer. Lying in a WoW Forever sleeping bag gives you the "Resting" buff, and each minute in it
+-- adds a stack of Well-Rested (1% XP each, 3 max, lasts 2 hours). From nothing that takes 3 minutes; if you
+-- already have Well-Rested, 1 minute refreshes all 3 stacks. Getting up early just ends the timer.
+spend.camp = {}
+spend.aura = aura -- the event handler reaches it through spend: it is at Lua's 60-upvalue limit
+
+function spend.CampTick()
+    -- the buff list is only re-read when it changes (see aura.Get); this just runs the clock
+    if not (pcall(spend.CampCheck) and pcall(spend.FireCheck)) then
+        spend.camp.cur, spend.camp.fire = nil, nil
+        if spend.campBar then spend.campBar:Hide() end
+    end
+end
+-- Campfire timer: sitting at a fire gives "Welcoming Campfire", a 60-second countdown (its own timer is used);
+-- when it runs out you have the camp buffs for an hour. Moving cancels it: the bar just goes away.
+function spend.FireCheck()
+    local c = spend.camp
+    local b = aura.Get()
+    local now, f = GetTime(), c.fire
+    if b.fireT and (not f or f.done) then
+        local len, start = 60, now
+        if b.fireDur and b.fireDur > 0 and b.fireExp and b.fireExp > now then len, start = b.fireDur, b.fireExp - b.fireDur end
+        c.fire = { fire = true, start = start, len = len }
+        if db.campTimer and db.flightBar then spend.CampBar():Show() end
+    elseif b.fireT and f and b.fireDur and b.fireDur > 0 and b.fireExp and math.abs(f.start + f.len - b.fireExp) > 1 then
+        f.start, f.len = b.fireExp - b.fireDur, b.fireDur -- the countdown restarted (sat down again)
+    elseif not b.fireT and f then
+        if not f.done and now >= f.start + f.len - 2 then
+            f.done, f.doneAt = true, now -- ran its full minute: camp buffs are on
+        elseif not f.done or now - (f.doneAt or now) > 8 then
+            c.fire = nil -- moved away early, or the "done" note has shown for a few seconds
+            if spend.campBar and not c.cur then spend.campBar:Hide() end
+        end
+    end
+end
+-- what the camp bar shows: the sleeping bag first, else the campfire
+function spend.CampCur()
+    return spend.camp.cur or spend.camp.fire
+end
+function spend.CampCheck()
+    local c = spend.camp
+    local b = aura.Get()
+    local on, dur, expires = b.resting, b.restDur, b.restExp
+    local stacks, wrExp = b.wrStacks, b.wrExp
+    if on and not c.cur then
+        local now = GetTime()
+        -- a refresh only works if Well-Rested is still on when the minute is up; about to run out = a full sleep
+        local refresh = stacks ~= nil and not (wrExp and wrExp > 0 and wrExp - now < 65)
+        c.cur = { start = now, len = refresh and 60 or 180, refresh = refresh, wrExp = wrExp, stacks = stacks or 0 }
+        -- if the game puts a short timer on the sleep itself, trust that instead
+        if dur and dur > 0 and dur <= 600 and expires and expires > now then
+            c.cur.len = dur; c.cur.start = expires - dur
+        end
+        if db.campTimer and db.flightBar then spend.CampBar():Show() end
+    elseif not on and c.cur then
+        c.cur = nil -- got up (finished or cancelled)
+        if spend.campBar and not c.fire then spend.campBar:Hide() end
+    elseif c.cur and c.cur.wrExp and not stacks then
+        -- the Well-Rested you lay down with ran out: the stacks start over from now, so 3 minutes from now
+        local cur = c.cur
+        cur.refresh, cur.done, cur.stacks, cur.wrExp = false, nil, 0, nil
+        cur.start, cur.len = GetTime(), 180
+    elseif c.cur and not c.cur.done then
+        local cur = c.cur
+        cur.stacks = cur.wrExp and 0 or stacks or 0 -- the buff you lay down with isn't new stacks yet
+        local t = GetTime() - cur.start
+        -- done when the time is up, or as soon as the game shows 3 fresh stacks
+        -- (the Well-Rested you lay down with doesn't count: only new stacks, or the same buff renewed)
+        local fresh = stacks and stacks >= 3 and (not cur.wrExp or (wrExp and wrExp > cur.wrExp + 5))
+        if t >= cur.len or fresh then
+            cur.done = true
+            cur.len = math.max(1, math.min(cur.len, t))
+        end
+    end
+end
+
+function spend.CampNow()
+    local cur = spend.CampCur()
+    if not (cur and db.campTimer and db.view == "session") then return nil end
+    return cur, GetTime() - cur.start
+end
+function spend.CampText()
+    local cur = spend.CampCur()
+    local t = GetTime() - cur.start
+    if cur.fire then
+        if cur.done then return "|cffffb060Camp buffs on|r  |cff999999for 1 hour|r", "|cffffb060done|r", 1 end
+        local left = math.max(0, cur.len - t)
+        return "|cffffb060By the campfire|r  |cff999999sitting|r", string.format("|cffffc080%d:%02d|r", math.floor(left / 60), math.floor(left % 60)), math.min(1, t / cur.len)
+    end
+    if cur.done then return "|cff66ff66Well-Rested x3|r  |cff999999you can get up|r", "|cff66ff66done|r", 1 end
+    local left = math.max(0, cur.len - t)
+    local label = cur.refresh and "|cffa0e0a0Sleeping|r  |cff999999refreshing|r"
+        or ("|cffa0e0a0Sleeping|r  |cff999999" .. (cur.stacks or 0) .. "/3 stacks|r")
+    return label, string.format("|cff88dd88%d:%02d|r", math.floor(left / 60), math.floor(left % 60)), math.min(1, t / cur.len)
+end
+function spend.CampTip()
+    local cur = spend.CampCur()
+    if not cur then return end
+    if cur.fire then
+        TipTitle("Campfire", cur.done and "You stayed for the full minute: the camp buffs are on for an hour."
+            or "Sitting at a campfire: stay put until the countdown ends and you get the camp buffs for an hour. Moving away stops it.")
+        return
+    end
+    TipTitle("Sleeping bag", cur.done and "Your Well-Rested stacks are full (3% more XP for 2 hours). You can get up."
+        or cur.refresh and "You already had Well-Rested, so 1 minute in the bag refreshes all 3 stacks. Getting up early just stops the timer."
+        or "Each minute in the bag adds a stack of Well-Rested (1% more XP each, 3 max, lasts 2 hours). Getting up early just stops the timer.")
+end
+function spend.CampRow()
+    local fr = spend.flightRow
+    if not (fr and spend.CampNow() and spend.flightLaid) then return end
+    local label, value, pct = spend.CampText()
+    fr.label:SetText(label)
+    spend.SetApprox(fr.value, value, false)
+    if spend.CampCur().fire then fr.fill:SetColorTexture(1.00, 0.60, 0.25, 0.35) else fr.fill:SetColorTexture(0.45, 0.85, 0.45, 0.35) end
+    fr.fill:SetWidth(math.max(1, (fr:GetWidth() or 200) * pct))
+    fr.fill:Show()
+end
+function spend.CampBar()
+    local b = spend.campBar
+    if b then return b end
+    b = CreateFrame("Frame", "SimpleSessionTrackerCamp", UIParent)
+    spend.campBar = b
+    b:SetSize(220, 30)
+    b:SetFrameStrata("MEDIUM")
+    b:SetClampedToScreen(true)
+    b:SetMovable(true)
+    b:EnableMouse(true)
+    b:RegisterForDrag("LeftButton")
+    b:SetScript("OnDragStart", function(self) if not db.locked then self:StartMoving() end end)
+    b:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); db.campPos = SnapWindow(self) end)
+    local p = db.campPos
+    if p then b:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else b:SetPoint("TOP", UIParent, "TOP", 0, -185) end
+    local bg = b:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.05, 0.06, 0.8)
+    b.fill = b:CreateTexture(nil, "ARTWORK")
+    b.fill:SetPoint("BOTTOMLEFT", 2, 2); b.fill:SetHeight(4)
+    b.fill:SetColorTexture(0.45, 0.85, 0.45, 0.9)
+    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    b.text:SetPoint("TOPLEFT", 6, -4); b.text:SetPoint("TOPRIGHT", -46, -4); b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
+    b.time = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    b.time:SetPoint("TOPRIGHT", -6, -4)
+    b:SetScript("OnUpdate", function(self)
+        if not spend.CampCur() then self:Hide(); return end
+        local label, value, pct = spend.CampText()
+        self.text:SetText(label)
+        self.time:SetText(value)
+        if spend.CampCur().fire then self.fill:SetColorTexture(1.00, 0.60, 0.25, 0.9) else self.fill:SetColorTexture(0.45, 0.85, 0.45, 0.9) end
+        self.fill:SetWidth(math.max(1, (self:GetWidth() - 4) * pct))
+    end)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); spend.CampTip()
+        GameTooltip:AddLine("Drag to move the bar.", 0.6, 0.6, 0.6); GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return b
+end
+
+-- the bar under the Time row: a flight comes first, otherwise the sleeping bag
+function spend.SubTimerNow()
+    return spend.FlightNow() or spend.CampNow()
+end
+function spend.SubTimerRow()
+    if spend.FlightNow() then
+        if spend.flightRow then spend.flightRow.fill:SetColorTexture(0.30, 0.65, 1.00, 0.35) end
+        spend.FlightRow()
+    else
+        spend.CampRow()
     end
 end
 
@@ -4031,6 +4635,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         AddTime(Today(), dt)
         for _, seg in ipairs(spend.lifeList) do AddTime(seg, dt) end
     end
+    if ses and spend.isAfk then spend.AddAfk(ses, dt) end
     acc = acc + dt
     if acc >= 1 then
         acc = 0
@@ -4041,6 +4646,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         spend.AfkCheck()
         spend.LevelTick()
         spend.FlightTick()
+        spend.CampTick()
         spend.ZoneTick(1)
         spend.CraftTick(1, activity)
         spend.BrokerText()
@@ -4075,6 +4681,12 @@ local function OnLoot(msg)
     local src, prof
     if quest then src = SRC_QUEST else src, prof = CurrentLootSource() end
     itemName = itemName or link:match("%[(.-)%]") or link
+    -- gathered items are also valued at their auction price when Auctionator or TSM knows it
+    local gval, gah = 0, false
+    if prof then
+        local p, _, isAH = spend.ItemValue(link)
+        gval, gah = p * count, isAH
+    end
     Each(function(t)
         t.items = t.items + count
         t.loot = t.loot + value
@@ -4090,8 +4702,11 @@ local function OnLoot(msg)
         if prof then
             local g = t.gather[prof]
             if not g then g = { n = 0, v = 0, items = {} }; t.gather[prof] = g end
+            if g.av == nil then g.av = g.v end -- saved before auction values: start from its vendor value
             g.n = g.n + count
             g.v = g.v + value
+            g.av = g.av + gval
+            if gah then g.ah = true end
             AddTo(g.items, itemName, count)
         end
         if value > 0 then
@@ -4105,6 +4720,12 @@ end
 -- diagnostics: when the game blocks something and blames this addon, keep a note of what and when
 local recentEvents = {}
 ev:SetScript("OnEvent", function(_, event, ...)
+    if event == "UNIT_AURA" then
+        -- fires a lot (often in combat): only note that your buffs changed, they're read later
+        if ... == "player" then spend.aura.dirty = true end
+        return
+    end
+    if event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_ENTERING_WORLD" then spend.aura.dirty = true end
     if event ~= "UPDATE_BATTLEFIELD_SCORE" then
         table.insert(recentEvents, 1, date("%H:%M:%S") .. " " .. event)
         recentEvents[13] = nil
@@ -4141,7 +4762,12 @@ ev:SetScript("OnEvent", function(_, event, ...)
             db.defaultsVersion = 3
             db.pendingDefaults = true
         end
-        db.defaultsVersion = 4
+        if (db.defaultsVersion or 0) < 5 then -- Gathering and Crafting became one Professions row
+            if db.rows and db.rows.crafting then db.rows.gather = true end
+            if db.rows then db.rows.crafting = nil end
+            if db.expanded == "crafting" then db.expanded = "gather" end
+        end
+        db.defaultsVersion = 5
         if db.demoSaved then -- settings left over from a pre-release test build
             local d = db.demoSaved
             db.rows, db.perHour, db.scale, db.alpha = d.rows, d.perHour, d.scale, d.alpha
@@ -4204,6 +4830,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         CheckZone()
     elseif event == "PLAYER_LOGOUT" then
         db.lastSeen = time()
+        pcall(spend.FlightSave)
         SyncAccount(false)
     elseif event == "PLAYER_XP_UPDATE" then
         local cur, max = UnitXP("player"), UnitXPMax("player")
