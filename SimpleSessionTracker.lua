@@ -987,8 +987,20 @@ end
 
 -- AFK pause: pause when you go AFK. Any pause you didn't make yourself ends the moment you're not AFK
 -- (checked on the event and every second, so it also restarts after a logout or /reload)
+-- AFK time: counted on its own (seg.afk), whether or not the timer pauses for it. seg.afkOff is the part
+-- the timer didn't count (it was paused), so logged-in time = elapsed + afkOff. Never changes any rate.
+function spend.AddAfk(ses, dt)
+    local off = ses.paused and dt or 0
+    local function Add(seg) seg.afk = (seg.afk or 0) + dt; seg.afkOff = (seg.afkOff or 0) + off end
+    Add(ses)
+    if db.run and not db.run.outsideSince then Add(db.run) end
+    Add(Today())
+    for _, seg in ipairs(spend.lifeList) do Add(seg) end
+end
+
 function spend.AfkCheck()
     local ses = db and db.session
+    spend.isAfk = ses and UnitIsAFK("player") or nil
     if not ses then return end
     if UnitIsAFK("player") then
         if db.afkPause and not ses.paused then
@@ -1302,6 +1314,13 @@ end
 local function TipLine(left, right)
     GameTooltip:AddDoubleLine(left, right, 0.7, 0.7, 0.7, 1, 1, 1)
 end
+function spend.AfkTip(s)
+    local afk = s.afk or 0
+    if afk < 60 then return end
+    local total = (s.elapsed or 0) + (s.afkOff or 0)
+    TipLine("AFK", Dur(afk) .. (total > 0 and string.format("  |cff999999(%d%% of logged-in time)|r", afk / total * 100) or ""))
+    if (s.afkOff or 0) >= 60 then TipLine("Logged in", Dur(total) .. "  |cff999999(time + AFK pauses)|r") end
+end
 
 function spend.ProfTip(seg)
     TipTitle("Professions", "What you gathered and what it's worth, and what you crafted: time, mats used vs what you made is worth, and the profit. "
@@ -1410,6 +1429,8 @@ local function RowTip(r)
                 .. (db.resetOnLogin and "Starts over when you log in or press R." or "It keeps going until you press R."))
         elseif db.view == "run" then
             TipTitle("Time: " .. s.name, "Time spent inside this dungeon run. It's saved to the run history when you leave. If you leave dead, it stays open for 10 minutes for the corpse run.")
+        elseif db.view == "life" or db.view == "acct" then
+            TipTitle("Time: " .. SegmentName(db.view), "All your playing time since lifetime tracking started. It counts only while logged in and not paused.")
         elseif db.view:sub(1, 2) == "p:" then
             TipTitle("Time: past session", "A session from before your last reset.")
         else
@@ -1426,6 +1447,7 @@ local function RowTip(r)
                 or "Paused: press > in the title bar to resume.", 1, 0.4, 0.4, true)
         end
         if s.fights > 0 then TipLine("In combat", string.format("%d%%  |cff999999(%d fights)|r", CombatPct(s), s.fights)) end
+        spend.AfkTip(s)
         GameTooltip:AddLine("Double-click the title to shrink the window to one line.", 0.6, 0.6, 0.6, true)
     elseif k == "xp" then
         TipTitle("XP", "All XP gained: kills, quests, exploring and anything else.")
@@ -4426,6 +4448,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         AddTime(Today(), dt)
         for _, seg in ipairs(spend.lifeList) do AddTime(seg, dt) end
     end
+    if ses and spend.isAfk then spend.AddAfk(ses, dt) end
     acc = acc + dt
     if acc >= 1 then
         acc = 0
