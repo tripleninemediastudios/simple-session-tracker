@@ -29,7 +29,7 @@ def lua_table(text, key):
         depth += {'{': 1, '}': -1}.get(text[i], 0)
         i += 1
     body = text[m.end():i - 1]
-    return {k.replace('\\"', '"'): int(round(float(v))) for k, v in re.findall(r'\["((?:[^"\\]|\\.)*)"\]\s*=\s*([\d.]+)', body)}
+    return {unq(k): int(round(float(v))) for k, v in re.findall(r'\["((?:[^"\\]|\\.)*)"\]\s*=\s*([\d.]+)', body)}
 
 
 def parse(text):
@@ -87,13 +87,15 @@ def write_ft(head, data, mid, est):
 def main():
     write = '--write' in sys.argv
     head, data, mid, est = read_ft()
-    mine = {}  # (fac, full route) -> seconds
-    for sv in glob.glob(os.path.join(WTF, '*', 'SavedVariables', 'SimpleSessionTracker.lua')):
+    seen = {}  # (fac, full route) -> every account's time
+    for sv in sorted(glob.glob(os.path.join(WTF, '*', 'SavedVariables', 'SimpleSessionTracker.lua'))):
         text = open(sv, encoding='utf8', errors='replace').read()
         for k, v in lua_table(text, 'flightLog').items():
             fac, _, route = k.partition('|')
             if fac in data and ' > ' in route:
-                mine[(fac, route)] = v
+                seen.setdefault((fac, route), []).append(v)
+    # several accounts on this PC can disagree: take the middle time, so no file just wins by being read last
+    mine = {k: sorted(v)[len(v) // 2] for k, v in seen.items()}
     added = changed = same = 0
     for (fac, route), v in sorted(mine.items()):
         old = data[fac].get(route)

@@ -4116,19 +4116,26 @@ function spend.FlightTaken(index)
     spend.flight.pending = { from = from, to = to, full = fromFull and toFull and (fromFull .. " > " .. toFull), at = GetTime(), dist = dist > 0 and dist or nil, map = tostring(map) }
 end
 
--- built-in flight times are for a normal-speed flight: Frequent Flier (Legacy perk) flies 20% faster. Once you've
--- landed a flight or two, the real ratio of your flights to the built-in times is used instead, so it fixes itself.
 spend.FLIER = 1 / 1.2
 -- This character's flight speed: Frequent Flier (Legacy perk) flies 20% faster. Returns the speed factor and
--- whether it's certain: the perk shows as a buff, or 3+ of this character's flights against normal-speed times
--- agreed on one of the two speeds. Only characters whose speed is certain add times to the account's shared
--- list (and the flight log), so a hidden perk can never put fast times in it.
+-- whether it's certain: the perk shows as a buff, or this character's last 3 flights of a minute or more agreed on
+-- one of the two speeds, each compared with a normal-speed time it didn't save itself (built-in, or another
+-- character's). Only characters whose speed is certain add times to the account's shared list (and the flight
+-- log), so a hidden perk can't put fast times in it.
 function spend.FlightSpeed()
     local ok, b = pcall(aura.Get)
     if ok and b and b.flier then return spend.FLIER, true, true end
     -- the last few flights, each one "N" (normal speed) or "F" (Frequent Flier): certain while the last 3 agree,
     -- so unlocking the perk later (or one odd flight) changes it within a few flights
-    local list = db.flightScale and db.flightScale.list
+    local fs = db.flightScale
+    if fs and fs.r and not fs.list then
+        -- saved by an earlier test build as an average: keep what it had worked out
+        local kind = math.abs(fs.r - spend.FLIER) < math.abs(fs.r - 1) and "F" or "N"
+        fs.list = {}
+        for i = 1, math.min(3, fs.n or 0) do fs.list[i] = kind end
+        fs.r, fs.n = nil, nil
+    end
+    local list = fs and fs.list
     local n = list and #list or 0
     if n >= 3 and list[n] == list[n - 1] and list[n] == list[n - 2] then
         return list[n] == "F" and spend.FLIER or 1, true, false
@@ -4318,7 +4325,11 @@ function spend.FlightTick()
             local fe = SimpleSessionTrackerFlightEstimates
             local est = fe and fac and fe[fac] and p.full and fe[fac][p.full]
             local old = acct.flights and acct.flights[route]
-            cur.ref = shared or base -- normal speed: what this flight is compared with to learn the speed
+            -- normal speed, to learn this character's speed from: the built-in time, or a shared time another
+            -- character saved (never one it saved itself: that would only agree with what it already believes)
+            local me = (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?")
+            local who = acct.flights2Who and acct.flights2Who[route]
+            cur.ref = base or (shared and who and who ~= me and shared) or nil
             if mine then cur.len, cur.known, cur.mine = mine, true, true
             elseif shared then cur.len, cur.known = shared * sc, true
             elseif base then cur.len, cur.known = base * sc, true
@@ -4326,7 +4337,6 @@ function spend.FlightTick()
             elseif est then cur.len, cur.rev = est * sc, true
             elseif p.dist then cur.len = p.dist * spend.FlightRate(p.map) * sc end
             fl.cur = cur
-            -- the clock starts when you click the destination; take-off follows within a second or two
             if db.flightTimer and db.flightBar then
                 local b = spend.FlightBar()
                 b.text:SetText((fl.cur.len and "" or "|cff999999(timing)|r ") .. fl.cur.to)
@@ -4377,6 +4387,8 @@ function spend.FlightTick()
                     local tn = math.floor(t / sc + 0.5)
                     acct.flights2 = acct.flights2 or {}
                     acct.flights2[route] = tn
+                    acct.flights2Who = acct.flights2Who or {}
+                    acct.flights2Who[route] = (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?")
                     -- full names and faction, for adding routes to FlightTimes.lua (tools/merge-flights.py reads it
                     -- from your SavedVariables; it never leaves your PC)
                     if f.full then
@@ -4478,17 +4490,18 @@ function spend.CampCheck()
     elseif not on and c.cur then
         c.cur = nil -- got up (finished or cancelled)
         if spend.campBar and not c.fire then spend.campBar:Hide() end
-    elseif c.cur and c.cur.refresh and not stacks then
-        -- Well-Rested ran out during a refresh: the stacks build from nothing, so it's the full 3 minutes after all
+    elseif c.cur and c.cur.wrExp and not stacks then
+        -- the Well-Rested you lay down with ran out: the stacks start over from now, so 3 minutes from now
         local cur = c.cur
-        cur.refresh, cur.done, cur.stacks = false, nil, 0
-        cur.len = math.max(180, GetTime() - cur.start + 1)
+        cur.refresh, cur.done, cur.stacks, cur.wrExp = false, nil, 0, nil
+        cur.start, cur.len = GetTime(), 180
     elseif c.cur and not c.cur.done then
         local cur = c.cur
         cur.stacks = stacks or 0
         local t = GetTime() - cur.start
         -- done when the time is up, or as soon as the game shows 3 fresh stacks
-        local fresh = stacks and stacks >= 3 and (not cur.refresh or (wrExp and cur.wrExp and wrExp > cur.wrExp + 5))
+        -- (the Well-Rested you lay down with doesn't count: only new stacks, or the same buff renewed)
+        local fresh = stacks and stacks >= 3 and (not cur.wrExp or (wrExp and wrExp > cur.wrExp + 5))
         if t >= cur.len or fresh then
             cur.done = true
             cur.len = math.max(1, math.min(cur.len, t))
