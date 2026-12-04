@@ -4218,7 +4218,14 @@ function spend.FlightTick()
         if p and GetTime() - p.at < 15 then
             local acct = SimpleSessionTrackerAccountDB
             acct.flights = acct.flights or {}
-            local known = acct.flights[p.from .. " > " .. p.to]
+            local route = p.from .. " > " .. p.to
+            -- your own timed flight first, else the built-in flight times (FlightTimes.lua)
+            local known = acct.flights[route]
+            if not known then
+                local ft = SimpleSessionTrackerFlightTimes
+                local fac = UnitFactionGroup and UnitFactionGroup("player")
+                known = ft and fac and ft[fac] and ft[fac][route]
+            end
             fl.cur = { from = p.from, to = p.to, start = p.at, len = known, known = known ~= nil, dist = p.dist, map = p.map }
             -- a route not flown yet: estimate it from its length on the flight map
             if not known and p.dist then fl.cur.len = p.dist * spend.FlightRate(p.map) end
