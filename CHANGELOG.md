@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Sleeping bag timer: while you're in a sleeping bag, a bar under the Time row counts down until your Well-Rested stacks are full (3 minutes from nothing, 1 minute if you already have Well-Rested) and turns green when you can get up. Getting up early just ends it. Turn it off in settings; "Timers: separate bar too" gives it its own draggable bar like the flight timer
+
 ## 1.4.0
 
 - Graph: drag it from anywhere (the chart or the toolbar), not just the title bar

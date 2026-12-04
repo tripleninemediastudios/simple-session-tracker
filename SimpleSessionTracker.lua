@@ -39,6 +39,7 @@ local DEFAULTS = {
     showETA = true,
     flightTimer = true,
     flightBar = false,
+    campTimer = true,
     collapsed = false,
     sources = { show = false, mode = "xp" },
     days = {},
@@ -336,12 +337,12 @@ local TIME_ORDER = { "combat", "dead", "flight", "craft", "mount", "sleep", "cam
 local function BuffAt(i)
     if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
         local a = C_UnitAuras.GetBuffDataByIndex("player", i)
-        if a then return a.name, a.spellId end
+        if a then return a.name, a.spellId, a.applications, a.duration, a.expirationTime end
         return nil
     end
     if UnitBuff then
-        local name, _, _, _, _, _, _, _, _, id = UnitBuff("player", i)
-        return name, id
+        local name, _, count, _, dur, expires, _, _, _, id = UnitBuff("player", i)
+        return name, id, count, dur, expires
     end
 end
 
@@ -1625,8 +1626,8 @@ Render = function()
                 if r.key == "xp" then r.label:SetText(rested and "XP |cff4da6ffrested|r" or "XP") end
             end
 
-            if (db.rows.time and spend.FlightNow() ~= nil or false) ~= (spend.flightLaid or false) then Layout(); return end
-            spend.FlightRow()
+            if (db.rows.time and spend.SubTimerNow() ~= nil or false) ~= (spend.flightLaid or false) then Layout(); return end
+            spend.SubTimerRow()
             local list = SubList()
             local want = db.expanded and db.rows[db.expanded] and math.max(1, math.min(#list, SUB_ROWS)) or 0
             if want ~= laidOutSubs then Layout(); return end
@@ -1760,8 +1761,8 @@ Layout = function()
                 r:SetPoint("TOPRIGHT", -1, -y)
                 r:Show()
                 y = y + ROW_H + 1
-                if r.key == "time" and spend.FlightNow() then
-                    -- on a flight path: its own bar right under the Time row
+                if r.key == "time" and spend.SubTimerNow() then
+                    -- on a flight path or in a sleeping bag: its own bar right under the Time row
                     local fr = spend.FlightRowFrame()
                     fr:ClearAllPoints()
                     fr:SetPoint("TOPLEFT", 10, -y)
@@ -1943,7 +1944,7 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -3722,10 +3723,16 @@ local function BuildOptions()
         if not v and spend.flightBar then spend.flightBar:Hide() end
         Render()
     end, "While you're on a flight path, a bar under the Time row shows where you're going and the time left. Each route is learned the first time you fly it (for all your characters).")
-    Box("Flight timer: separate bar too", function() return db.flightBar end, function(v)
+    Box("Sleeping bag timer", function() return db.campTimer end, function(v)
+        db.campTimer = v
+        if not v and spend.campBar then spend.campBar:Hide() end
+        Render()
+    end, "While you're in a sleeping bag, a bar under the Time row counts down until your Well-Rested stacks are full: 3 minutes from nothing, 1 minute if you already have Well-Rested. Getting up early just ends it.")
+    Box("Timers: separate bar too", function() return db.flightBar end, function(v)
         db.flightBar = v
         if not v and spend.flightBar then spend.flightBar:Hide() end
-    end, "Also show the countdown as its own small bar you can drag anywhere, handy if you hide the main window. Starts with your next flight.")
+        if not v and spend.campBar then spend.campBar:Hide() end
+    end, "Also show the flight and sleeping bag countdowns as their own small bars you can drag anywhere, handy if you hide the main window. Starts with your next flight or sleep.")
     lockCheck = Box("Lock window position", function() return db.locked end, SetLocked,
         "Stops the windows being dragged by accident. Same as the padlock in the title bar.")
     Box("Show minimap button", function() return db.minimap.show end, function(v)
@@ -3937,6 +3944,10 @@ function spend.FlightRowFrame()
     fr.label:SetJustifyH("LEFT"); fr.label:SetWordWrap(false)
     Draggable(fr, frame)
     fr:SetScript("OnEnter", function(self)
+        if not spend.FlightNow() and spend.CampNow() then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.CampTip(); GameTooltip:Show()
+            return
+        end
         local f = spend.flight.cur
         if not f then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -3999,6 +4010,141 @@ function spend.FlightTick()
     end
 end
 
+-- Sleeping bag timer. Lying in a WoW Forever sleeping bag gives you the "Resting" buff, and each minute in it
+-- adds a stack of Well-Rested (1% XP each, 3 max, lasts 2 hours). From nothing that takes 3 minutes; if you
+-- already have Well-Rested, 1 minute refreshes all 3 stacks. Getting up early just ends the timer.
+spend.camp = {}
+local WELL_RESTED_ID = 429959
+local function WellRested()
+    for i = 1, 40 do
+        local name, id, count, dur, expires = BuffAt(i)
+        if not name then return nil end
+        local n = name:lower()
+        -- a Legacy perk shares the name; the sleeping bag's buff is the one on a timer
+        if id == WELL_RESTED_ID or ((n == "well-rested" or n == "well rested") and dur and dur > 0) then
+            return math.max(1, count or 1), expires
+        end
+    end
+end
+local function RestingAura()
+    for i = 1, 40 do
+        local name, _, _, dur, expires = BuffAt(i)
+        if not name then return nil end
+        if name:lower() == "resting" then return true, dur, expires end
+    end
+end
+
+function spend.CampTick()
+    local c = spend.camp
+    local on, dur, expires = RestingAura()
+    local stacks, wrExp = WellRested()
+    if on and not c.cur then
+        local now = GetTime()
+        c.cur = { start = now, len = stacks and 60 or 180, refresh = stacks ~= nil, wrExp = wrExp, stacks = stacks or 0 }
+        -- if the game puts a short timer on the sleep itself, trust that instead
+        if dur and dur > 0 and dur <= 600 and expires and expires > now then
+            c.cur.len = dur; c.cur.start = expires - dur
+        end
+        if db.campTimer and db.flightBar then spend.CampBar():Show() end
+    elseif not on and c.cur then
+        c.cur = nil -- got up (finished or cancelled)
+        if spend.campBar then spend.campBar:Hide() end
+    elseif c.cur and not c.cur.done then
+        local cur = c.cur
+        cur.stacks = stacks or 0
+        local t = GetTime() - cur.start
+        -- done when the time is up, or as soon as the game shows 3 fresh stacks
+        local fresh = stacks and stacks >= 3 and (not cur.refresh or (wrExp and cur.wrExp and wrExp > cur.wrExp + 5))
+        if t >= cur.len or fresh then
+            cur.done = true
+            cur.len = math.max(1, math.min(cur.len, t))
+        end
+    end
+end
+
+function spend.CampNow()
+    local cur = spend.camp.cur
+    if not (cur and db.campTimer and db.view == "session") then return nil end
+    return cur, GetTime() - cur.start
+end
+function spend.CampText()
+    local cur = spend.camp.cur
+    local t = GetTime() - cur.start
+    if cur.done then return "|cff66ff66Well-Rested x3|r  |cff999999you can get up|r", "|cff66ff66done|r", 1 end
+    local left = math.max(0, cur.len - t)
+    local label = cur.refresh and "|cffa0e0a0Sleeping|r  |cff999999refreshing|r"
+        or ("|cffa0e0a0Sleeping|r  |cff999999" .. (cur.stacks or 0) .. "/3 stacks|r")
+    return label, string.format("|cff88dd88%d:%02d|r", math.floor(left / 60), math.floor(left % 60)), math.min(1, t / cur.len)
+end
+function spend.CampTip()
+    local cur = spend.camp.cur
+    if not cur then return end
+    TipTitle("Sleeping bag", cur.done and "Your Well-Rested stacks are full (3% more XP for 2 hours). You can get up."
+        or cur.refresh and "You already had Well-Rested, so 1 minute in the bag refreshes all 3 stacks. Getting up early just stops the timer."
+        or "Each minute in the bag adds a stack of Well-Rested (1% more XP each, 3 max, lasts 2 hours). Getting up early just stops the timer.")
+end
+function spend.CampRow()
+    local fr = spend.flightRow
+    if not (fr and spend.CampNow() and spend.flightLaid) then return end
+    local label, value, pct = spend.CampText()
+    fr.label:SetText(label)
+    fr.value:SetText(value)
+    fr.fill:SetColorTexture(0.45, 0.85, 0.45, 0.35)
+    fr.fill:SetWidth(math.max(1, (fr:GetWidth() or 200) * pct))
+    fr.fill:Show()
+end
+function spend.CampBar()
+    local b = spend.campBar
+    if b then return b end
+    b = CreateFrame("Frame", "SimpleSessionTrackerCamp", UIParent)
+    spend.campBar = b
+    b:SetSize(220, 30)
+    b:SetFrameStrata("MEDIUM")
+    b:SetClampedToScreen(true)
+    b:SetMovable(true)
+    b:EnableMouse(true)
+    b:RegisterForDrag("LeftButton")
+    b:SetScript("OnDragStart", function(self) if not db.locked then self:StartMoving() end end)
+    b:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); db.campPos = SnapWindow(self) end)
+    local p = db.campPos
+    if p then b:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else b:SetPoint("TOP", UIParent, "TOP", 0, -185) end
+    local bg = b:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.05, 0.06, 0.8)
+    b.fill = b:CreateTexture(nil, "ARTWORK")
+    b.fill:SetPoint("BOTTOMLEFT", 2, 2); b.fill:SetHeight(4)
+    b.fill:SetColorTexture(0.45, 0.85, 0.45, 0.9)
+    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    b.text:SetPoint("TOPLEFT", 6, -4); b.text:SetPoint("TOPRIGHT", -46, -4); b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
+    b.time = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    b.time:SetPoint("TOPRIGHT", -6, -4)
+    b:SetScript("OnUpdate", function(self)
+        if not spend.camp.cur then self:Hide(); return end
+        local label, value, pct = spend.CampText()
+        self.text:SetText(label)
+        self.time:SetText(value)
+        self.fill:SetWidth(math.max(1, (self:GetWidth() - 4) * pct))
+    end)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); spend.CampTip()
+        GameTooltip:AddLine("Drag to move the bar.", 0.6, 0.6, 0.6); GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return b
+end
+
+-- the bar under the Time row: a flight comes first, otherwise the sleeping bag
+function spend.SubTimerNow()
+    return spend.FlightNow() or spend.CampNow()
+end
+function spend.SubTimerRow()
+    if spend.FlightNow() then
+        if spend.flightRow then spend.flightRow.fill:SetColorTexture(0.30, 0.65, 1.00, 0.35) end
+        spend.FlightRow()
+    else
+        spend.CampRow()
+    end
+end
+
 -- time played on the current level (all play, pauses included): counted here, made exact by /played
 function spend.LevelTick()
     local now = GetTime()
@@ -4041,6 +4187,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         spend.AfkCheck()
         spend.LevelTick()
         spend.FlightTick()
+        spend.CampTick()
         spend.ZoneTick(1)
         spend.CraftTick(1, activity)
         spend.BrokerText()
