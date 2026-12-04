@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Flight timer: routes you haven't flown yet now count down too, with an estimate (~1:20) from the route's length on the flight map. The estimate gets better with every flight you take, and once you've flown a route its time is exact. Time spent flying still counts in the Time row
 - Professions row: Gathering and Crafting are now one row, one line per profession (your old Gathering or Crafting choice carries over). Gathering shows what you gathered and what it's worth; crafting shows time, how many you made, mats used vs what you made is worth, profit, profit per hour and vendor value. Click a profession to open it. Prices come from TSM, or Auctionator if TSM doesn't know the item (marked AH), otherwise vendor prices
 - Sleeping bag timer: while you're in a sleeping bag, a bar under the Time row counts down until your Well-Rested stacks are full (3 minutes from nothing, 1 minute if you already have Well-Rested) and turns green when you can get up. Getting up early just ends it. Turn it off in settings; "Timers: separate bar too" gives it its own draggable bar like the flight timer
 

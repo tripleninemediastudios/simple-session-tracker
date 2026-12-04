@@ -3994,7 +3994,32 @@ function spend.FlightTaken(index)
         if TaxiNodeGetType(i) == "CURRENT" then from = spend.FlightName(i) end
     end
     local to = spend.FlightName(index)
-    if from and to then spend.flight.pending = { from = from, to = to, at = GetTime() } end
+    if not (from and to) then return end
+    -- the route's length on the flight map (every hop), for an estimate on routes not flown yet
+    local dist = 0
+    pcall(function()
+        for r = 1, (GetNumRoutes and GetNumRoutes(index) or 0) do
+            local dx = TaxiGetDestX(index, r) - TaxiGetSrcX(index, r)
+            local dy = TaxiGetDestY(index, r) - TaxiGetSrcY(index, r)
+            dist = dist + math.sqrt(dx * dx + dy * dy)
+        end
+    end)
+    local map = (GetTaxiMapID and GetTaxiMapID()) or "map"
+    spend.flight.pending = { from = from, to = to, at = GetTime(), dist = dist > 0 and dist or nil, map = tostring(map) }
+end
+
+-- seconds per unit of flight-map distance on this map: learned from your own flights, a rough guess until then
+spend.FLIGHT_RATE_GUESS = 700
+function spend.FlightRate(map)
+    local cal = SimpleSessionTrackerAccountDB.flightCal
+    local c = cal and cal[map]
+    if c and c.d > 0 then return c.t / c.d, true end
+    return spend.FLIGHT_RATE_GUESS, false
+end
+function spend.FlightTipText(f)
+    if f.known then return "This route takes about " .. Dur(f.len) .. "." end
+    if f.len then return "First time on this route: about " .. Dur(f.len) .. ", estimated from its length on the flight map. It's being timed now, so next time it's exact." end
+    return "First time on this route: it's being timed now, so next time you'll see a countdown."
 end
 
 function spend.FlightBar()
@@ -4028,7 +4053,7 @@ function spend.FlightBar()
         local full = self:GetWidth() - 4
         if f.len then
             local left = math.max(0, f.len - t)
-            self.time:SetText(string.format("%d:%02d", math.floor(left / 60), math.floor(left % 60)))
+            self.time:SetText((f.known and "" or "~") .. string.format("%d:%02d", math.floor(left / 60), math.floor(left % 60)))
             self.fill:SetWidth(math.max(1, full * math.min(1, t / f.len)))
         else
             self.time:SetText("|cff999999" .. string.format("%d:%02d", math.floor(t / 60), math.floor(t % 60)) .. "|r")
@@ -4039,8 +4064,7 @@ function spend.FlightBar()
         local f = spend.flight.cur
         if not f then return end
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
-        TipTitle("Flight: " .. f.from .. " to " .. f.to, f.len and ("This route takes about " .. Dur(f.len) .. ". Drag to move the bar.")
-            or "First time on this route: it's being timed now, so next time you'll see a countdown. Drag to move the bar.")
+        TipTitle("Flight: " .. f.from .. " to " .. f.to, spend.FlightTipText(f) .. " Drag to move the bar.")
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -4076,8 +4100,7 @@ function spend.FlightRowFrame()
         local f = spend.flight.cur
         if not f then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        TipTitle("Flight: " .. (f.from or "?") .. " to " .. (f.to or "?"), f.len and ("This route takes about " .. Dur(f.len) .. ".")
-            or "First time on this route: it's being timed now, so next time you'll see a countdown.")
+        TipTitle("Flight: " .. (f.from or "?") .. " to " .. (f.to or "?"), spend.FlightTipText(f))
         GameTooltip:Show()
     end)
     fr:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -4091,7 +4114,7 @@ function spend.FlightRow()
     if f.len then
         local left = math.max(0, f.len - t)
         fr.label:SetText("|cff99ccffFlying to|r " .. f.to)
-        fr.value:SetText(string.format("|cff66ccff%d:%02d|r", math.floor(left / 60), math.floor(left % 60)))
+        fr.value:SetText(string.format("|cff66ccff%s%d:%02d|r", f.known and "" or "~", math.floor(left / 60), math.floor(left % 60)))
         fr.fill:SetWidth(math.max(1, (fr:GetWidth() or 200) * math.min(1, t / f.len)))
         fr.fill:Show()
     else
@@ -4111,7 +4134,10 @@ function spend.FlightTick()
         if p and GetTime() - p.at < 15 then
             local acct = SimpleSessionTrackerAccountDB
             acct.flights = acct.flights or {}
-            fl.cur = { from = p.from, to = p.to, start = p.at, len = acct.flights[p.from .. " > " .. p.to] }
+            local known = acct.flights[p.from .. " > " .. p.to]
+            fl.cur = { from = p.from, to = p.to, start = p.at, len = known, known = known ~= nil, dist = p.dist, map = p.map }
+            -- a route not flown yet: estimate it from its length on the flight map
+            if not known and p.dist then fl.cur.len = p.dist * spend.FlightRate(p.map) end
             -- the clock starts when you click the destination; take-off follows within a second or two
             if db.flightTimer and db.flightBar then
                 local b = spend.FlightBar()
@@ -4127,9 +4153,23 @@ function spend.FlightTick()
         if spend.flightBar then spend.flightBar:Hide() end
         if not f.unknown then
             local t = GetTime() - f.start
-            -- save it if the flight looks complete (not cut short by a disconnect): within 25% of the known time
-            if t > 10 and (not f.len or math.abs(t - f.len) < f.len * 0.25) then
-                SimpleSessionTrackerAccountDB.flights[f.from .. " > " .. f.to] = math.floor(t + 0.5)
+            -- save it if the flight looks complete (not cut short by a disconnect): within 25% of the known time,
+            -- within 50% of an estimate from your own flights; a first guess is too rough to judge by
+            local acct = SimpleSessionTrackerAccountDB
+            local learned = false
+            if f.map then learned = select(2, spend.FlightRate(f.map)) end
+            local ok = t > 10 and (
+                (f.known and math.abs(t - f.len) < f.len * 0.25)
+                or (not f.known and (not (f.len and learned) or math.abs(t - f.len) < f.len * 0.5)))
+            if ok then
+                acct.flights[f.from .. " > " .. f.to] = math.floor(t + 0.5)
+                -- and teach the estimate: seconds per unit of map distance on this map
+                if f.dist and f.map then
+                    acct.flightCal = acct.flightCal or {}
+                    local c = acct.flightCal[f.map] or { t = 0, d = 0 }
+                    c.t, c.d = c.t + t, c.d + f.dist
+                    acct.flightCal[f.map] = c
+                end
             end
         end
     end
