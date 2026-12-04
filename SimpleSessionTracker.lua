@@ -7,7 +7,7 @@ local ADDON_TITLE = "Simple Session Tracker"
 local TAG = "|cff4da6ffSimple Session Tracker|r "
 local ROW_H, WIDTH, TITLE_H = 18, 250, 20
 local PAGE = 15               -- runs / sessions listed at a time (all are kept)
-local SUB_ROWS = 10           -- source lines shown under a clicked row (scroll for more)
+local SUB_ROWS = 30           -- most source lines under a clicked row; the window's height picks how many show (scroll for more)
 local SUB_MAX = 100           -- most lines kept in that list
 local SUB_H = 14
 local RUN_GRACE = 600         -- seconds a run stays open after leaving it dead (corpse run)
@@ -1755,7 +1755,7 @@ Render = function()
             if (db.rows.time and spend.SubTimerNow() ~= nil or false) ~= (spend.flightLaid or false) then Layout(); return end
             spend.SubTimerRow()
             local list = SubList()
-            local want = db.expanded and db.rows[db.expanded] and math.max(1, math.min(#list, SUB_ROWS)) or 0
+            local want = db.expanded and db.rows[db.expanded] and math.max(1, math.min(#list, db.subRows or 10, SUB_ROWS)) or 0
             if want ~= laidOutSubs then Layout(); return end
             local money = db.expanded ~= "xp" and db.expanded ~= "skills" and db.expanded ~= "gather" and db.expanded ~= "rep"
             local whole = (db.expanded == "xp" and s.xp) or (db.expanded == "time" and s.elapsed) or (db.expanded == "skills" and SkillTotal(s))
@@ -1870,7 +1870,7 @@ end
 Layout = function()
     if not frame then return end
     local y = TITLE_H + 1
-    local subs = (db.expanded and db.rows[db.expanded]) and math.max(1, math.min(#SubList(), SUB_ROWS)) or 0
+    local subs = (db.expanded and db.rows[db.expanded]) and math.max(1, math.min(#SubList(), db.subRows or 10, SUB_ROWS)) or 0
     laidOutSubs = 0
     spend.flightLaid = false
     if spend.flightRow then spend.flightRow:Hide() end
@@ -2075,6 +2075,8 @@ local function RestoreDefaults()
     end
     db.minimap.show = true
     db.expanded = nil
+    db.width, db.subRows = nil, nil -- size set with the resize grip
+    if frame then frame:SetWidth(WIDTH) end
     -- graph choices too (its position and whether it's open are kept)
     for _, k in ipairs({ "metric", "perHour", "group", "char", "style", "running", "range", "view", "compare", "split", "avg" }) do db.graph[k] = DEFAULTS.graph[k] end
     db.graph.offset = 0
@@ -2099,9 +2101,49 @@ local function ConfirmReset()
     StaticPopup_Show("SIMPLESESSIONTRACKER_RESET")
 end
 
+-- Resize grip, bottom right of the main window (like Details!). Width is free. The window's height follows
+-- its rows, so dragging it taller or shorter sets how many lines show under a clicked row (the rest scroll).
+function spend.MainGrip()
+    frame:SetResizable(true)
+    if frame.SetResizeBounds then frame:SetResizeBounds(180, TITLE_H, 600, 1200)
+    elseif frame.SetMinResize then frame:SetMinResize(180, TITLE_H); frame:SetMaxResize(600, 1200) end
+    local grip = CreateFrame("Button", nil, frame)
+    grip:SetSize(14, 14)
+    grip:SetPoint("BOTTOMRIGHT", -1, 1)
+    grip:SetFrameLevel(frame:GetFrameLevel() + 20)
+    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+    local startH, startSubs
+    grip:SetScript("OnMouseDown", function()
+        if db.locked then return end
+        startH, startSubs = frame:GetHeight(), laidOutSubs
+        frame:StartSizing("BOTTOMRIGHT")
+    end)
+    grip:SetScript("OnMouseUp", function()
+        if not startH then return end
+        frame:StopMovingOrSizing()
+        db.width = math.floor(frame:GetWidth() + 0.5)
+        if startSubs > 0 then
+            local lines = startSubs + math.floor((frame:GetHeight() - startH) / (SUB_H + 1) + 0.5)
+            db.subRows = math.max(3, math.min(SUB_ROWS, lines))
+        end
+        startH = nil
+        SnapFrame()
+        Layout()
+    end)
+    grip:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Resize", 1, 0.82, 0)
+        GameTooltip:AddLine("Drag sideways for width. With a row opened, drag up or down for how many lines show under it.", 0.8, 0.8, 0.8, true)
+        GameTooltip:Show()
+    end)
+    grip:SetScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
 local function BuildFrame()
     frame = CreateFrame("Frame", "SimpleSessionTrackerFrame", UIParent)
-    frame:SetWidth(WIDTH)
+    frame:SetWidth(db.width or WIDTH)
     frame:SetScale(db.scale) -- before placing it: the saved spot is stored at this size
     frame:SetFrameStrata("MEDIUM")
     frame:SetClampedToScreen(true)
@@ -2244,6 +2286,7 @@ local function BuildFrame()
         sr:Hide()
         subRows[i] = sr
     end
+    spend.MainGrip()
 
     frame:ClearAllPoints()
     local p = db.pos
