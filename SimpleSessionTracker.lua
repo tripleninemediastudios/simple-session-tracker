@@ -4069,11 +4069,11 @@ function spend.FlightName(i)
 end
 
 function spend.FlightTaken(index)
-    local from
+    local from, fromFull
     for i = 1, (NumTaxiNodes and NumTaxiNodes() or 0) do
-        if TaxiNodeGetType(i) == "CURRENT" then from = spend.FlightName(i) end
+        if TaxiNodeGetType(i) == "CURRENT" then from, fromFull = spend.FlightName(i), TaxiNodeName(i) end
     end
-    local to = spend.FlightName(index)
+    local to, toFull = spend.FlightName(index), TaxiNodeName and TaxiNodeName(index)
     if not (from and to) then return end
     -- the route's length on the flight map (every hop), for an estimate on routes not flown yet
     local dist = 0
@@ -4085,7 +4085,7 @@ function spend.FlightTaken(index)
         end
     end)
     local map = (GetTaxiMapID and GetTaxiMapID()) or "map"
-    spend.flight.pending = { from = from, to = to, at = GetTime(), dist = dist > 0 and dist or nil, map = tostring(map) }
+    spend.flight.pending = { from = from, to = to, full = fromFull and toFull and (fromFull .. " > " .. toFull), at = GetTime(), dist = dist > 0 and dist or nil, map = tostring(map) }
 end
 
 -- built-in flight times are for a normal-speed flight: Frequent Flier (Legacy perk) flies 20% faster. Once you've
@@ -4236,7 +4236,7 @@ function spend.FlightTick()
             if not known then
                 local ft = SimpleSessionTrackerFlightTimes
                 local fac = UnitFactionGroup and UnitFactionGroup("player")
-                base = ft and fac and ft[fac] and ft[fac][route]
+                base = ft and fac and ft[fac] and p.full and ft[fac][p.full] -- full names, as the game shows them
                 if base then known = base * spend.FlightScale() end
             end
             fl.cur = { from = p.from, to = p.to, start = p.at, len = known, known = known ~= nil, dist = p.dist, map = p.map, base = base }
