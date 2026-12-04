@@ -892,17 +892,6 @@ function spend.CraftTick(dt, act)
         e.t = e.t + dt
     end)
 end
-function spend.CraftList(seg)
-    local list = {}
-    for name, e in pairs(seg.crafts or {}) do
-        if e.t >= 1 or e.n > 0 then list[#list + 1] = { name = name, t = e.t, n = e.n, items = e.items or {} } end
-    end
-    table.sort(list, function(a, b) return a.t > b.t end)
-    return list
-end
-function spend.CraftMade(e)
-    return e.n .. " made" .. (e.t >= 60 and e.n > 0 and ("  |cff999999(" .. Short(e.n / e.t * 3600) .. "/hr)|r") or "")
-end
 
 -- weekly summary: last week (Monday to Sunday) once, the first time you log in on a new week
 function spend.WeekKeys(back)
@@ -991,13 +980,16 @@ end
 -- (checked on the event and every second, so it also restarts after a logout or /reload)
 -- AFK time: counted on its own (seg.afk), whether or not the timer pauses for it. seg.afkOff is the part
 -- the timer didn't count (it was paused), so logged-in time = elapsed + afkOff. Never changes any rate.
+function spend.AfkAdd(seg, dt, off)
+    seg.afk = (seg.afk or 0) + dt
+    seg.afkOff = (seg.afkOff or 0) + off
+end
 function spend.AddAfk(ses, dt)
     local off = ses.paused and dt or 0
-    local function Add(seg) seg.afk = (seg.afk or 0) + dt; seg.afkOff = (seg.afkOff or 0) + off end
-    Add(ses)
-    if db.run and not db.run.outsideSince then Add(db.run) end
-    Add(Today())
-    for _, seg in ipairs(spend.lifeList) do Add(seg) end
+    spend.AfkAdd(ses, dt, off)
+    if db.run and not db.run.outsideSince then spend.AfkAdd(db.run, dt, off) end
+    spend.AfkAdd(Today(), dt, off)
+    for _, seg in ipairs(spend.lifeList) do spend.AfkAdd(seg, dt, off) end
 end
 
 function spend.AfkCheck()
@@ -1030,7 +1022,9 @@ spend.LIFE_SKIP = { name = true, started = true, ended = true, day = true, pause
                     tl = true, result = true, outsideSince = true, pvp = true, rank = true }
 function spend.Merge(dst, src, top)
     for k, v in pairs(src) do
-        if not (top and spend.LIFE_SKIP[k]) then
+        if top and (k == "gather" or k == "crafts") and type(v) == "table" then
+            spend.MergeProf(dst, k, v)
+        elseif not (top and spend.LIFE_SKIP[k]) then
             if type(v) == "number" then
                 dst[k] = (type(dst[k]) == "number" and dst[k] or 0) + v
             elseif type(v) == "table" then
@@ -1054,6 +1048,27 @@ function spend.Merge(dst, src, top)
         end
     end
     return dst
+end
+
+-- Professions entries saved before 1.5.0 have no auction value (gathering) or prices (crafts): merge them so the
+-- older part still counts (vendor value) or is marked as not priced, and keep the AH tag
+function spend.MergeProf(dst, k, src)
+    dst[k] = type(dst[k]) == "table" and dst[k] or {}
+    for prof, e in pairs(src) do
+        local d = dst[k][prof]
+        if not d then d = { t = 0, n = 0, v = 0, items = {} }; dst[k][prof] = d end
+        if k == "gather" then
+            local dav, sav = d.av or d.v or 0, e.av or e.v or 0
+            spend.Merge(d, e, false)
+            d.av = dav + sav
+        else
+            local function Unpriced(x) return x.unpriced or (x.cost == nil and (x.n or 0) > 0 and x.n) or 0 end
+            local un = Unpriced(d) + Unpriced(e)
+            spend.Merge(d, e, false)
+            d.unpriced = un > 0 and un or nil
+        end
+        if e.ah then d.ah = true end
+    end
 end
 
 -- keep lifetime lists to the top 100 items, mobs and zones so the saved file stays small
@@ -1260,7 +1275,7 @@ function spend.ProfText(seg)
     local parts = {}
     if gathered > 0 then parts[#parts + 1] = gathered .. " gathered" end
     if made > 0 then parts[#parts + 1] = made .. " made" end
-    if #parts == 0 then return SignedMoney(worth, true) end
+    if #parts == 0 then return worth ~= 0 and SignedMoney(worth, true) or "|cff888888none yet|r" end
     return SignedMoney(worth, true) .. "  |cff999999(" .. table.concat(parts, ", ") .. ")|r"
 end
 function spend.ProfList(seg)
@@ -2157,7 +2172,8 @@ function spend.MainGrip()
     local sx, sy, sScale, sW, sH
     local function Drag()
         local x, y = GetCursorPosition()
-        local r = ((sW + x - sx) / sW + (sH + sy - y) / sH) / 2 -- right and down both make it bigger
+        local r = db.collapsed and (sW + x - sx) / sW -- collapsed: one line high, so go by the width alone
+            or ((sW + x - sx) / sW + (sH + sy - y) / sH) / 2 -- right and down both make it bigger
         local v = math.max(0.5, math.min(2, math.floor(sScale * r / 0.05 + 0.5) * 0.05))
         if v ~= db.scale then db.scale = v; ScaleWindow(frame) end
     end
@@ -4102,11 +4118,16 @@ end
 
 -- built-in flight times are for a normal-speed flight: Frequent Flier (Legacy perk) flies 20% faster. Once you've
 -- landed a flight or two, the real ratio of your flights to the built-in times is used instead, so it fixes itself.
+spend.FLIER = 1 / 1.2
 function spend.FlightScale()
-    local fs = db.flightScale
-    if fs and fs.n and fs.n >= 1 then return fs.r end
     local ok, b = pcall(aura.Get)
-    if ok and b and b.flier then return 1 / 1.2 end
+    if ok and b and b.flier then return spend.FLIER end
+    local fs = db.flightScale
+    -- one odd flight (or one wrong built-in time) mustn't move every countdown: wait for 3, then pick the closer
+    -- of the two real speeds
+    if fs and fs.n and fs.n >= 3 then
+        return math.abs(fs.r - spend.FLIER) < math.abs(fs.r - 1) and spend.FLIER or 1
+    end
     return 1
 end
 
@@ -4268,13 +4289,14 @@ function spend.FlightTick()
             acct.flights = acct.flights or {}
             local route = p.from .. " > " .. p.to
             -- your own timed flight first, else the built-in flight times (FlightTimes.lua)
-            local known = acct.flights[route]
+            local sc = spend.FlightScale()
+            local known = acct.flights[route] and acct.flights[route] * sc
             local base
             if not known then
                 local ft = SimpleSessionTrackerFlightTimes
                 local fac = UnitFactionGroup and UnitFactionGroup("player")
                 base = ft and fac and ft[fac] and p.full and ft[fac][p.full] -- full names, as the game shows them
-                if base then known = base * spend.FlightScale() end
+                if base then known = base * sc end
             end
             -- not timed in this direction yet: the flight back the other way, shown as an estimate ("~")
             local est
@@ -4285,8 +4307,8 @@ function spend.FlightTick()
             end
             fl.cur = { from = p.from, to = p.to, start = p.at, len = known, known = known ~= nil, dist = p.dist, map = p.map, base = base, full = p.full }
             -- a route not flown yet: estimate it from its length on the flight map
-            if est then fl.cur.len, fl.cur.rev = est * spend.FlightScale(), true
-            elseif not known and p.dist then fl.cur.len = p.dist * spend.FlightRate(p.map) end
+            if est then fl.cur.len, fl.cur.rev = est * sc, true
+            elseif not known and p.dist then fl.cur.len = p.dist * spend.FlightRate(p.map) * sc end
             -- the clock starts when you click the destination; take-off follows within a second or two
             if db.flightTimer and db.flightBar then
                 local b = spend.FlightBar()
@@ -4315,22 +4337,31 @@ function spend.FlightTick()
                 (own and math.abs(t - f.len) < f.len * 0.25)
                 or ((f.base or f.rev) and t > f.len * 0.4 and t < f.len * 2.5)
                 or (not f.known and (not (f.len and learned) or math.abs(t - f.len) < f.len * 0.5)))
+            local route = f.from .. " > " .. f.to
+            -- a saved time that was wrong (a first flight cut short) would reject every right one: two flights in a
+            -- row that agree with each other replace it
+            if not ok and own and t > 10 then
+                acct.flightMiss = acct.flightMiss or {}
+                local prev = acct.flightMiss[route]
+                if prev and math.abs(t - prev) < prev * 0.1 then ok = true else acct.flightMiss[route] = t end
+            end
+            -- times are saved at normal flight speed (the account shares them; a Frequent Flier alt reads them faster)
+            local sc = spend.FlightScale()
+            local tn = t / sc
             if ok then
-                acct.flights[f.from .. " > " .. f.to] = math.floor(t + 0.5)
+                if acct.flightMiss then acct.flightMiss[route] = nil end
+                acct.flights[route] = math.floor(tn + 0.5)
                 -- the flight log: full flight master names and faction, for adding new routes to FlightTimes.lua
                 -- (tools/merge-flights.py reads it from your SavedVariables; it never leaves your PC)
                 if f.full then
                     acct.flightLog = acct.flightLog or {}
                     local fac = UnitFactionGroup and UnitFactionGroup("player") or "?"
-                    -- at normal flight speed: undo the Frequent Flier speed-up if this character has it
-                    local sc = spend.FlightScale()
-                    if sc > 0.92 and sc < 1.08 then sc = 1 end
-                    acct.flightLog[fac .. "|" .. f.full] = math.floor(t / sc + 0.5)
+                    acct.flightLog[fac .. "|" .. f.full] = math.floor(tn + 0.5) -- normal speed, like acct.flights
                 end
                 -- how your flights compare with the built-in times (the Frequent Flier perk, or a patch): learn it
                 if f.base and f.base > 20 then
                     local r = t / f.base
-                    if r > 0.5 and r < 1.3 then
+                    if r > 0.7 and r < 1.15 then -- only flights that look like one of the two real speeds
                         local fs = db.flightScale
                         db.flightScale = { r = fs and (fs.r * fs.n + r) / (fs.n + 1) or r, n = math.min(10, (fs and fs.n or 0) + 1) }
                     end
@@ -4339,7 +4370,7 @@ function spend.FlightTick()
                 if f.dist and f.map then
                     acct.flightCal = acct.flightCal or {}
                     local c = acct.flightCal[f.map] or { t = 0, d = 0 }
-                    c.t, c.d = c.t + t, c.d + f.dist
+                    c.t, c.d = c.t + tn, c.d + f.dist -- normal speed too
                     acct.flightCal[f.map] = c
                 end
             end
