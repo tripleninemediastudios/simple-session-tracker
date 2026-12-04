@@ -1,7 +1,7 @@
 # CurseForge listing: Simple Session Tracker
 
 **Name:** Simple Session Tracker
-**Summary (one line):** A small Details-style window for your session: time, XP, loot, net gold, dungeon runs, auction house and daily graphs.
+**Summary (one line):** A small, clean window for your session: time, XP, loot, net gold, dungeon runs, auction house and daily graphs.
 **Category:** Data Export (secondary: Combat)
 **Game versions:** Classic / WoW Forever (Interface 16001)
 **License:** MIT
@@ -43,7 +43,7 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 - **Sleeping bag and campfire timers:** in a sleeping bag, a bar counts down until your Well-Rested stacks are full. At a campfire, it counts down the minute until your camp buffs start.
 - **Lifetime totals (optional):** a running total for this character and one for your whole account that never resets. You're asked once; change it any time in settings.
 - **Weekly summary:** the first time you log in on a new week, a one-line recap of last week in your chat (only you see it).
-- **Sources window:** Details-style bars showing which mobs give you the most XP or gold.
+- **Sources window:** Bars showing which mobs give you the most XP or gold.
 
 ### Buttons
 **Title bar** (left to right)
@@ -84,7 +84,7 @@ Choose rows and what the PvP row shows. Also: per-hour rates, time to level, loc
 - The session never resets on its own, only when you press reset (or at login if you turn that on). Logging out pauses it, and it picks up where you left off.
 - Each character keeps its own sessions. The graph can show all your characters together.
 - Auction sales and expired auctions count when you take them from the mailbox.
-- Works with Titan Panel, ElvUI, Bazooka and other data broker bars if you have one.
+- Shows XP and gold per hour on data broker info bars if you use one.
 - Lightweight: no libraries, no dependencies, one Lua file.
 - Read-only: it listens to normal game events and draws text. It automates nothing.
 
