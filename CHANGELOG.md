@@ -2,7 +2,7 @@
 
 ## 1.5.0
 
-- Flight timer: knows about the Frequent Flier Legacy perk (flights 20% faster), and learns from your first landed flight how your flights compare with the built-in times, so the countdown stays right either way.
+- Flight timer: knows about the Frequent Flier Legacy perk (flights 20% faster), and works out each character's speed over a few flights. Each character keeps its own flight times, so the countdown is right whatever its speed.
 - Flight timer: exact times for every flight path built in, Alliance and Horde, so the countdown is right the first time you fly a route. Your own timed flights still take over; the map estimate is only for routes not in the list.
 - Flight timer keeps going across a logout or /reload: log back in still on the flight and the countdown picks up where it was.
 - AFK time: the Time tooltip shows how long you were AFK and what share of your logged-in time that was, for sessions, days, runs and lifetime. It is kept apart from your totals and never changes per-hour rates. The Lifetime views also get their own Time tooltip text.

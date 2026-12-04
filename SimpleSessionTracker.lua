@@ -4119,28 +4119,31 @@ end
 -- built-in flight times are for a normal-speed flight: Frequent Flier (Legacy perk) flies 20% faster. Once you've
 -- landed a flight or two, the real ratio of your flights to the built-in times is used instead, so it fixes itself.
 spend.FLIER = 1 / 1.2
-function spend.FlightScale()
+-- This character's flight speed: Frequent Flier (Legacy perk) flies 20% faster. Returns the speed factor and
+-- whether it's certain: the perk shows as a buff, or 3+ of this character's flights against normal-speed times
+-- agreed on one of the two speeds. Only characters whose speed is certain add times to the account's shared
+-- list (and the flight log), so a hidden perk can never put fast times in it.
+function spend.FlightSpeed()
     local ok, b = pcall(aura.Get)
-    if ok and b and b.flier then return spend.FLIER end
+    if ok and b and b.flier then return spend.FLIER, true, true end
     local fs = db.flightScale
-    -- one odd flight (or one wrong built-in time) mustn't move every countdown: wait for 3, then pick the closer
-    -- of the two real speeds
     if fs and fs.n and fs.n >= 3 then
-        return math.abs(fs.r - spend.FLIER) < math.abs(fs.r - 1) and spend.FLIER or 1
+        return (math.abs(fs.r - spend.FLIER) < math.abs(fs.r - 1)) and spend.FLIER or 1, true, false
     end
-    return 1
+    return 1, false, false
 end
 
 -- seconds per unit of flight-map distance on this map: learned from your own flights, a rough guess until then
 spend.FLIGHT_RATE_GUESS = 700
 function spend.FlightRate(map)
-    local cal = SimpleSessionTrackerAccountDB.flightCal
+    local cal = SimpleSessionTrackerAccountDB.flightCal2 -- normal speed, from characters whose speed is certain
     local c = cal and cal[map]
     if c and c.d > 0 then return c.t / c.d, true end
     return spend.FLIGHT_RATE_GUESS, false
 end
 function spend.FlightTipText(f)
     if f.known then return "This route takes about " .. Dur(f.len) .. "." end
+    if f.len and f.old then return "Timed before an update: about " .. Dur(f.len) .. ". It's being timed again now, so next time it's exact." end
     if f.len and f.rev then return "First time on this route: about " .. Dur(f.len) .. ", from the flight back the other way. It's being timed now, so next time it's exact." end
     if f.len then return "First time on this route: about " .. Dur(f.len) .. ", estimated from its length on the flight map. It's being timed now, so next time it's exact." end
     return "First time on this route: it's being timed now, so next time you'll see a countdown."
@@ -4286,29 +4289,28 @@ function spend.FlightTick()
         fl.pending = nil
         if p and GetTime() - p.at < 15 then
             local acct = SimpleSessionTrackerAccountDB
-            acct.flights = acct.flights or {}
             local route = p.from .. " > " .. p.to
-            -- your own timed flight first, else the built-in flight times (FlightTimes.lua)
-            local sc = spend.FlightScale()
-            local known = acct.flights[route] and acct.flights[route] * sc
-            local base
-            if not known then
-                local ft = SimpleSessionTrackerFlightTimes
-                local fac = UnitFactionGroup and UnitFactionGroup("player")
-                base = ft and fac and ft[fac] and p.full and ft[fac][p.full] -- full names, as the game shows them
-                if base then known = base * sc end
-            end
-            -- not timed in this direction yet: the flight back the other way, shown as an estimate ("~")
-            local est
-            if not known and p.full then
-                local fe = SimpleSessionTrackerFlightEstimates
-                local fac = UnitFactionGroup and UnitFactionGroup("player")
-                est = fe and fac and fe[fac] and fe[fac][p.full]
-            end
-            fl.cur = { from = p.from, to = p.to, start = p.at, len = known, known = known ~= nil, dist = p.dist, map = p.map, base = base, full = p.full }
-            -- a route not flown yet: estimate it from its length on the flight map
-            if est then fl.cur.len, fl.cur.rev = est * sc, true
-            elseif not known and p.dist then fl.cur.len = p.dist * spend.FlightRate(p.map) * sc end
+            local fac = UnitFactionGroup and UnitFactionGroup("player")
+            local sc = spend.FlightSpeed()
+            local cur = { from = p.from, to = p.to, start = p.at, dist = p.dist, map = p.map, full = p.full }
+            -- 1) this character's own time (its own speed, so exact)  2) the account's shared times and
+            -- 3) the built-in times (both at normal speed: sped up for this character)  4) the flight back the other
+            -- way  5) a time saved before 1.5.0 (speed unknown)  6) the route's length on the flight map
+            -- 4 to 6 are estimates ("~"). Anything but 1 is replaced by a real flight over a wide range.
+            local mine = db.myFlights and db.myFlights[route]
+            local shared = acct.flights2 and acct.flights2[route]
+            local ft = SimpleSessionTrackerFlightTimes
+            local base = ft and fac and ft[fac] and p.full and ft[fac][p.full]
+            local fe = SimpleSessionTrackerFlightEstimates
+            local est = fe and fac and fe[fac] and p.full and fe[fac][p.full]
+            local old = acct.flights and acct.flights[route]
+            if mine then cur.len, cur.known, cur.mine = mine, true, true
+            elseif shared then cur.len, cur.known, cur.ref = shared * sc, true, shared
+            elseif base then cur.len, cur.known, cur.ref = base * sc, true, base
+            elseif est then cur.len, cur.rev = est * sc, true
+            elseif old then cur.len, cur.old = old, true
+            elseif p.dist then cur.len = p.dist * spend.FlightRate(p.map) * sc end
+            fl.cur = cur
             -- the clock starts when you click the destination; take-off follows within a second or two
             if db.flightTimer and db.flightBar then
                 local b = spend.FlightBar()
@@ -4325,53 +4327,58 @@ function spend.FlightTick()
         if spend.flightBar then spend.flightBar:Hide() end
         if not f.unknown and not f.resumed then
             local t = GetTime() - f.start
-            -- save it if the flight looks complete (not cut short by a disconnect): within 25% of the known time,
-            -- within 50% of an estimate from your own flights; a first guess is too rough to judge by
             local acct = SimpleSessionTrackerAccountDB
-            local learned = false
-            if f.map then learned = select(2, spend.FlightRate(f.map)) end
-            -- a built-in time (or the flight back) can be wrong, so allow a much wider range for those: your flight
-            -- replaces it; only your own saved times need the 25% check (a disconnect can cut a flight short)
-            local own = f.known and not f.base
-            local ok = t > 10 and (
-                (own and math.abs(t - f.len) < f.len * 0.25)
-                or ((f.base or f.rev) and t > f.len * 0.4 and t < f.len * 2.5)
-                or (not f.known and (not (f.len and learned) or math.abs(t - f.len) < f.len * 0.5)))
             local route = f.from .. " > " .. f.to
-            -- a saved time that was wrong (a first flight cut short) would reject every right one: two flights in a
-            -- row that agree with each other replace it
-            if not ok and own and t > 10 then
-                acct.flightMiss = acct.flightMiss or {}
-                local prev = acct.flightMiss[route]
-                if prev and math.abs(t - prev) < prev * 0.1 then ok = true else acct.flightMiss[route] = t end
-            end
-            -- times are saved at normal flight speed (the account shares them; a Frequent Flier alt reads them faster)
-            local sc = spend.FlightScale()
-            local tn = t / sc
-            if ok then
-                if acct.flightMiss then acct.flightMiss[route] = nil end
-                acct.flights[route] = math.floor(tn + 0.5)
-                -- the flight log: full flight master names and faction, for adding new routes to FlightTimes.lua
-                -- (tools/merge-flights.py reads it from your SavedVariables; it never leaves your PC)
-                if f.full then
-                    acct.flightLog = acct.flightLog or {}
-                    local fac = UnitFactionGroup and UnitFactionGroup("player") or "?"
-                    acct.flightLog[fac .. "|" .. f.full] = math.floor(tn + 0.5) -- normal speed, like acct.flights
+            -- does it look like a whole flight (not cut short by a disconnect)?
+            local ok
+            if t <= 10 then ok = false
+            elseif f.mine then
+                -- this character's own time: within 25%, or two flights in a row that agree replace it
+                ok = math.abs(t - f.len) < f.len * 0.25
+                if not ok then
+                    db.flightMiss = db.flightMiss or {}
+                    local prev = db.flightMiss[route]
+                    if prev and math.abs(t - prev) < prev * 0.1 then ok = true else db.flightMiss[route] = t end
                 end
-                -- how your flights compare with the built-in times (the Frequent Flier perk, or a patch): learn it
-                if f.base and f.base > 20 then
-                    local r = t / f.base
-                    if r > 0.7 and r < 1.15 then -- only flights that look like one of the two real speeds
+            elseif f.len and (f.known or f.rev or f.old) then
+                ok = t > f.len * 0.4 and t < f.len * 2.5 -- a built-in or estimated time can be quite wrong
+            elseif f.len then
+                local learned = f.map and select(2, spend.FlightRate(f.map))
+                ok = not learned or math.abs(t - f.len) < f.len * 0.5
+            else
+                ok = true
+            end
+            if ok then
+                if db.flightMiss then db.flightMiss[route] = nil end
+                db.myFlights = db.myFlights or {}
+                db.myFlights[route] = math.floor(t + 0.5) -- this character, at its own speed
+                -- learn this character's speed from normal-speed times (not while the perk buff already says it)
+                local _, _, buff = spend.FlightSpeed()
+                if f.ref and f.ref > 20 and not buff then
+                    local r = t / f.ref
+                    if r > 0.7 and r < 1.15 then
                         local fs = db.flightScale
                         db.flightScale = { r = fs and (fs.r * fs.n + r) / (fs.n + 1) or r, n = math.min(10, (fs and fs.n or 0) + 1) }
                     end
                 end
-                -- and teach the estimate: seconds per unit of map distance on this map
-                if f.dist and f.map then
-                    acct.flightCal = acct.flightCal or {}
-                    local c = acct.flightCal[f.map] or { t = 0, d = 0 }
-                    c.t, c.d = c.t + tn, c.d + f.dist -- normal speed too
-                    acct.flightCal[f.map] = c
+                -- the account's shared times, the flight log and the map estimate: only when the speed is certain
+                local sc, sure = spend.FlightSpeed()
+                if sure then
+                    local tn = math.floor(t / sc + 0.5)
+                    acct.flights2 = acct.flights2 or {}
+                    acct.flights2[route] = tn
+                    -- full names and faction, for adding routes to FlightTimes.lua (tools/merge-flights.py reads it
+                    -- from your SavedVariables; it never leaves your PC)
+                    if f.full then
+                        acct.flightLog = acct.flightLog or {}
+                        acct.flightLog[(UnitFactionGroup and UnitFactionGroup("player") or "?") .. "|" .. f.full] = tn
+                    end
+                    if f.dist and f.map then
+                        acct.flightCal2 = acct.flightCal2 or {}
+                        local c = acct.flightCal2[f.map] or { t = 0, d = 0 }
+                        c.t, c.d = c.t + t / sc, c.d + f.dist
+                        acct.flightCal2[f.map] = c
+                    end
                 end
             end
         end
