@@ -4207,6 +4207,11 @@ end
 function spend.FlightTick()
     local fl = spend.flight
     local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
+    -- a saved flight you didn't come back to (landed while logged out): forget it after 10 s on the ground
+    if onTaxi then fl.ground = 0 elseif db.flightSave and not fl.cur then
+        fl.ground = (fl.ground or 0) + 1
+        if fl.ground >= 10 then db.flightSave = nil end
+    end
     if onTaxi and not fl.cur then
         local p = fl.pending
         fl.pending = nil
@@ -4223,14 +4228,15 @@ function spend.FlightTick()
                 b.text:SetText((fl.cur.len and "" or "|cff999999(timing)|r ") .. fl.cur.to)
                 b:Show()
             end
-        else
+        elseif not spend.FlightResume() then
             fl.cur = { unknown = true, start = GetTime() }
         end
+        db.flightSave = nil
     elseif not onTaxi and fl.cur then
         local f = fl.cur
         fl.cur = nil
         if spend.flightBar then spend.flightBar:Hide() end
-        if not f.unknown then
+        if not f.unknown and not f.resumed then
             local t = GetTime() - f.start
             -- save it if the flight looks complete (not cut short by a disconnect): within 25% of the known time,
             -- within 50% of an estimate from your own flights; a first guess is too rough to judge by
@@ -4252,6 +4258,32 @@ function spend.FlightTick()
             end
         end
     end
+end
+
+-- Flights across a logout or /reload: the flight is saved when you log out, and picked up again when you
+-- come back still on the taxi. After a /reload (a short gap) the flight kept going, so the gap is taken off;
+-- after a real logout you're only still flying if the flight waited for you, so it carries on from where it was.
+function spend.FlightSave()
+    local f = spend.flight.cur
+    if f and not f.unknown and UnitOnTaxi and UnitOnTaxi("player") then
+        db.flightSave = { from = f.from, to = f.to, len = f.len, known = f.known, el = GetTime() - f.start, at = time() }
+    else
+        db.flightSave = nil
+    end
+end
+function spend.FlightResume()
+    local sv = db.flightSave
+    if not (sv and sv.from and sv.at) then return false end
+    local gap = time() - sv.at
+    if gap > 6 * 3600 then return false end
+    local el = sv.el + (gap < 60 and gap or 0)
+    spend.flight.cur = { from = sv.from, to = sv.to, len = sv.len, known = sv.known, start = GetTime() - el, resumed = true }
+    if db.flightTimer and db.flightBar then
+        local b = spend.FlightBar()
+        b.text:SetText((sv.len and "" or "|cff999999(timing)|r ") .. sv.to)
+        b:Show()
+    end
+    return true
 end
 
 -- Sleeping bag timer. Lying in a WoW Forever sleeping bag gives you the "Resting" buff, and each minute in it
@@ -4642,6 +4674,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         CheckZone()
     elseif event == "PLAYER_LOGOUT" then
         db.lastSeen = time()
+        pcall(spend.FlightSave)
         SyncAccount(false)
     elseif event == "PLAYER_XP_UPDATE" then
         local cur, max = UnitXP("player"), UnitXPMax("player")
