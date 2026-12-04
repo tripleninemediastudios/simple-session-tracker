@@ -4143,10 +4143,10 @@ function spend.FlightBar()
         local full = self:GetWidth() - 4
         if f.len then
             local left = math.max(0, f.len - t)
-            self.time:SetText((f.known and "" or "~") .. string.format("%d:%02d", math.floor(left / 60), math.floor(left % 60)))
+            spend.SetApprox(self.time, string.format("%d:%02d", math.floor(left / 60), math.floor(left % 60)), not f.known)
             self.fill:SetWidth(math.max(1, full * math.min(1, t / f.len)))
         else
-            self.time:SetText("|cff999999" .. string.format("%d:%02d", math.floor(t / 60), math.floor(t % 60)) .. "|r")
+            spend.SetApprox(self.time, "|cff999999" .. string.format("%d:%02d", math.floor(t / 60), math.floor(t % 60)) .. "|r", false)
             self.fill:SetWidth(1)
         end
     end)
@@ -4197,6 +4197,30 @@ function spend.FlightRowFrame()
     spend.flightRow = fr
     return fr
 end
+-- right-aligned time with an estimate mark: the font draws "~" near the top of the line, so it gets its own
+-- text, placed just left of the time and moved down to the middle of the numbers
+spend.TILDE_DROP = 0.22 -- how far down, as a share of the font size
+function spend.SetApprox(fs, text, approx, r, g, b)
+    fs:SetText(text)
+    local tl = fs.tilde
+    if not approx then
+        if tl then tl:Hide() end
+        return
+    end
+    if not tl then
+        tl = fs:GetParent():CreateFontString(nil, "OVERLAY")
+        tl:SetFontObject(fs:GetFontObject())
+        tl:SetText("~")
+        fs.tilde = tl
+    end
+    local font, size, flags = fs:GetFont()
+    if font then tl:SetFont(font, size, flags) end
+    if r then tl:SetTextColor(r, g, b) else tl:SetTextColor(fs:GetTextColor()) end
+    tl:ClearAllPoints()
+    tl:SetPoint("RIGHT", fs, "RIGHT", -(fs:GetStringWidth() + 1), -math.floor((size or 10) * spend.TILDE_DROP + 0.5))
+    tl:Show()
+end
+
 function spend.FlightRow()
     local fr = spend.flightRow
     local f, t = spend.FlightNow()
@@ -4204,12 +4228,12 @@ function spend.FlightRow()
     if f.len then
         local left = math.max(0, f.len - t)
         fr.label:SetText("|cff99ccffFlying to|r " .. f.to)
-        fr.value:SetText(string.format("|cff66ccff%s%d:%02d|r", f.known and "" or "~", math.floor(left / 60), math.floor(left % 60)))
+        spend.SetApprox(fr.value, string.format("|cff66ccff%d:%02d|r", math.floor(left / 60), math.floor(left % 60)), not f.known, 0.4, 0.8, 1)
         fr.fill:SetWidth(math.max(1, (fr:GetWidth() or 200) * math.min(1, t / f.len)))
         fr.fill:Show()
     else
         fr.label:SetText("|cff99ccffFlying to|r " .. f.to .. "  |cff888888(timing)|r")
-        fr.value:SetText(string.format("|cff7799aa%d:%02d|r", math.floor(t / 60), math.floor(t % 60)))
+        spend.SetApprox(fr.value, string.format("|cff7799aa%d:%02d|r", math.floor(t / 60), math.floor(t % 60)), false)
         fr.fill:Hide()
     end
 end
@@ -4425,7 +4449,7 @@ function spend.CampRow()
     if not (fr and spend.CampNow() and spend.flightLaid) then return end
     local label, value, pct = spend.CampText()
     fr.label:SetText(label)
-    fr.value:SetText(value)
+    spend.SetApprox(fr.value, value, false)
     if spend.CampCur().fire then fr.fill:SetColorTexture(1.00, 0.60, 0.25, 0.35) else fr.fill:SetColorTexture(0.45, 0.85, 0.45, 0.35) end
     fr.fill:SetWidth(math.max(1, (fr:GetWidth() or 200) * pct))
     fr.fill:Show()
