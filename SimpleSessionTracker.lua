@@ -4301,7 +4301,7 @@ end
 -- in the main window: the countdown on the Time row and a thin progress line along its bottom
 function spend.FlightNow()
     local f = spend.flight.cur
-    if not (f and not f.unknown and db.flightTimer and db.view == "session") then return nil end
+    if not (f and not f.unknown and db.flightTimer and IsLive()) then return nil end
     return f, GetTime() - f.start
 end
 function spend.FlightRowFrame()
@@ -4592,7 +4592,7 @@ end
 
 function spend.CampNow()
     local cur = spend.CampCur()
-    if not (cur and db.campTimer and db.view == "session") then return nil end
+    if not (cur and db.campTimer and IsLive()) then return nil end
     return cur, GetTime() - cur.start
 end
 function spend.CampText()

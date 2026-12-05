@@ -4,6 +4,7 @@
 
 - New Loot (auction) row, off by default: gold looted plus what your loot is worth at the auction house (TSM market value, or Auctionator if TSM doesn't know the item; vendor price if neither does). Turn it on in settings to see it next to the vendor row. Click it for gold and items by auction value. Loot from before this update counts at vendor price.
 - The Loot value row is now called Loot (vendor). It works the same as before.
+- Sleeping bag and campfire timer bars now also show while the window shows a dungeon run, not only the session.
 - New setting under Loot (auction): "Use Auctionator prices first". Off by default, so TSM is asked first and Auctionator fills in items TSM doesn't know. Turn it on to ask Auctionator first. Also used for profession values.
 
 ## 1.5.3
