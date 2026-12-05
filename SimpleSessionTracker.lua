@@ -5260,7 +5260,10 @@ function spend.Oops(where, err)
     end
     spend.oopsShown = (spend.oopsShown or 0) + 1
     if spend.oopsShown <= 3 then
-        print(TAG .. "|cffff9966skipped an error (" .. where .. ") and kept going. It's saved for a bug report.|r")
+        -- brief details: "line 1234: attempt to index a nil value" (the file path cut off, kept short)
+        local brief = msg:gsub("^.-SimpleSessionTracker%.lua:(%d+):%s*", "line %1: "):gsub("^.-%.lua:(%d+):%s*", "line %1: ")
+        if #brief > 90 then brief = brief:sub(1, 87) .. "..." end
+        print(TAG .. "|cffff9966error (" .. where .. "): " .. brief .. "|r  |cff999999kept going, saved for a bug report|r")
     end
 end
 do
