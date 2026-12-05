@@ -1061,7 +1061,7 @@ function spend.CraftAct(act)
     -- (Basic Campfire is a Cooking recipe and a spellbook spell) never counts as crafting
     if c.closedAt and GetTime() - c.closedAt > 4 and GetTime() - (c.last or 0) > 4 then
         local cast = (UnitCastingInfo and UnitCastingInfo("player")) or (CastingInfo and CastingInfo())
-        if (issecretvalue and issecretvalue(cast)) or cast ~= c.want then c.want, c.wantProf, c.prof, c.closedAt = nil, nil, nil, nil end
+        if not c.want or (issecretvalue and issecretvalue(cast)) or cast ~= c.want then c.want, c.wantProf, c.prof, c.closedAt = nil, nil, nil, nil end
     end
     if act == "dead" or act == "flight" or act == "combat" then g.on = nil; return act end
     local casting = (UnitCastingInfo and UnitCastingInfo("player")) or (CastingInfo and CastingInfo())
