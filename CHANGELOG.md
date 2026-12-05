@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.4
+
+- Fixed "Simple Session Tracker has been blocked from an action" when entering a dungeon (since 1.5.2). The dungeon timer no longer reads the combat log, which this client blocks for addons. It now starts the run on the kill XP message, when your target or mouseover dies, or when you open loot.
+
 ## 1.5.3
 
 - Fixed an error ("attempt to index a secret string value") when the game hides an event's details, such as a profession skill-up line. Any game event that arrives with hidden details is now skipped instead of causing an error, so nothing is counted from that one event.
