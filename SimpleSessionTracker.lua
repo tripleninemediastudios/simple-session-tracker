@@ -626,7 +626,7 @@ function spend.XpGoalLevelUp(newLvl)
     if not (db and db.goals and db.goals.xpAuto) then return end
     if (issecretvalue and issecretvalue(newLvl)) or type(newLvl) ~= "number" or newLvl >= MaxLevel() then return end
     print(TAG .. "|cff999999XP goal now " .. Comma(spend.XpGoalFor(newLvl)) .. "/hr (auto)|r")
-    if spend.xpBox then spend.xpBox:SetText(tostring(spend.XpGoalFor(newLvl))) end
+    if spend.xpBox and not spend.xpBox:HasFocus() then spend.xpBox:SetText(tostring(spend.XpGoalFor(newLvl))) end
 end
 function spend.Tag(label, amount, onTake)
     spend.tags[#spend.tags + 1] = { label = label, amount = amount, untilT = GetTime() + 5, onTake = onTake }
@@ -944,6 +944,7 @@ function spend.CraftStart(name, kind, index)
     if not name then return end
     local c = spend.craft
     c.want, c.recipe = name, nil -- time starts when the craft cast is seen, so a Create with no mats adds nothing
+    c.wantProf = nil -- set below once the profession is known
     if not index then return end
     pcall(function()
         local r = { mats = {} }
@@ -980,13 +981,14 @@ function spend.CraftStart(name, kind, index)
         end
         c.recipe = r
     end)
+    c.wantProf = c.prof -- this recipe's profession, even if another profession window opens mid Create All
 end
 function spend.CraftDone(spellID)
     local c = spend.craft
     local name = spellID and SpellName(spellID)
-    if not (c.prof and c.want and name and name == c.want) then return end
+    local prof = c.wantProf or c.prof
+    if not (prof and c.want and name and name == c.want) then return end
     c.last = GetTime()
-    local prof = c.prof
     -- what this one craft cost in mats and what it made is worth (prices as of now)
     local cost, val, vend, ah = 0, 0, 0, false
     local r = c.recipe
@@ -1037,16 +1039,20 @@ function spend.CraftTick(dt, act)
     local ses = db.session
     if not (ses and not ses.paused and act == "craft") then return end
     local g = spend.gath
+    -- a dungeon run waiting for its first kill doesn't count time yet (same as the Time row), so skip it here too
+    local skip = db.run and db.run.waiting and db.run
     if g.on then
         Each(function(t)
+            if t == skip then return end
             t.gtime = t.gtime or {} -- gathering time per spell name
             t.gtime[g.prof] = (t.gtime[g.prof] or 0) + dt
         end)
         return
     end
-    local prof = spend.craft.prof
+    local prof = spend.craft.wantProf or spend.craft.prof
     if not prof then return end
     Each(function(t)
+        if t == skip then return end
         t.crafts = t.crafts or {}
         local e = t.crafts[prof]
         if not e then e = { t = 0, n = 0, items = {} }; t.crafts[prof] = e end
@@ -1503,7 +1509,7 @@ function spend.ProfList(seg)
         local sign = open[key] and "- " or "+ "
         if d.gather then
             local g = d.gather
-            out[#out + 1] = { name = sign .. d.prof .. "  |cff999999x" .. g.n .. "|r", v = math.abs(d.v), header = key,
+            out[#out + 1] = { name = sign .. spend.ProfLabel(d.prof) .. "  |cff999999x" .. g.n .. "|r", v = math.abs(d.v), header = key,
                 vtext = Money(d.v, true) .. (g.ah and "  |cff999999AH|r" or "") }
             if open[key] then
                 local items = GatherItems(seg, d.prof)
@@ -1516,7 +1522,8 @@ function spend.ProfList(seg)
             end
         else
             local e = d.craft
-            local label = (seg.gather and seg.gather[d.prof]) and (d.prof .. " crafting") or d.prof
+            local label = spend.ProfLabel(d.prof, true) -- Mining's crafting window shows as Smelting
+            if label == d.prof and seg.gather and seg.gather[d.prof] then label = d.prof .. " crafting" end
             out[#out + 1] = { name = sign .. label .. "  |cff999999" .. Dur(e.t) .. ", " .. e.n .. " made|r", v = math.abs(d.v), header = key,
                 vtext = (e.val or e.cost) and SignedMoney(d.v, true) or "|cff999999" .. e.n .. " made|r" }
             if open[key] then
