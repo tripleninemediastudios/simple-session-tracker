@@ -621,6 +621,12 @@ function spend.XpGoal()
     if lvl >= MaxLevel() then return 0 end -- no XP to earn at max level
     return spend.XpGoalFor(lvl)
 end
+-- PLAYER_LEVEL_UP: one grey chat line with the new auto goal
+function spend.XpGoalLevelUp(newLvl)
+    if not (db and db.goals and db.goals.xpAuto) then return end
+    if (issecretvalue and issecretvalue(newLvl)) or type(newLvl) ~= "number" or newLvl >= MaxLevel() then return end
+    print(TAG .. "|cff999999XP goal now " .. Comma(spend.XpGoalFor(newLvl)) .. "/hr (auto)|r")
+end
 function spend.Tag(label, amount, onTake)
     spend.tags[#spend.tags + 1] = { label = label, amount = amount, untilT = GetTime() + 5, onTake = onTake }
 end
@@ -5545,10 +5551,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         end
     elseif event == "PLAYER_LEVEL_UP" then
         Each(function(t) t.levels = (t.levels or 0) + 1 end)
-        local newLvl = ...
-        if db.goals.xpAuto and type(newLvl) == "number" and not (issecretvalue and issecretvalue(newLvl)) and newLvl < MaxLevel() then
-            print(TAG .. "|cff999999XP goal now " .. Comma(spend.XpGoalFor(newLvl)) .. "/hr (auto)|r")
-        end
+        spend.XpGoalLevelUp(...) -- kept out of this handler: it is at Lua's 60-upvalue limit
     elseif event == "TIME_PLAYED_MSG" then
         local _, atLevel = ...
         if tonumber(atLevel) then db.lvlTime = { level = UnitLevel("player"), t = tonumber(atLevel), exact = true } end
