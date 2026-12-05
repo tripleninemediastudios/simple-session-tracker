@@ -609,7 +609,7 @@ local EXP_LABEL = { merchant = "Vendor purchases", trainer = "Training", taxi = 
 local spend = { tags = {} }
 
 -- XP per hour goal. "Auto" picks a good pace for your level: 4,000 + 750 per level (rounded to 500),
--- so about 13k at 12, 27.5k at 31, 38k at 45 and 48.5k at 59. That's about 108 hours (4.5 days) /played from 1 to 60,
+-- so about 13k at 12, 27.5k at 31, 38k at 45 and 48.5k at 59. That's about 118 hours (5 days) /played from 1 to 60,
 -- a steady experienced pace (from Classic grinding rates per level band; Forever keeps the Classic XP curve).
 function spend.XpGoalFor(level)
     return math.floor((4000 + 750 * level) / 500 + 0.5) * 500
@@ -837,26 +837,59 @@ local function SetMoneyContext(ctx, open)
     end
 end
 
--- time to max level: XP left (the rest of this level plus every level after it) at your recent XP per hour
+-- XP from level i to i + 1 (Classic curve, which Forever keeps: 4,084,700 XP from 1 to 60)
 spend.LEVEL_XP = { 400, 900, 1400, 2100, 2800, 3600, 4500, 5400, 6500, 7600, 8800, 10100, 11400, 12900, 14400, 16000,
     17700, 19400, 21300, 23200, 25200, 27300, 29400, 31700, 34000, 36400, 38900, 41400, 44300, 47400, 50800, 54500, 58600,
     62800, 67100, 71600, 76100, 80800, 85700, 90700, 95800, 101000, 106300, 111800, 117500, 123200, 129100, 135100, 141200,
     147500, 153900, 160400, 167100, 173900, 180800, 187900, 195000, 202300, 209800 } -- XP from level i to i + 1
+-- Time to max level, shared by the XP and Time tooltips. XP left = the rest of this level plus every level after
+-- it (spend.LEVEL_XP, scaled if the game's number for your level differs). The suggested pace (spend.XpGoalFor)
+-- rises with level; your speed = your XP vs the suggested pace at the levels you earned it, from the last 7 days
+-- (2 hours or more), else lifetime or all saved days. Your time = the suggested time at your speed.
+-- Returns nil at max level or when hidden; else left, suggested secs, and (after an hour of play) your secs,
+-- your XP per hour, your speed (1 = the suggested pace) and where the pace came from.
 function spend.ToMax()
-    local lvl, max = UnitLevel("player"), MaxLevel()
-    if lvl >= max then return nil end
-    local left = UnitXPMax("player") - UnitXP("player")
-    for l = lvl + 1, max - 1 do left = left + (spend.LEVEL_XP[l] or 0) end
-    -- rate: the last 7 days you played (at least 10 minutes), else this session
-    local xp, t, src = 0, 0, "last 7 days"
+    local lvl, cur, max, top = UnitLevel("player"), UnitXP("player"), UnitXPMax("player"), MaxLevel()
+    local S = issecretvalue
+    if S and (S(lvl) or S(cur) or S(max)) then return end
+    if type(lvl) ~= "number" or lvl >= top or type(max) ~= "number" or max <= 0 then return end
+    local T = spend.LEVEL_XP
+    local scale = T[lvl] and max / T[lvl] or 1
+    local function Need(l) return (T[l] or T[#T]) * scale end
+    local Bench = spend.XpGoalFor
+    cur = cur or 0
+    local left, benchLeft = max - cur, (max - cur) / Bench(lvl)
+    for l = lvl + 1, top - 1 do left, benchLeft = left + Need(l), benchLeft + Need(l) / Bench(l) end
+    local xp, sec, src = 0, 0, "last 7 days"
     for i = 0, 6 do
-        local d = db.days[date("%Y-%m-%d", time() - i * 86400)]
-        if d then xp, t = xp + (d.xp or 0), t + (d.elapsed or 0) end
+        local d = db.days and db.days[date("%Y-%m-%d", time() - i * 86400)]
+        if d then xp, sec = xp + (d.xp or 0), sec + (d.elapsed or 0) end
     end
-    if t < 600 then xp, t, src = db.session.xp, db.session.elapsed, "this session" end
-    if t < 600 or xp <= 0 then return left end
-    local rate = xp / t * 3600
-    return left, rate, left / rate * 3600, src
+    if sec < 7200 then
+        xp, sec, src = 0, 0, "all saved days"
+        local acct = SimpleSessionTrackerAccountDB
+        if acct and acct.lifetime == true and db.life and (db.life.elapsed or 0) > 0 then
+            xp, sec, src = db.life.xp or 0, db.life.elapsed, "lifetime"
+        else
+            for _, d in pairs(db.days or {}) do xp, sec = xp + (d.xp or 0), sec + (d.elapsed or 0) end
+        end
+    end
+    if sec < 3600 or xp <= 0 then return left, benchLeft * 3600 end
+    -- the suggested time for the XP you earned, counted back from now through the levels you earned it at
+    local benchPast, rest, l = 0, xp, lvl
+    local take = math.min(rest, cur)
+    benchPast, rest = take / Bench(lvl), rest - take
+    while rest > 0 and l > 1 do
+        l = l - 1
+        take = math.min(rest, Need(l))
+        benchPast, rest = benchPast + take / Bench(l), rest - take
+    end
+    if rest > 0 then benchPast = benchPast + rest / Bench(1) end
+    local speed = math.max(benchPast / sec * 3600, 0.01)
+    return left, benchLeft * 3600, benchLeft / speed * 3600, xp / sec * 3600, speed, src
+end
+function spend.Long(t) -- 1d 11h, or 19h 30m under a day
+    return t >= 86400 and string.format("%dd %dh", math.floor(t / 86400), math.floor(t / 3600) % 24) or Dur(t)
 end
 
 -- stats by zone: once a second, whatever the session gained goes to the zone you're in
@@ -1678,68 +1711,16 @@ end
 -- rows that have no list to expand
 local NO_EXPAND = { quests = true, combat = true, pvp = true }
 
--- Time row tooltip: played time left to max level at your own pace. XP needed per level is the Classic table
--- (Forever keeps the Classic curve); if the game's number for your current level differs, it's scaled to match.
--- Pace = this character's lifetime (or all saved days), compared with the steady pace for the levels it was earned
--- at; the time left uses the steady pace per level (rising with level) at that same speed.
-spend.XP_LEVEL = { 400, 900, 1400, 2100, 2800, 3600, 4500, 5400, 6500, 7600, 8800, 10100, 11400, 12900, 14400,
-    16000, 17700, 19400, 21300, 23200, 25300, 27400, 29600, 31900, 34300, 36800, 39400, 42100, 44900, 47800,
-    50800, 53900, 57100, 60400, 63800, 67300, 70900, 74600, 78400, 82300, 86300, 90400, 94600, 98900, 103300,
-    107800, 112400, 117100, 121900, 126800, 131800, 136900, 142100, 147400, 152800, 158300, 163900, 169600, 175400 }
+-- Time row tooltip: a "Time to level 60" section (numbers from spend.ToMax)
 function spend.ToMaxTip()
-    local lvl, cur, max, top = UnitLevel("player"), UnitXP("player"), UnitXPMax("player"), MaxLevel()
-    local S = issecretvalue
-    if S and (S(lvl) or S(cur) or S(max)) then return end
-    if type(lvl) ~= "number" or lvl >= top or type(max) ~= "number" or max <= 0 then return end
-    local T = spend.XP_LEVEL
-    local scale = T[lvl] and max / T[lvl] or 1
-    local Need = function(l) return (T[l] or T[#T]) * scale end
-    local Bench = spend.XpGoalFor -- a steady XP per hour for each level: it rises as you level
-    cur = cur or 0
-    -- XP and time still to go at the steady pace, level by level
-    local left, benchLeft = max - cur, (max - cur) / Bench(lvl)
-    for l = lvl + 1, top - 1 do left, benchLeft = left + Need(l), benchLeft + Need(l) / Bench(l) end
-    -- your pace: the last 7 days (how you play now) once they hold 2 hours, else lifetime or all saved days
-    local xp, sec, src = 0, 0, "last 7 days"
-    for i = 0, 6 do
-        local d = db.days and db.days[date("%Y-%m-%d", time() - i * 86400)]
-        if d then xp, sec = xp + (d.xp or 0), sec + (d.elapsed or 0) end
-    end
-    if sec < 7200 then
-        xp, sec, src = 0, 0, "all saved days"
-        local acct = SimpleSessionTrackerAccountDB
-        if acct and acct.lifetime == true and db.life and (db.life.elapsed or 0) > 0 then
-            xp, sec, src = db.life.xp or 0, db.life.elapsed, "lifetime"
-        else
-            for _, d in pairs(db.days or {}) do xp, sec = xp + (d.xp or 0), sec + (d.elapsed or 0) end
-        end
-    end
+    local left, sugg, mine, rate, speed, src = spend.ToMax()
+    if not left then return end
+    local L = spend.Long
     GameTooltip:AddLine(" ")
-    local function Long(t) return t >= 86400 and string.format("%dd %dh", math.floor(t / 86400), math.floor(t / 3600) % 24) or Dur(t) end
-    -- a small section: heading, then your time, the suggested time, your pace and the XP left
-    GameTooltip:AddLine("Time to level " .. top .. "  |cff999999(played time)|r", 1, 0.82, 0)
-    if sec < 3600 or xp <= 0 then -- your speed needs an hour of play first
-        TipLine("At your pace", "|cff999999after an hour of play|r")
-        TipLine("At suggested pace", "~" .. Long(benchLeft * 3600))
-        TipLine("XP left", Comma(left))
-        return
-    end
-    -- how fast you've been vs the steady pace at the levels where you earned that XP (counted back from now),
-    -- so the estimate speeds up for the higher levels the same way real XP per hour does
-    local benchPast, rest, l = 0, xp, lvl
-    local take = math.min(rest, cur)
-    benchPast, rest = take / Bench(lvl), rest - take
-    while rest > 0 and l > 1 do
-        l = l - 1
-        take = math.min(rest, Need(l))
-        benchPast, rest = benchPast + take / Bench(l), rest - take
-    end
-    if rest > 0 then benchPast = benchPast + rest / Bench(1) end
-    local speed = benchPast / sec * 3600 -- 1 = the steady pace; 0.8 = 80% of it
-    -- your speed vs the suggested pace (e.g. 55%) carried through every level still to go
-    TipLine("At your pace", "~" .. Long(benchLeft / math.max(speed, 0.01) * 3600))
-    TipLine("At suggested pace", "~" .. Long(benchLeft * 3600))
-    TipLine("Your pace", Comma(xp / sec * 3600) .. " XP/hr  |cff999999" .. string.format("%d%%", speed * 100) .. " of suggested (" .. src .. ")|r")
+    GameTooltip:AddLine("Time to level " .. MaxLevel() .. "  |cff999999(played time)|r", 1, 0.82, 0)
+    TipLine("At your pace", mine and ("~" .. L(mine)) or "|cff999999after an hour of play|r")
+    TipLine("At suggested pace", "~" .. L(sugg))
+    if mine then TipLine("Your pace", Comma(rate) .. " XP/hr  |cff999999" .. string.format("%d%%", speed * 100) .. " of suggested (" .. src .. ")|r") end
     TipLine("XP left", Comma(left))
 end
 
@@ -1794,10 +1775,10 @@ local function RowTip(r)
             local rate = PerHour(s.xp)
             if rate > 0 then TipLine("Time to level", "~" .. Dur(need / rate * 3600)) end
             if s.kills > 0 and s.killXP > 0 then TipLine("Kills to level", "~" .. Comma(math.ceil(need / (s.killXP / s.kills)))) end
-            local left, rate, secs, src = spend.ToMax()
+            local left, sugg, mine = spend.ToMax() -- same numbers as the Time row's "Time to level 60"
             if left then
                 TipLine("XP to " .. MaxLevel(), Comma(left))
-                if secs then TipLine("Time to " .. MaxLevel(), "~" .. Dur(secs) .. " played  |cff999999(" .. Short(rate) .. "/hr, " .. src .. ")|r") end
+                TipLine("Time to " .. MaxLevel(), "~" .. spend.Long(mine or sugg) .. " played  |cff999999(" .. (mine and "your pace" or "suggested pace") .. "; hover Time for more)|r")
             end
             local rested = GetXPExhaustion and GetXPExhaustion()
             if issecretvalue and issecretvalue(rested) then rested = nil end
@@ -4285,7 +4266,13 @@ local function BuildOptions()
         local e = CreateFrame("EditBox", nil, o, "InputBoxTemplate")
         e:SetSize(70, 20); e:SetPoint("TOPLEFT", x + 160, y)
         e:SetAutoFocus(false); e:SetNumeric(true); e:SetMaxLetters(7)
-        local function Save(self) set(tonumber(self:GetText()) or 0); self:SetText(get() > 0 and tostring(get()) or ""); Render() end
+        local function Save(self)
+            -- nothing typed since you clicked in (e.g. a level-up changed the suggested number meanwhile): change nothing
+            if self.before ~= nil and self:GetText() == self.before then self.before = nil; self:SetText(get() > 0 and tostring(get()) or ""); return end
+            self.before = nil
+            set(tonumber(self:GetText()) or 0); self:SetText(get() > 0 and tostring(get()) or ""); Render()
+        end
+        e:SetScript("OnEditFocusGained", function(self) self.before = self:GetText() end)
         e:SetScript("OnShow", function(self) self:SetText(get() > 0 and tostring(get()) or "") end)
         e:SetScript("OnEnterPressed", function(self) Save(self); self:ClearFocus() end)
         e:SetScript("OnEditFocusLost", Save)
@@ -4461,7 +4448,7 @@ local function BuildOptions()
         xpBox:SetText(spend.XpGoal() > 0 and tostring(spend.XpGoal()) or "")
         Render()
     end, "Sets the XP goal for you and raises it as you level: about 13,000/hr at level 12, 27,500 at 31, 38,000 at 45 and 48,500 at 59. "
-        .. "That's a steady, experienced pace (about 108 hours, 4.5 days, played from 1 to 60). Turn it off to keep your own number.", 18)
+        .. "That's a steady, experienced pace (about 118 hours, 5 days, played from 1 to 60). Turn it off to keep your own number.", 18)
     spend.xpAutoBox = xpAutoBox -- /sst goal refreshes it when the settings are open
     y = y - 6
     Section("Other windows")
