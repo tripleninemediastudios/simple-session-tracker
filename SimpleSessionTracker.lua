@@ -92,6 +92,7 @@ end
 
 local function Dur(sec)
     sec = math.floor(sec or 0)
+    if sec >= 86400 then return string.format("%dd %dh", math.floor(sec / 86400), math.floor(sec / 3600) % 24) end -- a day or more: 2d 4h
     if sec >= 3600 then return string.format("%dh %02dm", math.floor(sec / 3600), math.floor(sec / 60) % 60) end
     if sec >= 60 then return string.format("%dm", math.floor(sec / 60)) end
     return sec .. "s"
@@ -888,9 +889,7 @@ function spend.ToMax()
     local speed = math.max(benchPast / sec * 3600, 0.01)
     return left, benchLeft * 3600, benchLeft / speed * 3600, xp / sec * 3600, speed, src
 end
-function spend.Long(t) -- 1d 11h, or 19h 30m under a day
-    return t >= 86400 and string.format("%dd %dh", math.floor(t / 86400), math.floor(t / 3600) % 24) or Dur(t)
-end
+function spend.Long(t) return Dur(t) end -- 1d 11h, or 19h 30m under a day (Dur does days itself)
 
 -- stats by zone: once a second, whatever the session gained goes to the zone you're in
 function spend.ZoneTick(dt)
