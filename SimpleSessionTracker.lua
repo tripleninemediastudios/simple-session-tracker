@@ -5258,7 +5258,6 @@ function spend.Oops(where, err)
                 or GetAddOnMetadata and GetAddOnMetadata("SimpleSessionTracker", "Version") or "?" })
         for i = #db.errors, 11, -1 do db.errors[i] = nil end
     end
-    if where == "popup" then return end -- the game already showed it
     spend.oopsShown = (spend.oopsShown or 0) + 1
     if spend.oopsShown <= 3 then
         print(TAG .. "|cffff9966skipped an error (" .. where .. ") and kept going. It's saved for a bug report.|r")
@@ -5280,13 +5279,16 @@ do
         if not ok then spend.Oops("window", err) end
     end
 end
--- errors from this addon that still reach the game's error popup (menus, tooltips, ...) are saved too,
--- so they can be read after a /reload; the popup itself is left to the game (or BugSack) as before
+-- Any other error from this addon (a menu, tooltip, slash command...) goes to chat instead of the game's Lua
+-- error window: one short line, saved for a bug report like the ones above. Other addons' errors are untouched.
 do
     local prev = geterrorhandler and geterrorhandler()
     if prev and seterrorhandler then
         seterrorhandler(function(msg, ...)
-            if type(msg) == "string" and msg:find("SimpleSessionTracker", 1, true) then pcall(spend.Oops, "popup", msg) end
+            if type(msg) == "string" and msg:find("SimpleSessionTracker", 1, true) then
+                pcall(spend.Oops, "menu or tooltip", msg)
+                return
+            end
             return prev(msg, ...)
         end)
     end
