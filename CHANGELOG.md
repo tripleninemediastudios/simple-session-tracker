@@ -4,7 +4,8 @@
 
 - Lighter on performance, nothing changes in what it shows: it only listens to your own buffs and casts (not every player and mob around you, which adds up in groups and dungeons), works out only the rows you have turned on, and does less work on every frame and event.
 - Settings: every timer bar now has its own switch (Flight, Sleeping bag, Campfire, Eating & drinking; all on by default), plus "Also as separate bars". The settings window is reorganized into three columns: rows, timer bars & window, and tracking.
-- Eating & drinking timer: while you eat or drink, a bar under the Time row counts down the Food / Drink buff and shows your health and mana. It turns green once you're full, so you can get up early. Standing up just ends the bar. On by default (settings: "Eating & drinking timer"); also on the separate bar if "Timers: separate bar too" is on.
+- Eating & drinking bar: while you eat or drink, a bar under the Time row counts down the Food / Drink buff and shows your health and mana. It turns green once you're full, so you can get up early (when eating, not before any Well Fed buff would have landed). Drinking after eating keeps the same bar going; getting attacked or standing up ends it. On by default (settings: Timer bars, "Eating & drinking"); also as its own bar if "Also as separate bars" is on.
+- Turning on a timer bar or "Also as separate bars" in the middle of a flight, sleep, campfire or meal now shows it right away.
 
 ## 1.5.8
 

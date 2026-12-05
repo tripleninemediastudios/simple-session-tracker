@@ -417,6 +417,9 @@ function aura.Scan()
                     if both then st.eat, st.drink = true, true; canon = "refreshment"
                     elseif drink then st.drink = true; canon = "drink"
                     else st.eat = true; canon = "food" end
+                    -- food and drink each keep their own timer, so drinking after eating doesn't restart the bar
+                    if st.eat and canon ~= "drink" and (not st.eatExp or (expires and expires > st.eatExp)) then st.eatDur, st.eatExp = dur, expires end
+                    if st.drink and canon ~= "food" and (not st.drinkExp or (expires and expires > st.drinkExp)) then st.drinkDur, st.drinkExp = dur, expires end
                     if not st.foodExp or (expires and expires > st.foodExp) then
                         st.foodDur, st.foodExp, st.foodId = dur, expires, id
                     end
@@ -4123,26 +4126,31 @@ local function BuildOptions()
     Section("Timer bars  |cff888888(under the Time row)|r")
     Box("Flight", function() return db.flightTimer end, function(v)
         db.flightTimer = v
+        if v then pcall(spend.BarsNow) end
         if not v and spend.flightBar then spend.flightBar:Hide() end
         Render()
     end, "On a flight path: where you're going and the time left. Each route is learned the first time you fly it (for all your characters).")
     Box("Sleeping bag", function() return db.campTimer end, function(v)
         db.campTimer = v
+        if v then pcall(spend.BarsNow) end
         if not v and spend.campBar and not spend.CampCur() then spend.campBar:Hide() end
         Render()
     end, "In a sleeping bag: counts down until your Well-Rested stacks are full. 3 minutes from nothing, 1 minute if you already have Well-Rested. Getting up just ends it.")
     Box("Campfire", function() return db.fireTimer end, function(v)
         db.fireTimer = v
+        if v then pcall(spend.BarsNow) end
         if not v and spend.campBar and not spend.CampCur() then spend.campBar:Hide() end
         Render()
     end, "Sitting at a campfire: counts down the minute until your camp buffs start. Moving away just ends it.")
     Box("Eating & drinking", function() return db.foodTimer end, function(v)
         db.foodTimer = v
+        if v then pcall(spend.BarsNow) end
         if not v and spend.mealBar then spend.mealBar:Hide() end
         Render()
     end, "While you eat or drink: time left on the Food / Drink buff and your health and mana. Turns green once you're full, so you can get up early. Standing up just ends it.")
     Box("Also as separate bars", function() return db.flightBar end, function(v)
         db.flightBar = v
+        if v then pcall(spend.BarsNow) end
         if not v then
             if spend.flightBar then spend.flightBar:Hide() end
             if spend.campBar then spend.campBar:Hide() end
@@ -4811,23 +4819,61 @@ function spend.SafeNum(v) -- hidden ("secret") or missing numbers count as unkno
     return v
 end
 function spend.MealCheck()
+    -- nobody eats in combat: taking damage removes Food / Drink, but buffs aren't re-read in combat, so stop here
+    local S = issecretvalue
+    local fight = UnitAffectingCombat("player")
+    if (fight and not (S and S(fight))) or (InCombatLockdown and InCombatLockdown()) then
+        spend.meal = nil
+        return
+    end
     local b = aura.Get()
-    local m, now = spend.meal, GetTime()
     if not b.food then
         spend.meal = nil
         return
     end
-    -- a new Food/Drink buff (or a fresh one: ate again) starts over
-    if m and b.foodExp and m.exp and math.abs(b.foodExp - m.exp) > 1 then m = nil end
+    local m, now = spend.meal, GetTime()
     if not m then
-        m = { start = now }
-        if b.foodDur and b.foodDur > 0 and b.foodExp and b.foodExp > now then
-            m.start, m.len, m.exp = b.foodExp - b.foodDur, b.foodDur, b.foodExp
-        end
+        m = {}
         spend.meal = m
-        if db.foodTimer and db.flightBar then spend.MealBar():Show() end
+    end
+    -- food and drink each keep their own start and end; a fresh buff of one kind (ate again) restarts only that one
+    for _, k in ipairs({ "eat", "drink" }) do
+        local on, dur, exp = b[k], b[k .. "Dur"], b[k .. "Exp"]
+        local p = m[k .. "T"]
+        if not on then
+            m[k .. "T"] = nil
+        elseif not p or (exp and p.exp and math.abs(exp - p.exp) > 1) then
+            p = { start = now }
+            if dur and dur > 0 and exp and exp > now then p.start, p.len, p.exp = exp - dur, dur, exp end
+            m[k .. "T"] = p
+        end
     end
     m.eat, m.drink = b.eat, b.drink
+    if not (m.eatT or m.drinkT) then spend.meal = nil; return end
+    -- one bar for the whole meal: from the earliest start to the latest end
+    local s, e = nil, nil
+    for _, p in ipairs({ m.eatT or false, m.drinkT or false }) do
+        if p then
+            if not s or p.start < s then s = p.start end
+            if p.exp and (not e or p.exp > e) then e = p.exp end
+        end
+    end
+    m.start = s
+    m.len = e and e > s and (e - s) or nil
+    if db.foodTimer and db.flightBar and IsLive() and not (spend.mealBar and spend.mealBar:IsShown()) then spend.MealBar():Show() end
+end
+-- a timer setting switched on in the middle of a flight, sleep, campfire or meal: show its separate bar now,
+-- not only from the next one
+function spend.BarsNow()
+    if not (db and db.flightBar and IsLive()) then return end
+    local f = spend.flight.cur
+    if f and not f.unknown and db.flightTimer and not (spend.flightBar and spend.flightBar:IsShown()) then
+        local b = spend.FlightBar()
+        b.text:SetText((f.len and "" or "|cff999999(timing)|r ") .. (f.to or ""))
+        b:Show()
+    end
+    if spend.CampCur() and not (spend.campBar and spend.campBar:IsShown()) then spend.CampBar():Show() end
+    if spend.meal and db.foodTimer and not (spend.mealBar and spend.mealBar:IsShown()) then spend.MealBar():Show() end
 end
 -- health and mana as 0-1 (nil if unknown or not a mana user)
 function spend.MealPools()
@@ -4836,18 +4882,22 @@ function spend.MealPools()
     local mp, mpMax = SafeNum(UnitPower("player", 0)), SafeNum(UnitPowerMax("player", 0))
     return (hp and hpMax and hpMax > 0) and hp / hpMax or nil, (mp and mpMax and mpMax > 0) and mp / mpMax or nil
 end
+spend.WELL_FED_WAIT = 11 -- buff food gives Well Fed after 10 seconds of eating (plus a second to be safe)
 -- the bars to show right now: { label, value, pct, r, g, b, tip }
 function spend.MealLines()
     local m = spend.meal
-    if not (m and db.foodTimer and IsLive()) then return {} end
+    if not (m and m.start and db.foodTimer and IsLive()) then return {} end
     local now = GetTime()
     local t = now - m.start
     local hp, mp = spend.MealPools()
     local lines = {}
     local what = (m.eat and m.drink) and "Eating & drinking" or m.drink and "Drinking" or "Eating"
-    -- full = everything you're restoring is topped off
-    local full = (not m.eat or (hp and hp >= 0.999)) and (not m.drink or not mp or mp >= 0.999)
-    if m.eat and not hp then full = false end
+    -- full = everything you're restoring is topped off. Only health and mana you actually have count
+    -- (a warrior drinking restores nothing, so is never told "full")
+    local restoring = (m.eat and hp) or (m.drink and mp)
+    local full = restoring and (not m.eat or (hp and hp >= 0.999)) and (not m.drink or not mp or mp >= 0.999) or false
+    -- eating: wait until any Well Fed buff would have landed before saying you can get up
+    if full and m.eat and m.eatT and now - m.eatT.start < spend.WELL_FED_WAIT then full = false end
     local pools = {}
     if m.eat and hp then pools[#pools + 1] = string.format("HP %d%%", math.floor(hp * 100)) end
     if m.drink and mp then pools[#pools + 1] = string.format("MP %d%%", math.floor(mp * 100)) end
@@ -4938,10 +4988,7 @@ function spend.MealBar()
         l:EnableMouse(false)
         b.lines[i] = l
     end
-    b:SetScript("OnUpdate", function(self, el)
-        self.acc = (self.acc or 0) + el
-        if self.acc < 0.2 then return end
-        self.acc = 0
+    local function Paint(self)
         local lines = spend.MealLines()
         if #lines == 0 or not db.flightBar then self:Hide(); return end
         for i, l in ipairs(self.lines) do
@@ -4949,6 +4996,18 @@ function spend.MealBar()
             if ln then spend.MealPaint(l, ln, 0.9, (self:GetWidth() or 220) - 4); l:Show() else l:Hide() end
         end
         self:SetHeight(4 + #lines * 28)
+    end
+    b:SetScript("OnUpdate", function(self, el)
+        self.acc = (self.acc or 0) + el
+        if self.acc < 0.2 then return end
+        self.acc = 0
+        Paint(self)
+    end)
+    -- painted the moment it appears, so it never flashes empty first
+    b:SetScript("OnShow", function(self)
+        self.acc = 0
+        local ok, err = pcall(Paint, self)
+        if not ok then spend.Oops("eating bar", err) end
     end)
     b:SetScript("OnEnter", function(self)
         local lines = spend.MealLines()
@@ -4956,6 +5015,7 @@ function spend.MealBar()
         GameTooltip:AddLine("Drag to move the bar.", 0.6, 0.6, 0.6); GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    b:Hide() -- new frames start shown; hidden here so the caller's Show() paints it at once (OnShow)
     return b
 end
 
