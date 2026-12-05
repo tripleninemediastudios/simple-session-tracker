@@ -24,7 +24,7 @@ local DEFAULTS = {
     rows = { time = true, xp = true, value = true, lootah = false, net = true,
         skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, quests = false, combat = false },
     goals = { gold = 0, xp = 0, xpAuto = false },
-    lootOpen = { coin = false, items = false, quest = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
+    lootOpen = { craftTime = false, coin = false, items = false, quest = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
     ahBids = {}, -- bids placed and not yet won or outbid
     pvpShow = { hk = true, honor = true, kb = true, deaths = false, wl = false, rank = false },
     perHour = true, locked = false, hidden = false, scale = 1, alpha = 0.75,
@@ -1001,20 +1001,23 @@ function spend.CraftTick(dt, act)
         e.t = e.t + dt
     end)
 end
--- Time row breakdown: crafting split by profession, from the per-profession time already saved
--- (smelting opens as "Mining" in the game). Adds the lines to list, longest first; returns the crafting
--- time not covered by them (older saves), which stays as one "Crafting" line.
+-- Time row: a "Professions" section with all crafting time; click it to open one line per profession,
+-- longest first, from the per-profession time already saved (smelting opens as "Mining" in the game).
+-- Crafting time saved before the split stays as "Other crafting".
 function spend.CraftTimeLines(crafts, total, list)
+    local open = db.lootOpen.craftTime
+    list[#list + 1] = { name = (open and "- " or "+ ") .. "|cff7fd6c8Professions|r", v = total, time = true, header = "craftTime" }
+    if not open then return end
     local rows = {}
-    for prof, e in pairs(crafts) do
+    for prof, e in pairs(crafts or {}) do
         if (e.t or 0) >= 1 then rows[#rows + 1] = { prof = prof, t = e.t } end
     end
     table.sort(rows, function(a, b) return a.t > b.t end)
     for _, r in ipairs(rows) do
-        list[#list + 1] = { name = r.prof == "Mining" and "Smelting" or r.prof, v = r.t, time = true }
+        list[#list + 1] = { name = "     " .. (r.prof == "Mining" and "Smelting" or r.prof), v = r.t, time = true, child = true }
         total = total - r.t
     end
-    return total
+    if total >= 1 then list[#list + 1] = { name = "     Other crafting", v = total, time = true, child = true } end
 end
 
 -- weekly summary: last week (Monday to Sunday) once, the first time you log in on a new week
@@ -1766,10 +1769,11 @@ local function SubList()
                 local name = key == "combat" and ("In combat" .. ((s.fights or 0) > 0 and ("  |cff999999(" .. s.fights .. (s.fights == 1 and " fight)" or " fights)") .. "|r") or ""))
                     or key == "dead" and ("Dead" .. ((s.deaths or 0) > 0 and ("  |cff999999(" .. s.deaths .. (s.deaths == 1 and " death)" or " deaths)") .. "|r") or ""))
                     or TIME_LABEL[key]
-                if key == "craft" and s.crafts then
-                    v = spend.CraftTimeLines(s.crafts, v, list) -- one line per profession; what's left stays "Crafting"
+                if key == "craft" then
+                    spend.CraftTimeLines(s.crafts, v, list) -- a "Professions" section: click it for each profession
+                else
+                    list[#list + 1] = { name = name, v = v, time = true }
                 end
-                if v >= 1 or key ~= "craft" then list[#list + 1] = { name = name, v = v, time = true } end
             end
         end
         return list
