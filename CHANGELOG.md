@@ -7,7 +7,7 @@
 - Eating & drinking timer: while you eat or drink, a bar under the Time row counts down the Food / Drink buff and shows your health and mana. It turns green once you're full, so you can get up early. Standing up just ends the bar. On by default (settings: "Eating & drinking timer"); also on the separate bar if "Timers: separate bar too" is on.
 - Sleeping bag, campfire and food bars inside dungeons: the game hides buff names there, so the addon now remembers each buff by its spell ID when it sees it outside and recognizes it inside too.
 - Sleeping bag and campfire timer bars now also show while the window shows a dungeon run, not only the session.
-- New setting under Loot (auction): "Use Auctionator prices first". Off by default, so TSM is asked first and Auctionator fills in items TSM doesn't know. Turn it on to ask Auctionator first. Also used for profession values.
+- New setting under Loot (auction): "Auction prices: TSM / Auctionator", pick one (TSM by default). The other addon only fills in items the chosen one doesn't know. Also used for profession values.
 
 ## 1.5.4
 
