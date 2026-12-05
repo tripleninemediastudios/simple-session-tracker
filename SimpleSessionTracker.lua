@@ -428,6 +428,12 @@ function aura.Scan()
             end
             if n == "resting" then st.resting, st.restDur, st.restExp = true, dur, expires; canon = "resting" end
             if n == "frequent flier" or n == "frequent flyer" then st.flier = true end -- Legacy perk: flights 20% faster
+            -- Well Fed (any buff food): only its end time is kept, so the eating bar can see it land or refresh
+            if n == "well fed" then
+                canon = "well fed"
+                if expires and not (issecretvalue and issecretvalue(expires)) and (not st.fedExp or expires > st.fedExp) then st.fedExp = expires end
+                st.fed = true
+            end
             if n:find("campfire") then
                 st.fire = true
                 canon = canon or "campfire"
@@ -4849,6 +4855,9 @@ function spend.MealCheck()
         end
     end
     m.eat, m.drink = b.eat, b.drink
+    -- Well Fed landing or refreshed during this meal (its end time moves later, or it appears)
+    if m.fed0 == nil then m.fed0, m.hadFed = b.fedExp or 0, b.fed or false end
+    if not m.fedAt and ((b.fedExp and b.fedExp > m.fed0 + 5) or (b.fed and not m.hadFed)) then m.fedAt = now end
     if not (m.eatT or m.drinkT) then spend.meal = nil; return end
     -- one bar for the whole meal: from the earliest start to the latest end
     local s, e = nil, nil
@@ -4892,12 +4901,19 @@ function spend.MealLines()
     local hp, mp = spend.MealPools()
     local lines = {}
     local what = (m.eat and m.drink) and "Eating & drinking" or m.drink and "Drinking" or "Eating"
-    -- full = everything you're restoring is topped off. Only health and mana you actually have count
-    -- (a warrior drinking restores nothing, so is never told "full")
-    local restoring = (m.eat and hp) or (m.drink and mp)
-    local full = restoring and (not m.eat or (hp and hp >= 0.999)) and (not m.drink or not mp or mp >= 0.999) or false
-    -- eating: wait until any Well Fed buff would have landed before saying you can get up
-    if full and m.eat and m.eatT and now - m.eatT.start < spend.WELL_FED_WAIT then full = false end
+    -- green = you can get up, nothing more to gain:
+    --  * eating: full health and long enough for any Well Fed to land; where the game hides your health
+    --    (it often does), Well Fed landing or refreshing during this meal
+    --  * drinking: full mana (a character without mana, or hidden mana, is never told "full" from drinking)
+    local fedLanded = m.fedAt ~= nil
+    local eatOk, drinkOk = true, true
+    if m.eat then
+        if hp then eatOk = hp >= 0.999 and (not m.eatT or now - m.eatT.start >= spend.WELL_FED_WAIT)
+        else eatOk = fedLanded end
+    end
+    if m.drink then drinkOk = (mp ~= nil and mp >= 0.999) or (m.eat and not mp and true) or false end
+    local full = eatOk and drinkOk and (m.eat or m.drink) and true or false
+    local fullText = (m.eat and not hp and fedLanded) and "Well Fed" or "full"
     local pools = {}
     if m.eat and hp then pools[#pools + 1] = string.format("HP %d%%", math.floor(hp * 100)) end
     if m.drink and mp then pools[#pools + 1] = string.format("MP %d%%", math.floor(mp * 100)) end
@@ -4910,14 +4926,14 @@ function spend.MealLines()
         value, pct = string.format("%d:%02d", math.floor(t / 60), math.floor(t % 60)), (m.drink and mp) or hp or 0
     end
     if full then
-        lines[1] = { label = "|cff66ff66" .. what .. ": full|r  |cff999999you can get up|r", value = "|cff66ff66done|r", pct = 1, r = 0.45, g = 0.85, b = 0.45 }
+        lines[1] = { label = "|cff66ff66" .. what .. ": " .. fullText .. "|r  |cff999999you can get up|r", value = "|cff66ff66done|r", pct = 1, r = 0.45, g = 0.85, b = 0.45 }
     else
         lines[1] = { label = "|cffffe0a0" .. what .. "|r" .. poolText, value = "|cffffe0a0" .. value .. "|r", pct = pct, r = 0.95, g = 0.80, b = 0.40 }
     end
     return lines
 end
 function spend.MealTip()
-    TipTitle("Eating & drinking", "Counts down the Food / Drink buff and shows your health and mana. Turns green once what you're restoring is full, so you can get up early. Standing up just ends the bar.")
+    TipTitle("Eating & drinking", "Counts down the Food / Drink buff and shows your health and mana. Turns green when there's nothing more to gain: full, and long enough for any Well Fed buff to land (or, where the game hides your health, once Well Fed lands or refreshes). Standing up just ends the bar.")
 end
 -- rows under the Time row (and the flight / sleeping bag bar) in the main window
 spend.mealRows, spend.mealLaid = {}, 0
