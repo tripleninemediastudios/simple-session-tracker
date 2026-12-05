@@ -494,8 +494,9 @@ local function Activity()
     return "other"
 end
 local function GatherName(spellID)
-    if not (gatherNames and gatherNames.all) then -- built again until the game has every spell name loaded
-        gatherNames = { all = true }
+    -- built again until the game has every spell name loaded (at most every 30 s, so a missing one costs nothing)
+    if not (gatherNames and (gatherNames.all or GetTime() - gatherNames.at < 30)) then
+        gatherNames = { all = true, at = GetTime() }
         for _, id in ipairs(GATHER_SPELLS) do
             local n = SpellName(id)
             if n then gatherNames[n] = n else gatherNames.all = false end
@@ -910,7 +911,8 @@ function spend.CraftOpen(kind)
         if issecretvalue and issecretvalue(n) then n = nil end
         c.prof = (n ~= "" and n) or (GetTradeSkillLine and GetTradeSkillLine()) or nil
     elseif kind == "craft" then c.prof = (GetCraftDisplaySkillLine and GetCraftDisplaySkillLine()) or (GetCraftName and GetCraftName()) or nil
-    end -- window closed: the recipe is kept, so a Create All still running keeps counting (matched by name)
+    else c.closedAt = GetTime() end -- window closed: the recipe is kept while a Create All still runs (see CraftAct)
+    if kind then c.closedAt = nil end
     if c.prof == "UNKNOWN" or c.prof == "" then c.prof = nil end
 end
 -- What an item is worth, in copper each: the auction price from TSM or Auctionator (both optional; the
@@ -1021,15 +1023,21 @@ end
 spend.gath = {}
 function spend.CraftAct(act)
     local g = spend.gath
-    if act == "dead" or act == "flight" or act == "combat" then g.on = nil; return act end
     local c = spend.craft
+    -- window closed and no craft for a few seconds: forget the recipe, so a spell with the same name later
+    -- (Basic Campfire is a Cooking recipe and a spellbook spell) never counts as crafting
+    if c.closedAt and GetTime() - c.closedAt > 4 and GetTime() - (c.last or 0) > 4 then
+        local cast = (UnitCastingInfo and UnitCastingInfo("player")) or (CastingInfo and CastingInfo())
+        if (issecretvalue and issecretvalue(cast)) or cast ~= c.want then c.want, c.wantProf, c.prof, c.closedAt = nil, nil, nil, nil end
+    end
+    if act == "dead" or act == "flight" or act == "combat" then g.on = nil; return act end
     local casting = (UnitCastingInfo and UnitCastingInfo("player")) or (CastingInfo and CastingInfo())
     if issecretvalue and issecretvalue(casting) then casting = nil end
     if c.prof and c.want and (casting == c.want or GetTime() - (c.last or 0) < 4) then g.on = nil; return "craft" end
     local name = casting or (UnitChannelInfo and UnitChannelInfo("player")) or (ChannelInfo and ChannelInfo())
     if issecretvalue and issecretvalue(name) then name = nil end
     if name then
-        if not (gatherNames and gatherNames.all) then GatherName(GATHER_SPELLS[1]) end -- fills the list of gathering spell names
+        if not gatherNames then GatherName(GATHER_SPELLS[1]) end -- fills the list of gathering spell names
         if gatherNames[name] then g.prof, g.last = name, GetTime() end
     end
     g.on = g.prof and GetTime() - (g.last or 0) < 5
@@ -1066,8 +1074,8 @@ end
 -- Mining's crafting window as Smelting, Disenchant as Disenchanting (English) or the spell's own name
 function spend.ProfLabel(name, crafting)
     local L = spend.profLabels
-    if not L then
-        L = { craft = {}, gather = {} }
+    if not (L and (L.all or GetTime() - L.at < 30)) then -- tried again at most every 30 s until every name is known
+        L = { craft = {}, gather = {}, at = GetTime() }
         local herb, mine, smelt, de = SpellName(2366), SpellName(2575), SpellName(2656), SpellName(13262)
         local ui = C_TradeSkillUI
         local ok, h = pcall(function() return ui and ui.GetTradeSkillDisplayName and ui.GetTradeSkillDisplayName(182) end)
@@ -1075,7 +1083,8 @@ function spend.ProfLabel(name, crafting)
         if de == "Disenchant" then L.gather[de] = "Disenchanting" end
         L.craft[mine or "Mining"] = smelt or "Smelting"
         L.craft["Mining"] = smelt or "Smelting"
-        if herb and mine and smelt and de then spend.profLabels = L end -- kept once the game has all the names
+        L.all = (herb and mine and smelt and de) and true or false
+        spend.profLabels = L
     end
     return (crafting and L.craft or L.gather)[name] or name
 end
@@ -4387,6 +4396,7 @@ local function BuildOptions()
         Render()
     end, "Sets the XP goal for you and raises it as you level: about 13,000/hr at level 12, 27,500 at 31, 38,000 at 45 and 48,500 at 59. "
         .. "That's a steady, experienced pace (about 115 hours played to 60). Turn it off to keep your own number.", 18)
+    spend.xpAutoBox = xpAutoBox -- /sst goal refreshes it when the settings are open
     y = y - 6
     Section("Other windows")
     Box("Show sources window", function() return db.sources.show end, function(v) SetSourcesShown(v) end,
@@ -5032,7 +5042,8 @@ function spend.MealCheck()
             m[k .. "T"] = nil
         elseif not p or (exp and p.exp and math.abs(exp - p.exp) > 1)
             or (not p.exp and (spend.mealCast[k] or 0) > p.start + 1) then -- no end time: a new cast of this kind (ate or drank again)
-            -- ate or drank again (this kind is still on, or already ended earlier in this meal): the whole bar starts over
+            -- ate or drank again (this kind is still on, or already ended earlier in this meal): the bar drops the old
+            -- meal and spans only the buffs on now (from the earliest of them, so a drink still going keeps its start)
             if p or m["had" .. k] then m.fresh = true; m.hadeat, m.haddrink = nil, nil end
             m["had" .. k] = true
             p = { start = now }
@@ -5743,6 +5754,8 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         elseif what == "xp" then db.goals.xpAuto = auto; if not auto then db.goals.xp = amount end
         elseif what == "off" then db.goals.gold, db.goals.xp, db.goals.xpAuto = 0, 0, false
         else print(TAG .. "/sst goal gold 10  (10g per hour)  |  /sst goal xp 60000  |  /sst goal xp auto  (a good pace for your level)  |  /sst goal off") end
+        if spend.xpAutoBox then spend.xpAutoBox:SetChecked(db.goals.xpAuto and true or false) end -- settings open: show it now
+        if spend.xpBox and not spend.xpBox:HasFocus() then spend.xpBox:SetText(spend.XpGoal() > 0 and tostring(spend.XpGoal()) or "") end
         local xg = spend.XpGoal()
         print(TAG .. "goals: " .. (db.goals.gold > 0 and (db.goals.gold .. "g/hr") or "no gold goal") .. ", "
             .. (xg > 0 and (Comma(xg) .. " XP/hr" .. (db.goals.xpAuto and " (auto, rises as you level)" or "")) or (db.goals.xpAuto and "XP goal auto (none at max level)" or "no XP goal")))
