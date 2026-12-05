@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed an error ("cannot be indexed with secret keys") when targeting or mousing over units the game hides details for.
+
 ## 1.5.0
 
 - Flight timer: knows about the Frequent Flier Legacy perk (flights 20% faster), and works out each character's speed over a few flights. Each character keeps its own flight times, so the countdown is right whatever its speed.

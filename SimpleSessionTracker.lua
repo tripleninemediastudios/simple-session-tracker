@@ -300,15 +300,19 @@ local lootSource, lootSourceTime = nil, 0
 
 local function RememberUnit(unit)
     local guid = UnitGUID(unit)
-    if guid and not guidNames[guid] then
+    -- the game can hand out hidden ("secret") GUIDs/names: they can't be table keys or parsed, so skip them
+    if guid == nil or (issecretvalue and issecretvalue(guid)) then return end
+    if not guidNames[guid] then
+        local name = UnitName(unit)
+        if issecretvalue and issecretvalue(name) then return end
         if guidCount > 300 then guidNames, guidCount = {}, 0 end
-        guidNames[guid] = UnitName(unit)
+        guidNames[guid] = name
         guidCount = guidCount + 1
     end
 end
 
 local function SourceFromGUID(guid)
-    if not guid then return nil end
+    if not guid or (issecretvalue and issecretvalue(guid)) then return nil end
     local kind = guid:match("^(%a+)")
     if kind == "GameObject" then return SRC_OBJECT end
     if kind == "Item" then return SRC_ITEM end
@@ -447,7 +451,10 @@ local function FindLootSource()
             if src then break end
         end
     end
-    if not src and UnitExists("target") and UnitIsDead("target") then src = UnitName("target") end
+    if not src and UnitExists("target") and UnitIsDead("target") then
+        local name = UnitName("target")
+        if not (issecretvalue and issecretvalue(name)) then src = name end
+    end
     lootSource, lootSourceTime = src or SRC_OTHER, GetTime()
 end
 
