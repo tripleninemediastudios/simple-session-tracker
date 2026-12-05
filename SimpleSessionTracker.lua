@@ -1715,10 +1715,10 @@ function spend.ToMaxTip()
         end
     end
     GameTooltip:AddLine(" ")
-    if sec < 3600 or xp <= 0 then
-        TipLine("To " .. top, Comma(left) .. " XP  |cff999999(time estimate after an hour of play)|r")
-        return
-    end
+    local function Long(t) return t >= 86400 and string.format("%dd %dh", math.floor(t / 86400), math.floor(t / 3600) % 24) or Dur(t) end
+    -- the headline: played time to max level at the auto XP goal (a steady pace that rises as you level)
+    TipLine("To " .. top, "~" .. Long(benchLeft * 3600) .. " played  |cff999999(" .. Comma(left) .. " XP at the goal pace)|r")
+    if sec < 3600 or xp <= 0 then return end -- your own pace needs an hour of play first
     -- how fast you've been vs the steady pace at the levels where you earned that XP (counted back from now),
     -- so the estimate speeds up for the higher levels the same way real XP per hour does
     local benchPast, rest, l = 0, xp, lvl
@@ -1731,10 +1731,8 @@ function spend.ToMaxTip()
     end
     if rest > 0 then benchPast = benchPast + rest / Bench(1) end
     local speed = benchPast / sec * 3600 -- 1 = the steady pace; 0.8 = 80% of it
-    local function Long(t) return t >= 86400 and string.format("%dd %dh", math.floor(t / 86400), math.floor(t / 3600) % 24) or Dur(t) end
-    TipLine("To " .. top, "~" .. Long(benchLeft / math.max(speed, 0.01) * 3600) .. " played  |cff999999(" .. Comma(left) .. " XP)|r")
-    TipLine("Pace", Comma(xp / sec * 3600) .. " XP/hr  |cff999999(" .. src .. ")|r  " .. string.format("%d%%", speed * 100) .. " |cff999999of the auto goal|r")
-    TipLine("At the auto goal", "~" .. Long(benchLeft * 3600) .. "  |cff999999(it rises as you level)|r")
+    TipLine("At your pace", "~" .. Long(benchLeft / math.max(speed, 0.01) * 3600) .. "  |cff999999(" .. Comma(xp / sec * 3600) .. " XP/hr, " .. src .. ", "
+        .. string.format("%d%%", speed * 100) .. " of the goal)|r")
 end
 
 local function RowTip(r)
