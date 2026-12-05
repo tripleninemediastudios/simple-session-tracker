@@ -4415,7 +4415,7 @@ local function BuildOptions()
         if not v and spend.mealBar then spend.mealBar:Hide() end
         Render()
     end, "While you eat or drink: time left on the Food / Drink buff and your health and mana. Turns green once you're full, so you can get up early. Standing up just ends it.")
-    Box("Also as separate bars", function() return db.flightBar end, function(v)
+    Box("Also show as movable bars", function() return db.flightBar end, function(v)
         db.flightBar = v
         if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
         if not v then
@@ -4423,7 +4423,7 @@ local function BuildOptions()
             if spend.campBar then spend.campBar:Hide() end
             if spend.mealBar then spend.mealBar:Hide() end
         end
-    end, "Also show the bars that are on as their own small bars you can drag anywhere, handy if you hide the main window. Shows right away if one is running.")
+    end, "The timers above always show inside the main window, under the Time row. Tick this to also give each one its own small bar on your screen, which you can drag anywhere (for example the middle of the screen). Handy if you keep the main window small or hidden. They only show while that timer is running.")
     y = y - 6
     Section("Window")
     Box("Show per-hour rates", function() return db.perHour end, function(v) db.perHour = v; Render() end,
@@ -5359,7 +5359,7 @@ function spend.MealRows()
         if fr and ln then spend.MealPaint(fr, ln, 0.35, w > 0 and w or 200) end -- 0 before its first layout
     end
 end
--- the separate, draggable bar ("Also as separate bars"): one line per meal bar
+-- the separate, draggable bar ("Also show as movable bars"): one line per meal bar
 function spend.MealBar()
     local b = spend.mealBar
     if b then return b end
