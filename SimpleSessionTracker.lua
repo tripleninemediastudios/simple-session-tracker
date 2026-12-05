@@ -5409,8 +5409,9 @@ ev:SetScript("OnUpdate", function(_, dt)
     if acc >= 1 then
         -- the second just gone goes to its profession under the same activity the Time row counted it as,
         -- so the Professions lines add up to the Professions total
-        spend.CraftTick(acc, activity)
-        acc = 0
+        local sec = acc
+        acc = 0 -- reset first: an error in CraftTick must not stop the once-a-second work
+        spend.CraftTick(sec, activity)
         activity = spend.CraftAct(Activity())
         local run = db.run
         if run and run.outsideSince and time() - run.outsideSince > RUN_GRACE then FinishRun() end
