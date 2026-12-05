@@ -4500,7 +4500,8 @@ local function BuildOptions()
     -- the suggested pace, marked on the track; the two ends named under it
     local tick = xpSl:CreateTexture(nil, "ARTWORK")
     tick:SetColorTexture(1, 0.82, 0, 0.9); tick:SetSize(2, 12)
-    tick:SetPoint("CENTER", xpSl, "LEFT", (100 - 30) / (150 - 30) * xpSl:GetWidth(), 0)
+    -- the thumb (32 px) travels from half its width in to half its width short of the end, so the mark does too
+    tick:SetPoint("CENTER", xpSl, "LEFT", 16 + (100 - 30) / (150 - 30) * (xpSl:GetWidth() - 32), 0)
     local function End(text, point)
         local fs = o:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         fs:SetPoint(point, xpSl, point == "TOPLEFT" and "BOTTOMLEFT" or "BOTTOMRIGHT", 0, -1); fs:SetText(text)
