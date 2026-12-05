@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- New Loot (auction) row, off by default: gold looted plus what your loot is worth at the auction house (TSM market value, or Auctionator if TSM doesn't know the item; vendor price if neither does). Turn it on in settings to see it next to the vendor row. Click it for gold and items by auction value. Loot from before this update counts at vendor price.
+- The Loot value row is now called Loot (vendor). It works the same as before.
+
 ## 1.5.3
 
 - Fixed an error ("attempt to index a secret string value") when the game hides an event's details, such as a profession skill-up line. Any game event that arrives with hidden details is now skipped instead of causing an error, so nothing is counted from that one event.

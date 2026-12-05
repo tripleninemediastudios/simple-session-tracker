@@ -20,7 +20,7 @@ local SRC_ITEM = "Opened containers"
 local SRC_OTHER = "Other"
 
 local DEFAULTS = {
-    rows = { time = true, xp = true, value = true, net = true,
+    rows = { time = true, xp = true, value = true, lootah = false, net = true,
         skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, quests = false, combat = false },
     goals = { gold = 0, xp = 0 },
     lootOpen = { coin = false, items = false, quest = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
@@ -961,7 +961,11 @@ function spend.Broker()
             tip:AddLine("Simple Session Tracker")
             tip:AddDoubleLine("Time", Dur(ses.elapsed), 1, 1, 1, 1, 1, 1)
             tip:AddDoubleLine("XP", Comma(ses.xp) .. "  (" .. Short(PerHourOf(ses, ses.xp)) .. "/hr)", 1, 1, 1, 1, 1, 1)
-            tip:AddDoubleLine("Loot value", Money(ses.coin + ses.loot, true) .. "  (" .. Money(PerHourOf(ses, ses.coin + ses.loot), true) .. "/hr)", 1, 1, 1, 1, 1, 1)
+            tip:AddDoubleLine("Loot (vendor)", Money(ses.coin + ses.loot, true) .. "  (" .. Money(PerHourOf(ses, ses.coin + ses.loot), true) .. "/hr)", 1, 1, 1, 1, 1, 1)
+            if db.rows.lootah then
+                local a = ses.coin + (ses.lootAH or ses.loot)
+                tip:AddDoubleLine("Loot (auction)", Money(a, true) .. "  (" .. Money(PerHourOf(ses, a), true) .. "/hr)", 1, 1, 1, 1, 1, 1)
+            end
             tip:AddDoubleLine("Net gold", SignedMoney(NetOf(ses), true), 1, 1, 1, 1, 1, 1)
             tip:AddLine("Click: show or hide.  Right-click: settings.", 0.6, 0.6, 0.6)
         end,
@@ -1030,8 +1034,12 @@ end
 
 -- add one segment into another (numbers add up; drops, skills and item quality merge their own way)
 spend.LIFE_SKIP = { name = true, started = true, ended = true, day = true, paused = true, afkPaused = true, manual = true,
-                    tl = true, result = true, outsideSince = true, pvp = true, rank = true }
+                    tl = true, result = true, outsideSince = true, pvp = true, rank = true, waiting = true }
 function spend.Merge(dst, src, top)
+    if top then -- saved before auction values: their auction value is the vendor value
+        if src.lootAH == nil and src.loot then src.lootAH = src.loot end
+        if dst.lootAH == nil and dst.loot then dst.lootAH = dst.loot end
+    end
     for k, v in pairs(src) do
         if top and (k == "gather" or k == "crafts") and type(v) == "table" then
             spend.MergeProf(dst, k, v)
@@ -1514,8 +1522,21 @@ local function RowTip(r)
             if rested and rested > 0 then TipLine("Rested XP", Comma(rested)) end
         end
         if (s.levels or 0) > 0 then TipLine("Levels gained", s.levels) end
+    elseif k == "lootah" then
+        local tsm = TSM_API and TSM_API.GetCustomPriceValue
+        local atr = Auctionator and Auctionator.API and Auctionator.API.v1
+        TipTitle("Loot (auction)", "Gold you looted plus what your looted items are worth at the auction house: TSM's market value, or Auctionator's last scan if TSM doesn't know the item. Items neither knows count at vendor price. Quest reward items stay at vendor price. Prices are taken when you loot. Loot from before this row existed counts at vendor price.")
+        if not (tsm or atr) then GameTooltip:AddLine("TSM or Auctionator isn't loaded, so this matches the vendor value.", 1, 0.5, 0.3, true) end
+        local t = s.coin + (s.lootAH or s.loot)
+        TipLine("Per hour", Money(PerHour(t)))
+        local qGold, qLoot = s.src.coin[SRC_QUEST] or 0, s.src.loot[SRC_QUEST] or 0
+        GameTooltip:AddLine(" ")
+        TipLine("|cffffd100Gold looted|r", Money(s.coin - qGold))
+        TipLine("Items (auction value)", Money((s.lootAH or s.loot) - qLoot))
+        TipLine("Items (vendor value)", Money(s.loot - qLoot))
+        if qGold + qLoot > 0 then TipLine("|cffffe066Quest rewards|r", Money(qGold + qLoot)) end
     elseif k == "value" then
-        TipTitle("Loot value", "Gold you looted plus what your looted items sell for at a vendor, plus quest rewards (gold and items, shown on their own). Sales and mail aren't included (see Net gold). Auction prices aren't used.")
+        TipTitle("Loot (vendor)", "Gold you looted plus what your looted items sell for at a vendor, plus quest rewards (gold and items, shown on their own). Sales and mail aren't included (see Net gold). Auction prices aren't used here: turn on the Loot (auction) row for those.")
         TipLine("Per hour", Money(PerHour(s.coin + s.loot)))
         if db.goals.gold > 0 then TipLine("Goal", db.goals.gold .. "g/hr" .. string.format("  |cff999999%d%%|r", PerHour(s.coin + s.loot) / (db.goals.gold * 10000) * 100)) end
         GameTooltip:AddLine(" ")
@@ -1585,7 +1606,8 @@ local ROWS = {
     { key = "time",   label = "Time",          color = { 0.30, 0.65, 1.00 } },
     { key = "xp",     label = "XP",            color = { 0.62, 0.45, 1.00 } },
     { key = "quests", label = "Quests",        color = { 0.95, 0.90, 0.40 } },
-    { key = "value",  label = "Loot value",    color = { 1.00, 0.82, 0.00 } },
+    { key = "value",  label = "Loot (vendor)", color = { 1.00, 0.82, 0.00 } },
+    { key = "lootah", label = "Loot (auction)", color = { 1.00, 0.65, 0.10 } },
     { key = "net",    label = "Net gold",      color = { 0.95, 0.75, 0.20 } },
     { key = "exp",    label = "Expenses",      color = { 0.85, 0.35, 0.35 } },
     { key = "ah",     label = "Auction house", color = { 0.90, 0.60, 0.25 } },
@@ -1629,9 +1651,10 @@ local function SubList()
         end
         return list
     end
-    if k == "value" then
-        -- up to three parts, each opens on click: gold looted (by source), vendor value (by item),
+    if k == "value" or k == "lootah" then
+        -- up to three parts, each opens on click: gold looted (by source), vendor or auction value (by item),
         -- and quest rewards (gold + items, only once you've had one)
+        local ah = k == "lootah"
         local open = db.lootOpen
         local qGold, qLoot = s.src.coin[SRC_QUEST] or 0, s.src.loot[SRC_QUEST] or 0
         local qN = SumTbl(s.qItemN or {})
@@ -1654,13 +1677,14 @@ local function SubList()
             for _, e in ipairs(Top(src, SUB_MAX)) do e.name = "     " .. e.name; e.child = true; list[#list + 1] = e end
         end
         local looted = s.items - qN
-        list[#list + 1] = { name = (open.items and "- " or "+ ") .. "|cff4dd959Vendor value|r  |cff999999("
-            .. looted .. (looted == 1 and " item)" or " items)") .. "|r", v = s.loot - qLoot, header = "items" }
+        list[#list + 1] = { name = (open.items and "- " or "+ ") .. (ah and "|cff4dd959Auction value|r" or "|cff4dd959Vendor value|r") .. "  |cff999999("
+            .. looted .. (looted == 1 and " item)" or " items)") .. "|r", v = (ah and (s.lootAH or s.loot) or s.loot) - qLoot, header = "items" }
         if open.items then
             local names, vals = {}, {}
+            local av = s.itemAV or {}
             for name, n in pairs(s.itemN) do
                 names[name] = n - ((s.qItemN or {})[name] or 0)
-                vals[name] = (s.itemV[name] or 0) - ((s.qItemV or {})[name] or 0)
+                vals[name] = ((ah and av[name]) or s.itemV[name] or 0) - ((s.qItemV or {})[name] or 0)
             end
             ItemLines(names, vals)
         end
@@ -1775,6 +1799,10 @@ Render = function()
                 time  = Clock(s.elapsed) .. mark,
                 xp    = Comma(s.xp) .. GoalRate(Short(PerHour(s.xp)), PerHour(s.xp), db.goals.xp) .. (eta and ("  |cff999999lvl " .. Dur(eta) .. "|r") or ""),
                 value = Money(total) .. GoalRate(Money(PerHour(total), true), PerHour(total), db.goals.gold * 10000),
+                lootah = (function()
+                    local t = s.coin + (s.lootAH or s.loot)
+                    return Money(t) .. GoalRate(Money(PerHour(t), true), PerHour(t), db.goals.gold * 10000)
+                end)(),
                 net = (function()
                     local n = NetOf(s)
                     if next(s.inc) == nil and next(s.exp) == nil then return "|cff888888none yet|r" end
@@ -3959,6 +3987,7 @@ local function BuildOptions()
         xp = "XP gained, per hour and time to level. Hover for kills, quest vs kill XP and rested XP.",
         quests = "Quests turned in with their XP and gold rewards.",
         value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted and vendor value at the top, then items by where they dropped.",
+        lootah = "Gold looted plus what your looted items are worth at the auction house, from TSM (or Auctionator if TSM doesn't know the item). Items neither knows count at vendor price. Needs TSM or Auctionator; turn it on next to Loot (vendor) to see both.",
         net = "Your real gold change: all income minus all expenses. Hover for the breakdown.",
         exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots.",
         zones = "Time in each zone with XP and gold per hour there, to find the best place to level or farm.",
@@ -4722,14 +4751,19 @@ local function OnLoot(msg)
     local src, prof
     if quest then src = SRC_QUEST else src, prof = CurrentLootSource() end
     itemName = itemName or link:match("%[(.-)%]") or link
-    -- gathered items are also valued at their auction price when Auctionator or TSM knows it
+    -- every item is also valued at its auction price when TSM or Auctionator knows it (else vendor price),
+    -- for the Loot (auction) row and gathering; quest rewards keep their vendor value
+    local p, _, isAH = spend.ItemValue(link)
+    local aval = quest and value or p * count
     local gval, gah = 0, false
-    if prof then
-        local p, _, isAH = spend.ItemValue(link)
-        gval, gah = p * count, isAH
-    end
+    if prof then gval, gah = p * count, isAH end
     Each(function(t)
         t.items = t.items + count
+        -- saved before auction values: start from the vendor value so far
+        t.lootAH = (t.lootAH or t.loot) + aval
+        t.itemAV = t.itemAV or {}
+        if t.itemAV[itemName] == nil then t.itemAV[itemName] = t.itemV[itemName] or 0 end
+        AddTo(t.itemAV, itemName, aval)
         t.loot = t.loot + value
         if quality then
             AddTo(t.q, quality, value)
