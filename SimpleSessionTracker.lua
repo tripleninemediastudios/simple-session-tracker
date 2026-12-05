@@ -4268,7 +4268,7 @@ local function BuildOptions()
         e:SetAutoFocus(false); e:SetNumeric(true); e:SetMaxLetters(7)
         local function Save(self)
             -- nothing typed since you clicked in (e.g. a level-up changed the suggested number meanwhile): change nothing
-            if self.before ~= nil and self:GetText() == self.before then self.before = nil; self:SetText(get() > 0 and tostring(get()) or ""); return end
+            if self.before ~= nil and self:GetText() == self.before then self:SetText(get() > 0 and tostring(get()) or ""); return end
             self.before = nil
             set(tonumber(self:GetText()) or 0); self:SetText(get() > 0 and tostring(get()) or ""); Render()
         end
