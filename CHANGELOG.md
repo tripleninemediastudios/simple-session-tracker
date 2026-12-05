@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fewer errors when the game hides values from addons: your status (dead, combat, taxi, mounted, resting), the zone name, XP, rested XP and money are now checked before use, like the AFK fix in 1.5.2.
+- Safety net: if something unexpected still fails, the addon skips that one step and keeps running instead of repeating the same error. It notes it once in chat and saves it for a bug report.
+
 ## 1.5.4
 
 - Fixed "Simple Session Tracker has been blocked from an action" when entering a dungeon (since 1.5.2). The dungeon timer no longer reads the combat log, which this client blocks for addons. It now starts the run on the kill XP message, when your target or mouseover dies, or when you open loot.

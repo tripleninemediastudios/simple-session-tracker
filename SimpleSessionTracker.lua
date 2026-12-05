@@ -398,7 +398,9 @@ function aura.Scan()
     return st
 end
 function aura.Get()
-    if aura.dirty and not (UnitAffectingCombat("player") or (InCombatLockdown and InCombatLockdown())) then
+    local inCombat = UnitAffectingCombat("player")
+    if issecretvalue and issecretvalue(inCombat) then return aura.state end -- hidden: keep the saved answer
+    if aura.dirty and not (inCombat or (InCombatLockdown and InCombatLockdown())) then
         aura.dirty = false
         local ok, st = pcall(aura.Scan)
         if ok then aura.state = st else aura.dirty = true end
@@ -406,19 +408,21 @@ function aura.Get()
     return aura.state
 end
 
+-- the game can hide ("secret") even your own status at times: a hidden answer counts as "no" here
 local function Activity()
-    if UnitIsDeadOrGhost("player") then return "dead" end
-    if UnitOnTaxi and UnitOnTaxi("player") then return "flight" end
-    if UnitAffectingCombat("player") then return "combat" end
+    local S = issecretvalue
+    local function Yes(v) if v == nil or (S and S(v)) then return false end return v end
+    if Yes(UnitIsDeadOrGhost("player")) then return "dead" end
+    if UnitOnTaxi and Yes(UnitOnTaxi("player")) then return "flight" end
+    if Yes(UnitAffectingCombat("player")) then return "combat" end
     local b = aura.Get()
     if b.food then return "food" end
-    if IsMounted and IsMounted() then return "mount" end
+    if IsMounted and Yes(IsMounted()) then return "mount" end
     if b.resting then return "sleep" end
     if b.fire then return "camp" end
-    if IsResting and IsResting() then return "town" end
+    if IsResting and Yes(IsResting()) then return "town" end
     return "other"
 end
-
 local function GatherName(spellID)
     if not gatherNames then
         gatherNames = {}
@@ -760,6 +764,7 @@ function spend.ZoneTick(dt)
     local ses = db.session
     if not ses then return end
     local z = GetRealZoneText and GetRealZoneText() or ""
+    if issecretvalue and issecretvalue(z) then z = "" end -- hidden zone name: counts as Unknown
     if z == "" then z = "Unknown" end
     local cur = { ses = ses, xp = ses.xp, gold = ses.coin + ses.loot, kills = ses.kills }
     local last = spend.zlast
@@ -1176,6 +1181,8 @@ end
 
 local function OnMoneyChanged()
     local now = GetMoney()
+    if issecretvalue and issecretvalue(now) then return end -- hidden: the next change counts it
+    if issecretvalue and issecretvalue(lastMoney) then lastMoney = now; return end
     local delta = now - (lastMoney or now)
     lastMoney = now
     if delta == 0 or not db then return end
@@ -1511,6 +1518,7 @@ local function RowTip(r)
                 if secs then TipLine("Time to " .. MaxLevel(), "~" .. Dur(secs) .. " played  |cff999999(" .. Short(rate) .. "/hr, " .. src .. ")|r") end
             end
             local rested = GetXPExhaustion and GetXPExhaustion()
+            if issecretvalue and issecretvalue(rested) then rested = nil end
             if rested and rested > 0 then TipLine("Rested XP", Comma(rested)) end
         end
         if (s.levels or 0) > 0 then TipLine("Levels gained", s.levels) end
@@ -1815,7 +1823,8 @@ Render = function()
                     return "+" .. g .. "  |cff999999(" .. n .. (n == 1 and " skill)" or " skills)") .. "|r"
                 end)(),
             }
-            local rested = IsLive() and GetXPExhaustion and (GetXPExhaustion() or 0) > 0
+            local rx = IsLive() and GetXPExhaustion and GetXPExhaustion()
+            local rested = not (issecretvalue and issecretvalue(rx)) and rx and rx > 0
             for _, r in ipairs(rows) do
                 r.value:SetText(v[r.key])
                 if r.key == "xp" then r.label:SetText(rested and "XP |cff4da6ffrested|r" or "XP") end
@@ -4881,6 +4890,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         SyncAccount(false)
     elseif event == "PLAYER_XP_UPDATE" then
         local cur, max = UnitXP("player"), UnitXPMax("player")
+        if issecretvalue and (issecretvalue(cur) or issecretvalue(max)) then return end -- hidden: count it on the next update
         local gain
         if cur >= lastXP then gain = cur - lastXP
         else gain = (lastMaxXP - lastXP) + cur end -- leveled up
@@ -5127,4 +5137,43 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         print(TAG .. "/sst reset | defaults | week | pause | lock | hide | show | options | runs | sources | days | goal | report [say|party|raid|guild] | minimap | scale <0.5-2>")
     end
     Render()
+end
+
+------------------------------------------------------------------------
+-- Safety net: if something unexpected fails (this client can hide game values from addons at any time),
+-- the addon skips that one step and keeps going instead of throwing the same error over and over.
+-- The error is saved (SimpleSessionTrackerDB.errors, read after a /reload) and noted once in chat.
+------------------------------------------------------------------------
+function spend.Oops(where, err)
+    local msg = tostring(err)
+    spend.oopsSeen = spend.oopsSeen or {}
+    if spend.oopsSeen[msg] then return end
+    spend.oopsSeen[msg] = true
+    if db then
+        db.errors = db.errors or {}
+        table.insert(db.errors, 1, { when = date("%Y-%m-%d %H:%M:%S"), where = where, msg = msg,
+            version = C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("SimpleSessionTracker", "Version")
+                or GetAddOnMetadata and GetAddOnMetadata("SimpleSessionTracker", "Version") or "?" })
+        for i = #db.errors, 11, -1 do db.errors[i] = nil end
+    end
+    spend.oopsShown = (spend.oopsShown or 0) + 1
+    if spend.oopsShown <= 3 then
+        print(TAG .. "|cffff9966skipped an error (" .. where .. ") and kept going. It's saved for a bug report.|r")
+    end
+end
+do
+    for _, script in ipairs({ "OnEvent", "OnUpdate" }) do
+        local h = ev:GetScript(script)
+        if h then
+            ev:SetScript(script, function(...)
+                local ok, err = pcall(h, ...)
+                if not ok then spend.Oops(script == "OnEvent" and "game event" or "timer", err) end
+            end)
+        end
+    end
+    local draw = Render
+    Render = function(...)
+        local ok, err = pcall(draw, ...)
+        if not ok then spend.Oops("window", err) end
+    end
 end
