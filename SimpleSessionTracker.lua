@@ -909,7 +909,7 @@ function spend.CraftOpen(kind)
         if issecretvalue and issecretvalue(n) then n = nil end
         c.prof = (n ~= "" and n) or (GetTradeSkillLine and GetTradeSkillLine()) or nil
     elseif kind == "craft" then c.prof = (GetCraftDisplaySkillLine and GetCraftDisplaySkillLine()) or (GetCraftName and GetCraftName()) or nil
-    else c.open = false end -- window closed: keep the recipe, so a Create All still running keeps counting (matched by name)
+    end -- window closed: the recipe is kept, so a Create All still running keeps counting (matched by name)
     if c.prof == "UNKNOWN" or c.prof == "" then c.prof = nil end
 end
 -- What an item is worth, in copper each: the auction price from TSM or Auctionator (both optional; the
@@ -5272,6 +5272,9 @@ ev:SetScript("OnUpdate", function(_, dt)
     if ses and spend.isAfk then spend.AddAfk(ses, dt) end
     acc = acc + dt
     if acc >= 1 then
+        -- the second just gone goes to its profession under the same activity the Time row counted it as,
+        -- so the Professions lines add up to the Professions total
+        spend.CraftTick(acc, activity)
         acc = 0
         activity = spend.CraftAct(Activity())
         local run = db.run
@@ -5283,7 +5286,6 @@ ev:SetScript("OnUpdate", function(_, dt)
         spend.CampTick()
         spend.KillCheck()
         spend.ZoneTick(1)
-        spend.CraftTick(1, activity)
         spend.BrokerText()
         syncAcc = syncAcc + 1
         if bgKB and syncAcc % 15 == 0 and RequestBattlefieldScoreData then RequestBattlefieldScoreData() end

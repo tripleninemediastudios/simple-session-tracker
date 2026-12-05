@@ -18,7 +18,7 @@ Four rows are on by default. Turn the others on in settings.
 
 | Row | Shows |
 |---|---|
-| **Time** | How long the session has run. Click it to see the split: in combat, dead, flight paths, crafting, mounted, sleeping bag, campfire, eating and drinking, in town, out and about |
+| **Time** | How long the session has run. Click it to see the split: in combat, dead, flight paths, professions (click it for the time per profession: crafting, gathering, fishing, disenchanting), mounted, sleeping bag, campfire, eating and drinking, in town, out and about |
 | **XP** | XP gained, XP per hour, time to next level (and to 60 when you hover) and a "rested" tag. Click it for XP by mob (with kill counts) and quest XP |
 | **Loot (vendor)** | Gold looted (from mobs, chests, group shares and quest rewards) plus the vendor value of looted items. Click it for gold by source and items with counts |
 | **Net gold** | Your real gold change: everything gained minus everything spent. Click it for Gained and Spent by type |
