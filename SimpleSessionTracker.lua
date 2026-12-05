@@ -4073,7 +4073,7 @@ local function BuildOptions()
         return cb
     end
     local function RowBox(key, label, tip)
-        return Box(label, function() return db.rows[key] end, function(v) db.rows[key] = v; Layout() end, tip)
+        return Box(label, function() return db.rows[key] end, function(v) db.rows[key] = v; Layout(); Render() end, tip) -- fresh numbers at once
     end
     local function NumberBox(label, get, set, tip)
         local t = o:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
@@ -4148,31 +4148,31 @@ local function BuildOptions()
     Section("Timer bars  |cff888888(under the Time row)|r")
     Box("Flight", function() return db.flightTimer end, function(v)
         db.flightTimer = v
-        if v then pcall(spend.BarsNow) end
+        if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
         if not v and spend.flightBar then spend.flightBar:Hide() end
         Render()
     end, "On a flight path: where you're going and the time left. Each route is learned the first time you fly it (for all your characters).")
     Box("Sleeping bag", function() return db.campTimer end, function(v)
         db.campTimer = v
-        if v then pcall(spend.BarsNow) end
+        if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
         if not v and spend.campBar and not spend.CampCur() then spend.campBar:Hide() end
         Render()
     end, "In a sleeping bag: counts down until your Well-Rested stacks are full. 3 minutes from nothing, 1 minute if you already have Well-Rested. Getting up just ends it.")
     Box("Campfire", function() return db.fireTimer end, function(v)
         db.fireTimer = v
-        if v then pcall(spend.BarsNow) end
+        if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
         if not v and spend.campBar and not spend.CampCur() then spend.campBar:Hide() end
         Render()
     end, "Sitting at a campfire: counts down the minute until your camp buffs start. Moving away just ends it.")
     Box("Eating & drinking", function() return db.foodTimer end, function(v)
         db.foodTimer = v
-        if v then pcall(spend.BarsNow) end
+        if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
         if not v and spend.mealBar then spend.mealBar:Hide() end
         Render()
     end, "While you eat or drink: time left on the Food / Drink buff and your health and mana. Turns green once you're full, so you can get up early. Standing up just ends it.")
     Box("Also as separate bars", function() return db.flightBar end, function(v)
         db.flightBar = v
-        if v then pcall(spend.BarsNow) end
+        if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
         if not v then
             if spend.flightBar then spend.flightBar:Hide() end
             if spend.campBar then spend.campBar:Hide() end
@@ -4859,12 +4859,14 @@ function spend.MealCastSeen(spellID)
     local now = GetTime()
     if d:find("while eating", 1, true) then spend.mealCast.eat = now end
     if d:find("while drinking", 1, true) then spend.mealCast.drink = now end
+    if d:find("well fed", 1, true) then spend.mealCast.fed = now end -- buff food: says so in its description
 end
 function spend.MealCheck()
+    spend.mealMemo = nil -- the meal may change below: work the lines out afresh
     -- nobody eats in combat: taking damage removes Food / Drink, but buffs aren't re-read in combat, so stop here
     local S = issecretvalue
     local fight = UnitAffectingCombat("player")
-    if (fight and not (S and S(fight))) or (InCombatLockdown and InCombatLockdown()) then
+    if (not (S and S(fight)) and fight) or (InCombatLockdown and InCombatLockdown()) then -- hidden checked first
         spend.meal = nil
         return
     end
@@ -4934,9 +4936,19 @@ function spend.MealPools()
 end
 spend.WELL_FED_WAIT = 11 -- buff food gives Well Fed after 10 seconds of eating (plus a second to be safe)
 -- the bars to show right now: { label, value, pct, r, g, b, tip }
+-- worked out once per frame and shared (the main window asks more than once per redraw); none = one shared empty list
+spend.noLines = {}
 function spend.MealLines(anyView) -- anyView: for the separate bar, which shows whatever the window is on
+    if not spend.meal then return spend.noLines end
+    local now, c = GetTime(), spend.mealMemo
+    if c and c.at == now and c.any == (anyView or false) and c.on == db.foodTimer then return c.lines end
+    local lines = spend.MealLinesCalc(anyView)
+    spend.mealMemo = { at = now, any = anyView or false, on = db.foodTimer, lines = lines }
+    return lines
+end
+function spend.MealLinesCalc(anyView)
     local m = spend.meal
-    if not (m and m.start and db.foodTimer and (anyView or IsLive())) then return {} end
+    if not (m and m.start and db.foodTimer and (anyView or IsLive())) then return spend.noLines end
     local now = GetTime()
     local t = now - m.start
     local hp, mp, noMana = spend.MealPools()
@@ -4950,7 +4962,12 @@ function spend.MealLines(anyView) -- anyView: for the separate bar, which shows 
     local eatOk, drinkOk = true, true
     if m.eat then
         if hp then eatOk = hp >= 0.999 and (not m.eatT or now - m.eatT.start >= spend.WELL_FED_WAIT)
-        else eatOk = fedLanded end
+        else
+            -- health hidden: Well Fed landing, or buff food (known from its cast) eaten past the Well Fed wait
+            -- (even where the Well Fed end time is hidden too). Plain food can't be judged: it just counts down
+            local castFed = (spend.mealCast.fed or 0) >= (m.eatT and m.eatT.start or now) - 2
+            eatOk = fedLanded or (castFed and m.eatT ~= nil and now - m.eatT.start >= spend.WELL_FED_WAIT)
+        end
     end
     -- drinking only counts as done at full mana; skipped only for characters with no mana at all
     if m.drink then drinkOk = (mp ~= nil and mp >= 0.999) or (m.eat and noMana) or false end
