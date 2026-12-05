@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.7
+
+- New Loot (auction) row, off by default: gold looted plus what your loot is worth at the auction house, with vendor price for items no price addon knows. Turn it on in settings to see it next to the vendor row. Click it for gold and items by auction value. Loot from before this update counts at vendor price.
+- New setting under Loot (auction): "Auction prices: TSM / Auctionator", pick one (TSM by default). The other addon only fills in items the chosen one doesn't know. Also used for profession values.
+- The Loot value row is now called Loot (vendor). It works the same as before.
+
 ## 1.5.6
 
 - Sleeping bag and campfire timer bars now also show while the window shows a dungeon run, not only the session.
