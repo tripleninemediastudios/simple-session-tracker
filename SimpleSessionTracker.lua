@@ -4073,7 +4073,7 @@ local function BuildOptions()
         return cb
     end
     local function RowBox(key, label, tip)
-        return Box(label, function() return db.rows[key] end, function(v) db.rows[key] = v; Layout(); Render() end, tip) -- fresh numbers at once
+        return Box(label, function() return db.rows[key] end, function(v) db.rows[key] = v; Layout() end, tip) -- Layout redraws too
     end
     local function NumberBox(label, get, set, tip)
         local t = o:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
@@ -4863,11 +4863,13 @@ function spend.MealCastSeen(spellID)
 end
 function spend.MealCheck()
     spend.mealMemo = nil -- the meal may change below: work the lines out afresh
-    -- nobody eats in combat: taking damage removes Food / Drink, but buffs aren't re-read in combat, so stop here
+    -- in combat the bar is hidden (taking damage removes Food / Drink, and buffs aren't re-read in combat). The meal
+    -- is kept, not cleared: flagged in combat while still eating (a pull in a dungeon), it comes back after the fight
+    -- with its Well Fed watch intact; if the fight did end the meal, the buff read after combat clears it
     local S = issecretvalue
     local fight = UnitAffectingCombat("player")
     if (not (S and S(fight)) and fight) or (InCombatLockdown and InCombatLockdown()) then -- hidden checked first
-        spend.meal = nil
+        if spend.meal then spend.meal.fight = true end
         return
     end
     local b = aura.Get()
@@ -4876,6 +4878,7 @@ function spend.MealCheck()
         return
     end
     local m, now = spend.meal, GetTime()
+    if m then m.fight = nil end
     if not m then
         m = {}
         spend.meal = m
@@ -4893,6 +4896,8 @@ function spend.MealCheck()
             m[k .. "T"] = p
             -- a new food starts the Well Fed watch over (the first food's Well Fed must not count for this one)
             if k == "eat" then m.fed0, m.hadFed, m.fedAt = nil, nil, nil end
+        elseif not p.exp and dur and dur > 0 and exp and exp > now then
+            p.start, p.len, p.exp = exp - dur, dur, exp -- the end time was hidden at first and shows now: count down
         end
     end
     m.eat, m.drink = b.eat, b.drink
@@ -4948,7 +4953,7 @@ function spend.MealLines(anyView) -- anyView: for the separate bar, which shows 
 end
 function spend.MealLinesCalc(anyView)
     local m = spend.meal
-    if not (m and m.start and db.foodTimer and (anyView or IsLive())) then return spend.noLines end
+    if not (m and m.start and not m.fight and db.foodTimer and (anyView or IsLive())) then return spend.noLines end
     local now = GetTime()
     local t = now - m.start
     local hp, mp, noMana = spend.MealPools()
@@ -5077,7 +5082,8 @@ function spend.MealBar()
         self.acc = (self.acc or 0) + el
         if self.acc < 0.2 then return end
         self.acc = 0
-        Paint(self)
+        local ok, err = pcall(Paint, self)
+        if not ok then self:Hide(); spend.Oops("eating bar", err) end -- hidden, so a bad redraw can't repeat 5 times a second
     end)
     -- painted the moment it appears, so it never flashes empty first
     b:SetScript("OnShow", function(self)
