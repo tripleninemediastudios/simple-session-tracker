@@ -5892,6 +5892,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         local auto = amount == "auto"
         local k = amount and amount:match("^(%d+%.?%d*)k$") -- 60k = 60,000
         amount = k and math.floor(tonumber(k) * 1000) or tonumber(amount)
+        if amount and (amount ~= amount or amount >= 1e9) then amount = nil end -- "nan", "inf" and silly sizes: not a number
         if not (auto or amount or what == "off") or (auto and what ~= "xp") then what = nil end -- not a number: show the usage line, change nothing
         amount = amount and math.max(0, math.floor(amount)) or 0
         if what == "gold" then db.goals.gold = amount
