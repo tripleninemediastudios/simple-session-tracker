@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Fix: the minimap / data broker icon (Titan Panel, ChocolateBar and similar) now shows the addon's icon.
+- Fix: the data broker icon (Titan Panel, ChocolateBar and similar) now shows the addon's icon.
 - Times of a day or more show in days everywhere (e.g. 2d 4h instead of 52h 00m), including time to level 60 in the XP tooltip.
 - "Time to level 60" in the Time row tooltip: played time left at your pace and at the suggested pace, your XP per hour (and its % of the suggested pace), and the XP left. Your pace (last 7 days, or lifetime) is compared with the suggested pace at the levels you earned it, then carried through every level still to go, so it speeds up as you level like real XP per hour does. The XP tooltip's "Time to 60" now uses the same estimate.
 - /sst goal: 60k works (60,000), and anything that isn't a number shows the usage line instead of clearing your goal.

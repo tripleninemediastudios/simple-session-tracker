@@ -5679,7 +5679,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
             NoteGatherCast(spellID); spend.GatherSeen(spellID); spend.CraftDone(spellID)
             pcall(spend.MealCastSeen, spellID) -- eating or drinking again: restarts that timer even with no end time
         end
-    elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_UPDATE" then
+    elseif event == "TRADE_SKILL_SHOW" then
         spend.CraftOpen("trade")
     elseif event == "CRAFT_SHOW" then
         spend.CraftOpen("craft")
