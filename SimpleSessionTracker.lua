@@ -4096,7 +4096,7 @@ local function BuildOptions()
         db.foodTimer = v
         if not v and spend.mealBar then spend.mealBar:Hide() end
         Render()
-    end, "While you eat or drink, a bar under the Time row counts down the Food / Drink buff and shows your health and mana. It turns green once you're full, so you can get up early. Buff food adds a second bar counting down the 10 seconds of eating until you get Well Fed. Standing up just ends them.")
+    end, "While you eat or drink, a bar under the Time row counts down the Food / Drink buff and shows your health and mana. It turns green once you're full, so you can get up early. Buff food: the label counts down the 10 seconds until you get Well Fed, with a tick on the bar where it happens. Standing up just ends it.")
     Box("Timers: separate bar too", function() return db.flightBar end, function(v)
         db.flightBar = v
         if not v and spend.flightBar then spend.flightBar:Hide() end
@@ -4820,28 +4820,28 @@ function spend.MealLines()
     else
         value, pct = string.format("%d:%02d", math.floor(t / 60), math.floor(t % 60)), (m.drink and mp) or hp or 0
     end
-    if full then
-        lines[1] = { label = "|cff66ff66" .. what .. ": full|r  |cff999999you can get up|r", value = "|cff66ff66done|r", pct = 1, r = 0.45, g = 0.85, b = 0.45 }
+    -- buff food: Well Fed after 10 seconds of eating, shown on this same bar (a tick where it happens,
+    -- and a few words in the label) rather than a bar of its own
+    local waiting = m.buffFood and not m.fedAt
+    local fedLeft = math.ceil(math.max(0, spend.WELL_FED_AFTER - t))
+    local fedText = waiting and ("  |cffffcc66Well Fed in " .. fedLeft .. "s|r") or (m.buffFood and "  |cff66ff66Well Fed|r") or ""
+    local mark = m.buffFood and m.len and m.len > spend.WELL_FED_AFTER and spend.WELL_FED_AFTER / m.len or nil
+    if full and waiting then
+        -- full, but getting up now loses Well Fed
+        lines[1] = { label = "|cffffe0a0" .. what .. ": full|r  |cffffcc66wait " .. fedLeft .. "s for Well Fed|r", value = "|cffffe0a0" .. value .. "|r",
+            pct = pct, r = 0.95, g = 0.80, b = 0.40 }
+    elseif full then
+        lines[1] = { label = "|cff66ff66" .. what .. ": full|r" .. fedText .. "  |cff999999you can get up|r", value = "|cff66ff66done|r", pct = 1, r = 0.45, g = 0.85, b = 0.45 }
     else
-        lines[1] = { label = "|cffffe0a0" .. what .. "|r" .. poolText, value = "|cffffe0a0" .. value .. "|r", pct = pct, r = 0.95, g = 0.80, b = 0.40 }
+        lines[1] = { label = "|cffffe0a0" .. what .. "|r" .. fedText .. poolText, value = "|cffffe0a0" .. value .. "|r", pct = pct, r = 0.95, g = 0.80, b = 0.40 }
     end
-    if m.buffFood and not (m.fedAt and now - m.fedAt > 6) then
-        if m.fedAt then
-            lines[2] = { label = "|cff66ff66Well Fed|r  |cff999999buff on when you stop eating|r", value = "|cff66ff66done|r", pct = 1, r = 0.45, g = 0.85, b = 0.45, fed = true }
-        else
-            local left = math.max(0, spend.WELL_FED_AFTER - t)
-            lines[2] = { label = "|cffffcc66Well Fed in|r  |cff999999keep eating|r", value = string.format("|cffffcc660:%02d|r", math.ceil(left)),
-                pct = math.min(1, t / spend.WELL_FED_AFTER), r = 1.00, g = 0.70, b = 0.25, fed = true }
-        end
-    end
+    lines[1].mark, lines[1].fed = mark, m.buffFood and (m.fedAt and "done" or "wait") or nil
     return lines
 end
 function spend.MealTip(fed)
-    if fed then
-        TipTitle("Well Fed", "Buff food gives Well Fed once you've eaten for " .. spend.WELL_FED_AFTER .. " seconds. Stand up before then and you don't get it.")
-    else
-        TipTitle("Eating & drinking", "Counts down the Food / Drink buff and shows your health and mana. Turns green once what you're restoring is full, so you can get up early. Standing up just ends the bar.")
-    end
+    TipTitle("Eating & drinking", "Counts down the Food / Drink buff and shows your health and mana. Turns green once what you're restoring is full, so you can get up early. Standing up just ends the bar."
+        .. (fed and ("\n\nBuff food: you get Well Fed after " .. spend.WELL_FED_AFTER .. " seconds of eating (the tick on the bar). "
+            .. (fed == "done" and "You have it now." or "Stand up before then and you don't get it.")) or ""))
 end
 -- rows under the Time row (and the flight / sleeping bag bar) in the main window
 spend.mealRows, spend.mealLaid = {}, 0
@@ -4874,6 +4874,18 @@ function spend.MealPaint(fr, ln, alpha, width)
     fr.fill:SetColorTexture(ln.r, ln.g, ln.b, alpha)
     fr.fill:SetWidth(math.max(1, width * math.max(0, math.min(1, ln.pct or 0))))
     fr.fill:Show()
+    -- the Well Fed point: a thin tick across the bar, gold until you reach it, then green
+    if ln.mark then
+        if not fr.mark then fr.mark = fr:CreateTexture(nil, "OVERLAY"); fr.mark:SetWidth(2) end
+        local x = math.floor(width * ln.mark + 0.5)
+        fr.mark:ClearAllPoints()
+        fr.mark:SetPoint("TOPLEFT", fr, "TOPLEFT", x, 0)
+        fr.mark:SetPoint("BOTTOMLEFT", fr, "BOTTOMLEFT", x, 0)
+        if ln.fed == "done" then fr.mark:SetColorTexture(0.45, 1.00, 0.45, 0.9) else fr.mark:SetColorTexture(1.00, 0.80, 0.30, 0.9) end
+        fr.mark:Show()
+    elseif fr.mark then
+        fr.mark:Hide()
+    end
 end
 function spend.MealRows()
     local lines = spend.MealLines()
@@ -4927,7 +4939,7 @@ function spend.MealBar()
     end)
     b:SetScript("OnEnter", function(self)
         local lines = spend.MealLines()
-        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); spend.MealTip(false)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); spend.MealTip(lines[1] and lines[1].fed)
         GameTooltip:AddLine("Drag to move the bar.", 0.6, 0.6, 0.6); GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
