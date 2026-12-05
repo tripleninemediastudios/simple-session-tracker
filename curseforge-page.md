@@ -62,7 +62,7 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 **Minimap button:** left-click to show or hide, right-click for settings, shift-click to reset, drag to move.
 
 ### Settings
-Choose rows, what the PvP row shows, and where auction prices come from (TSM or Auctionator). Turn each timer bar on or off (flight, sleeping bag, campfire, eating & drinking) and show them as separate bars. Also: per-hour rates, time to level, lock, minimap button, size, width and background opacity, recording dungeon runs and battlegrounds, pausing while AFK (the Time tooltip shows your AFK time either way), resetting on login, and gold and XP per hour goals (the rate turns green when you beat them; the XP goal can set itself to a good pace for your level). **Restore defaults** puts everything back to the recommended set and keeps your data.
+Choose rows, what the PvP row shows, and where auction prices come from (TSM or Auctionator). Turn each timer bar on or off (flight, sleeping bag, campfire, eating & drinking) and show them as separate bars. Also: per-hour rates, time to level, lock, minimap button, size, width and background opacity, recording dungeon runs and battlegrounds, pausing while AFK (the Time tooltip shows your AFK time either way), resetting on login, and gold and XP per hour goals (the rate turns green when you beat them; the XP goal is a pace slider from Relaxed to Top levelers that rises as you level, on by default at the suggested pace). **Restore defaults** puts everything back to the recommended set and keeps your data.
 
 ### Commands
 | Command | Does |

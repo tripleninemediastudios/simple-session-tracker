@@ -638,11 +638,11 @@ function spend.HoursToMax(pace)
     for l = 1, MaxLevel() - 1 do h = h + (spend.LEVEL_XP[l] or 0) / spend.XpGoalFor(l) end
     return h / (pace or 1)
 end
--- PLAYER_LEVEL_UP: one grey chat line with the new auto goal
+-- PLAYER_LEVEL_UP: the goal follows your level by itself; an open settings window shows the new number now (no chat line:
+-- the goal is on for everyone by default, so a line every level would be noise)
 function spend.XpGoalLevelUp(newLvl)
     if not (db and db.goals and db.goals.xpAuto) then return end
     if (issecretvalue and issecretvalue(newLvl)) or type(newLvl) ~= "number" or newLvl >= MaxLevel() then return end
-    print(TAG .. "|cff999999XP goal now " .. Comma(spend.XpGoalAt(newLvl)) .. "/hr (goal pace)|r")
     if spend.xpSlider and spend.xpSlider:IsVisible() then spend.xpSlider.Refresh() end -- settings open: new number now
 end
 function spend.Tag(label, amount, onTake)
@@ -4286,7 +4286,7 @@ local function BuildOptions()
         e:SetSize(70, 20); e:SetPoint("TOPLEFT", x + 160, y)
         e:SetAutoFocus(false); e:SetNumeric(true); e:SetMaxLetters(7)
         local function Save(self)
-            -- nothing typed since you clicked in (e.g. a level-up changed the suggested number meanwhile): change nothing
+            -- nothing typed since you clicked in: change nothing (the box may have been refreshed meanwhile)
             if self.before ~= nil and self:GetText() == self.before then self:SetText(get() > 0 and tostring(get()) or ""); return end
             self.before = nil
             set(tonumber(self:GetText()) or 0); self:SetText(get() > 0 and tostring(get()) or ""); Render()
@@ -4461,9 +4461,9 @@ local function BuildOptions()
         return p <= 55 and "Relaxed" or p <= 80 and "Casual" or p < 100 and "Steady" or p == 100 and "Suggested"
             or p <= 125 and "Fast" or "Top levelers"
     end
-    local xpSl, xpLabel
+    local xpSl
     local xpInfo = o:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    xpSl, xpLabel = Slider(o, "XP per hour goal", y, 30, 150, 5, function()
+    xpSl = Slider(o, "XP per hour goal", y, 30, 150, 5, function()
         if db.goals.xpAuto then return math.floor((db.goals.xpPace or 1) * 100 + 0.5) end
         local xp, lvl = db.goals.xp or 0, spend.MyLevel()
         if xp <= 0 then return 30 end
@@ -4474,10 +4474,8 @@ local function BuildOptions()
         db.goals.xpAuto, db.goals.xpPace = true, v / 100
         Render()
     end, function(v)
-        local info
         if not db.goals.xpAuto and (db.goals.xp or 0) > 0 then
-            info = "Set with /sst goal xp: drag to use a pace instead"
-            xpInfo:SetText("|cff999999" .. info .. "|r")
+            xpInfo:SetText("|cff999999Set with /sst goal xp: drag to use a pace instead|r")
             return "Custom " .. Comma(db.goals.xp) .. "/hr"
         end
         if v < 35 or not db.goals.xpAuto then xpInfo:SetText("|cff999999Drag right to set a goal that rises as you level|r"); return "Off" end
@@ -5858,7 +5856,9 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "goal" then
         local what, amount = arg:match("^(%a+)%s*(%S*)")
         local pct = amount and tonumber(amount:match("^(%d+)%%$") or "") -- 120% = the goal pace slider
-        if pct and what == "xp" then db.goals.xpPace = math.max(0.3, math.min(1.5, pct / 100)); amount = "auto" end
+        if pct and what == "xp" then -- under 35% is off, same as the slider's far left
+            if pct < 35 then amount = "0" else db.goals.xpPace = math.min(1.5, pct / 100); amount = "auto" end
+        end
         local auto = amount == "auto"
         local k = amount and amount:match("^(%d+%.?%d*)k$") -- 60k = 60,000
         amount = k and math.floor(tonumber(k) * 1000) or tonumber(amount)
