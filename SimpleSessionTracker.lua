@@ -1678,6 +1678,41 @@ end
 -- rows that have no list to expand
 local NO_EXPAND = { quests = true, combat = true, pvp = true }
 
+-- Time row tooltip: played time left to max level at your own pace. XP needed per level is the Classic table
+-- (Forever keeps the Classic curve); if the game's number for your current level differs, it's scaled to match.
+-- Pace = this character's lifetime XP per hour if lifetime totals are on, else all its saved days.
+spend.XP_LEVEL = { 400, 900, 1400, 2100, 2800, 3600, 4500, 5400, 6500, 7600, 8800, 10100, 11400, 12900, 14400,
+    16000, 17700, 19400, 21300, 23200, 25300, 27400, 29600, 31900, 34300, 36800, 39400, 42100, 44900, 47800,
+    50800, 53900, 57100, 60400, 63800, 67300, 70900, 74600, 78400, 82300, 86300, 90400, 94600, 98900, 103300,
+    107800, 112400, 117100, 121900, 126800, 131800, 136900, 142100, 147400, 152800, 158300, 163900, 169600, 175400 }
+function spend.ToMaxTip()
+    local lvl, cur, max, top = UnitLevel("player"), UnitXP("player"), UnitXPMax("player"), MaxLevel()
+    local S = issecretvalue
+    if S and (S(lvl) or S(cur) or S(max)) then return end
+    if type(lvl) ~= "number" or lvl >= top or type(max) ~= "number" or max <= 0 then return end
+    local T = spend.XP_LEVEL
+    local scale = T[lvl] and max / T[lvl] or 1
+    local left = max - (cur or 0)
+    for l = lvl + 1, top - 1 do left = left + (T[l] or T[#T]) * scale end
+    local xp, sec, src = 0, 0, "all your saved days"
+    local acct = SimpleSessionTrackerAccountDB
+    if acct and acct.lifetime == true and db.life and (db.life.elapsed or 0) > 0 then
+        xp, sec, src = db.life.xp or 0, db.life.elapsed, "your lifetime pace"
+    else
+        for _, d in pairs(db.days or {}) do xp, sec = xp + (d.xp or 0), sec + (d.elapsed or 0) end
+    end
+    GameTooltip:AddLine(" ")
+    if sec < 3600 or xp <= 0 then
+        TipLine("To " .. top, Comma(left) .. " XP  |cff999999(time estimate after an hour of play)|r")
+        return
+    end
+    local rate = xp / sec * 3600
+    local t = left / rate * 3600
+    local text = t >= 86400 and string.format("%dd %dh", math.floor(t / 86400), math.floor(t / 3600) % 24) or Dur(t)
+    TipLine("To " .. top, "~" .. text .. " played  |cff999999(" .. Comma(left) .. " XP)|r")
+    TipLine("Pace", Comma(rate) .. " XP/hr  |cff999999(" .. src .. ")|r")
+end
+
 local function RowTip(r)
     Anchor(r)
     local k = r.key
@@ -1707,6 +1742,7 @@ local function RowTip(r)
         end
         if s.fights > 0 then TipLine("In combat", string.format("%d%%  |cff999999(%d fights)|r", CombatPct(s), s.fights)) end
         spend.AfkTip(s)
+        if IsLive() then spend.ToMaxTip() end -- time to max level at your pace (your own character only)
         GameTooltip:AddLine("Double-click the title to shrink the window to one line.", 0.6, 0.6, 0.6, true)
     elseif k == "xp" then
         TipTitle("XP", "All XP gained: kills, quests, exploring and anything else.")

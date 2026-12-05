@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Time row tooltip: estimated played time to level 60 at your own pace (lifetime XP per hour if lifetime totals are on, otherwise all your saved days), with the XP still to go.
 - /sst goal: 60k works (60,000), and anything that isn't a number shows the usage line instead of clearing your goal.
 - Professions: disenchanting counts (its time in the Time row, its dust and essences in the Professions row). Quick gathering casts are never missed, a Create with no materials adds no time, crafted items get their vendor price even right after login, and Herbalism, Smelting and Disenchanting show in your game's language.
 - Fix: crafting was never counted on the WoW Forever client (it uses the modern profession window). Crafting time, items made, mats cost and profit now record for every profession, including First Aid and Cooking. Only the recipe you clicked counts (casting something else with the window open does not), and a Create All keeps counting if you close the window.
