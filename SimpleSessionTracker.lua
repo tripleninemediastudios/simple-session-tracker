@@ -4761,6 +4761,12 @@ end
 -- diagnostics: when the game blocks something and blames this addon, keep a note of what and when
 local recentEvents = {}
 ev:SetScript("OnEvent", function(_, event, ...)
+    -- the game can hide event details (chat lines, units) as "secret" values the addon may not read: skip those events
+    if issecretvalue then
+        for i = 1, select("#", ...) do
+            if issecretvalue((select(i, ...))) then return end
+        end
+    end
     if event == "UNIT_AURA" then
         -- fires a lot (often in combat): only note that your buffs changed, they're read later
         if ... == "player" then spend.aura.dirty = true end

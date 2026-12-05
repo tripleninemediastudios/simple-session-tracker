@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fixed an error ("attempt to index a secret string value") when the game hides an event's details, such as a profession skill-up line. Any game event that arrives with hidden details is now skipped instead of causing an error, so nothing is counted from that one event.
+
 ## 1.5.2
 
 - Dungeon runs: the run timer now starts on the first mob killed after you enter (by you, your pet or your group), not when you zone in. Buffing up and waiting for the group no longer count. The Time tooltip says when it is still waiting. Battlegrounds still start right away.
