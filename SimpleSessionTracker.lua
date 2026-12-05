@@ -40,7 +40,9 @@ local DEFAULTS = {
     showETA = true,
     flightTimer = true,
     flightBar = false,
-    campTimer = true,
+    campTimer = true, -- sleeping bag bar
+    fireTimer = true, -- campfire bar
+    foodTimer = true,
     collapsed = false,
     sources = { show = false, mode = "xp" },
     days = {},
@@ -203,15 +205,21 @@ local function DayLabel(key, fmt)
     return date(fmt or "%a %b %d", time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 12 }))
 end
 
-local function Today()
-    local k = date("%Y-%m-%d")
-    local d = db.days[k]
-    if not d then
-        d = NewSegment(DayLabel(k))
-        d.day = k
-        db.days[k] = d
+-- (runs every frame from the clock, so the date text is only worked out once a second, not every frame)
+local Today
+do
+    local key, at = nil, -1
+    Today = function()
+        local now = time()
+        if now ~= at then at, key = now, date("%Y-%m-%d") end
+        local d = db.days[key]
+        if not d then
+            d = NewSegment(DayLabel(key))
+            d.day = key
+            db.days[key] = d
+        end
+        return d
     end
-    return d
 end
 
 -- Everything that happens counts into the session, today, and the dungeon run while you're inside it.
@@ -361,6 +369,14 @@ local function BuffAt(i)
     end
     if UnitBuff then
         local name, _, count, _, dur, expires, _, _, _, id = UnitBuff("player", i)
+        local sec = issecretvalue -- older clients: the same "hidden counts as unknown" rule
+        if sec then
+            if sec(id) then id = nil end
+            if sec(count) then count = nil end
+            if sec(dur) then dur = nil end
+            if sec(expires) then expires = nil end
+            if sec(name) then return id and "" or false, id, count, dur, expires end
+        end
         return name, id, count, dur, expires
     end
 end
@@ -391,6 +407,10 @@ function aura.Scan()
     if acct and not ids then ids = {}; acct.auraIds = ids end
     for i = 1, 40 do
         local name, id, count, dur, expires = BuffAt(i)
+        if issecretvalue then -- belt and braces: never compare a hidden time (that would stop the whole buff read)
+            if dur ~= nil and issecretvalue(dur) then dur = nil end
+            if expires ~= nil and issecretvalue(expires) then expires = nil end
+        end
         if name == nil then break end
         local learned = false
         if name == "" then
@@ -405,10 +425,13 @@ function aura.Scan()
                     st.food = true
                     -- eating or drinking (mage Refreshment is both); and the buff's timer and spell, for the bar
                     local drink = n:find("drink", 1, true) or n == (aura.drinkName or "drink")
-                    local both = n:find("refreshment", 1, true)
+                    local both = n:find("refreshment", 1, true) or (n:find("food", 1, true) and n:find("drink", 1, true)) -- "Food & Drink"
                     if both then st.eat, st.drink = true, true; canon = "refreshment"
                     elseif drink then st.drink = true; canon = "drink"
                     else st.eat = true; canon = "food" end
+                    -- food and drink each keep their own timer, so drinking after eating doesn't restart the bar
+                    if st.eat and canon ~= "drink" and (not st.eatExp or (expires and expires > st.eatExp)) then st.eatDur, st.eatExp = dur, expires end
+                    if st.drink and canon ~= "food" and (not st.drinkExp or (expires and expires > st.drinkExp)) then st.drinkDur, st.drinkExp = dur, expires end
                     if not st.foodExp or (expires and expires > st.foodExp) then
                         st.foodDur, st.foodExp, st.foodId = dur, expires, id
                     end
@@ -417,6 +440,12 @@ function aura.Scan()
             end
             if n == "resting" then st.resting, st.restDur, st.restExp = true, dur, expires; canon = "resting" end
             if n == "frequent flier" or n == "frequent flyer" then st.flier = true end -- Legacy perk: flights 20% faster
+            -- Well Fed (any buff food): only its end time is kept, so the eating bar can see it land or refresh
+            if n == "well fed" then
+                canon = "well fed"
+                if expires and not (issecretvalue and issecretvalue(expires)) and (not st.fedExp or expires > st.fedExp) then st.fedExp = expires end
+                st.fed = true
+            end
             if n:find("campfire") then
                 st.fire = true
                 canon = canon or "campfire"
@@ -1852,59 +1881,66 @@ Render = function()
                 time  = Clock(s.elapsed) .. mark,
                 xp    = Comma(s.xp) .. GoalRate(Short(PerHour(s.xp)), PerHour(s.xp), db.goals.xp) .. (eta and ("  |cff999999lvl " .. Dur(eta) .. "|r") or ""),
                 value = Money(total) .. GoalRate(Money(PerHour(total), true), PerHour(total), db.goals.gold * 10000),
-                lootah = (function()
+                lootah = function()
                     local t = s.coin + (s.lootAH or s.loot)
                     return Money(t) .. GoalRate(Money(PerHour(t), true), PerHour(t), db.goals.gold * 10000)
-                end)(),
-                net = (function()
+                end,
+                net = function()
                     local n = NetOf(s)
                     if next(s.inc) == nil and next(s.exp) == nil then return "|cff888888none yet|r" end
                     return SignedMoney(n) .. (db.perHour and ("  |cff999999" .. SignedMoney(PerHour(n), true) .. "/hr|r") or "")
-                end)(),
-                exp = (function()
+                end,
+                exp = function()
                     local e = SumTbl(s.exp)
                     if e == 0 then return "|cff888888none yet|r" end
                     return "|cffff6666-|r" .. Money(e) .. Rate(Money(PerHour(e), true))
-                end)(),
-                zones = (function()
+                end,
+                zones = function()
                     local list = spend.ZoneList(s)
                     if #list == 0 then return "|cff888888none yet|r" end
                     return list[1].name .. (#list > 1 and ("  |cff999999(" .. #list .. " zones)|r") or "")
-                end)(),
-                ah = (function()
+                end,
+                ah = function()
                     local sold, bought, dep, nSold, nFail = spend.ah.Totals(s)
                     if sold + bought + dep + nFail + (s.ahOutbid or 0) == 0 and next(s.ahPost) == nil then return "|cff888888none yet|r" end
                     return SignedMoney(sold - bought - dep, true) .. "  |cff999999(" .. nSold .. " sold"
                         .. (nFail > 0 and (", |cffffaa44" .. nFail .. " failed|r|cff999999") or "") .. ")|r"
-                end)(),
+                end,
                 quests = s.quests == 0 and "|cff888888none yet|r"
                     or (s.quests .. " done  " .. Short(s.questXP) .. " XP  " .. Money(s.questGold, true)),
                 combat = s.fights == 0 and "|cff888888none yet|r"
                     or (string.format("%d%%", CombatPct(s)) .. "  |cff999999(" .. s.fights .. " fights)|r"),
                 pvp = PvPText(s, IsLive()),
-                rep = (function()
+                rep = function()
                     local list = RepList(s)
                     if #list == 0 then return "|cff888888none yet|r" end
                     local total = 0
                     for _, e in ipairs(list) do total = total + e.v end
                     return Signed(total) .. "  |cff999999(" .. #list .. (#list == 1 and " faction)" or " factions)") .. "|r"
-                end)(),
+                end,
                 gather = spend.ProfText(s),
-                skills = (function()
+                skills = function()
                     local g, n = SkillTotal(s)
                     if n == 0 then return "|cff888888none yet|r" end
                     return "+" .. g .. "  |cff999999(" .. n .. (n == 1 and " skill)" or " skills)") .. "|r"
-                end)(),
+                end,
             }
             local rx = IsLive() and GetXPExhaustion and GetXPExhaustion()
             local rested = not (issecretvalue and issecretvalue(rx)) and rx and rx > 0
             for _, r in ipairs(rows) do
-                r.value:SetText(v[r.key])
+                -- only the rows you show are worked out (the busier ones are functions, run here when needed)
+                if db.rows[r.key] then
+                    local val = v[r.key]
+                    if type(val) == "function" then val = val() end
+                    r.value:SetText(val)
+                end
                 if r.key == "xp" then r.label:SetText(rested and "XP |cff4da6ffrested|r" or "XP") end
             end
 
             if (db.rows.time and spend.SubTimerNow() ~= nil or false) ~= (spend.flightLaid or false) then Layout(); return end
+            if (db.rows.time and #spend.MealLines() or 0) ~= spend.mealLaid then Layout(); return end
             spend.SubTimerRow()
+            spend.MealRows()
             local list = SubList()
             local want = db.expanded and db.rows[db.expanded] and math.max(1, math.min(#list, db.subRows or 10, SUB_ROWS)) or 0
             if want ~= laidOutSubs then Layout(); return end
@@ -2025,6 +2061,8 @@ Layout = function()
     laidOutSubs = 0
     spend.flightLaid = false
     if spend.flightRow then spend.flightRow:Hide() end
+    spend.mealLaid = 0
+    for _, mr in ipairs(spend.mealRows) do mr:Hide() end
     for _, sr in ipairs(subRows) do sr:Hide() end
     if subRows.thumb then subRows.thumb:Hide() end
     if db.collapsed then
@@ -2047,6 +2085,18 @@ Layout = function()
                     fr:Show()
                     spend.flightLaid = true
                     y = y + SUB_H + 1
+                end
+                if r.key == "time" then
+                    -- eating / drinking: its own bar below that
+                    for i = 1, #spend.MealLines() do
+                        local mr = spend.MealRowFrame(i)
+                        mr:ClearAllPoints()
+                        mr:SetPoint("TOPLEFT", 10, -y)
+                        mr:SetPoint("TOPRIGHT", -1, -y)
+                        mr:Show()
+                        spend.mealLaid = i
+                        y = y + SUB_H + 1
+                    end
                 end
                 if r.key == db.expanded then
                     for i = 1, subs do
@@ -2221,7 +2271,7 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -2235,6 +2285,10 @@ local function RestoreDefaults()
     if SetSourcesShown then SetSourcesShown(false) end
     if Layout then Layout() end
     if options and options:IsShown() then options:Hide(); options:Show() end
+    -- separate bars that the defaults turn off go away now, not when the flight, sleep or meal ends
+    if not db.flightBar then
+        for _, b in ipairs({ spend.flightBar or false, spend.campBar or false, spend.mealBar or false }) do if b then b:Hide() end end
+    end
 end
 
 StaticPopupDialogs["SIMPLESESSIONTRACKER_DEFAULTS"] = {
@@ -3954,13 +4008,14 @@ local function Checkbox(parent, label, y, get, set, tip, x)
     return cb
 end
 
-local function Slider(parent, label, y, minV, maxV, step, get, set, fmt)
+local function Slider(parent, label, y, minV, maxV, step, get, set, fmt, x)
+    local px = (x or 14) + 4
     local t = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    t:SetPoint("TOPLEFT", 18, y)
+    t:SetPoint("TOPLEFT", px, y)
     local sl = CreateFrame("Slider", nil, parent)
     sl:SetOrientation("HORIZONTAL")
     sl:SetSize(220, 16)
-    sl:SetPoint("TOPLEFT", 18, y - 18)
+    sl:SetPoint("TOPLEFT", px, y - 18)
     sl:SetMinMaxValues(minV, maxV)
     sl:SetValueStep(step)
     if sl.SetObeyStepOnDrag then sl:SetObeyStepOnDrag(true) end
@@ -3981,7 +4036,7 @@ end
 local function BuildOptions()
     local o = CreateFrame("Frame", "SimpleSessionTrackerOptions", UIParent)
     options = o
-    o:SetSize(540, 400)
+    o:SetSize(818, 400) -- three columns; the height is set at the end
     o:SetPoint("CENTER")
     o:SetFrameStrata("HIGH") -- same layer as the graph: whichever you click or open last is on top
     o:SetToplevel(true)
@@ -4018,7 +4073,7 @@ local function BuildOptions()
         return cb
     end
     local function RowBox(key, label, tip)
-        return Box(label, function() return db.rows[key] end, function(v) db.rows[key] = v; Layout() end, tip)
+        return Box(label, function() return db.rows[key] end, function(v) db.rows[key] = v; Layout() end, tip) -- Layout redraws too
     end
     local function NumberBox(label, get, set, tip)
         local t = o:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
@@ -4051,8 +4106,9 @@ local function BuildOptions()
         combat = "Share of time spent in combat, and number of fights.",
     }
     local MAIN = { time = true, xp = true, value = true, net = true }
+    local COL2, COL3 = 282, 550 -- three columns: rows (x = 14) | timer bars & window | tracking
 
-    -- left column: what the window shows
+    -- column 1: which rows the window shows
     Section("Main rows")
     for _, def in ipairs(ROWS) do
         if MAIN[def.key] then RowBox(def.key, def.label, ROW_TIPS[def.key]) end
@@ -4065,7 +4121,7 @@ local function BuildOptions()
             -- where auction prices come from: pick one (radio buttons), TSM by default
             local radios = {}
             local tip = "Where auction prices come from, for Loot (auction) and Professions. The other addon only fills in items the chosen one doesn't know. Prices are taken when you loot, so a change counts for new loot only."
-            for _, opt in ipairs({ { "tsm", "Auction prices: TSM" }, { "auctionator", "Auction prices: Auctionator" } }) do
+            for _, opt in ipairs({ { "tsm", "Prices: TSM" }, { "auctionator", "Prices: Auctionator" } }) do
                 local key = opt[1]
                 local cb = Box(opt[2], function() return (db.ahSource or "tsm") == key end, function()
                     db.ahSource = key
@@ -4085,27 +4141,50 @@ local function BuildOptions()
             end
         end
     end
+    local col1Y = y
+
+    -- column 2: the timer bars, then how the window looks
+    x, y = COL2, -36
+    Section("Timer bars  |cff888888(under the Time row)|r")
+    Box("Flight", function() return db.flightTimer end, function(v)
+        db.flightTimer = v
+        if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
+        if not v and spend.flightBar then spend.flightBar:Hide() end
+        Render()
+    end, "On a flight path: where you're going and the time left. Each route is learned the first time you fly it (for all your characters).")
+    Box("Sleeping bag", function() return db.campTimer end, function(v)
+        db.campTimer = v
+        if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
+        if not v and spend.campBar and not spend.CampCur() then spend.campBar:Hide() end
+        Render()
+    end, "In a sleeping bag: counts down until your Well-Rested stacks are full. 3 minutes from nothing, 1 minute if you already have Well-Rested. Getting up just ends it.")
+    Box("Campfire", function() return db.fireTimer end, function(v)
+        db.fireTimer = v
+        if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
+        if not v and spend.campBar and not spend.CampCur() then spend.campBar:Hide() end
+        Render()
+    end, "Sitting at a campfire: counts down the minute until your camp buffs start. Moving away just ends it.")
+    Box("Eating & drinking", function() return db.foodTimer end, function(v)
+        db.foodTimer = v
+        if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
+        if not v and spend.mealBar then spend.mealBar:Hide() end
+        Render()
+    end, "While you eat or drink: time left on the Food / Drink buff and your health and mana. Turns green once you're full, so you can get up early. Standing up just ends it.")
+    Box("Also as separate bars", function() return db.flightBar end, function(v)
+        db.flightBar = v
+        if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
+        if not v then
+            if spend.flightBar then spend.flightBar:Hide() end
+            if spend.campBar then spend.campBar:Hide() end
+            if spend.mealBar then spend.mealBar:Hide() end
+        end
+    end, "Also show the bars that are on as their own small bars you can drag anywhere, handy if you hide the main window. Shows right away if one is running.")
     y = y - 6
     Section("Window")
     Box("Show per-hour rates", function() return db.perHour end, function(v) db.perHour = v; Render() end,
         "Adds rates like 87.0k/hr next to XP, gold and net gold.")
     Box("Show time to level", function() return db.showETA end, function(v) db.showETA = v; Render() end,
         "Adds \"lvl 42m\" to the XP row: how long to your next level at your current XP per hour.")
-    Box("Flight timer", function() return db.flightTimer end, function(v)
-        db.flightTimer = v
-        if not v and spend.flightBar then spend.flightBar:Hide() end
-        Render()
-    end, "While you're on a flight path, a bar under the Time row shows where you're going and the time left. Each route is learned the first time you fly it (for all your characters).")
-    Box("Sleeping bag & campfire timer", function() return db.campTimer end, function(v)
-        db.campTimer = v
-        if not v and spend.campBar then spend.campBar:Hide() end
-        Render()
-    end, "While you're in a sleeping bag, a bar under the Time row counts down until your Well-Rested stacks are full: 3 minutes from nothing, 1 minute if you already have Well-Rested. At a campfire, it counts down the minute until your camp buffs start. Getting up or moving away just ends it.")
-    Box("Timers: separate bar too", function() return db.flightBar end, function(v)
-        db.flightBar = v
-        if not v and spend.flightBar then spend.flightBar:Hide() end
-        if not v and spend.campBar then spend.campBar:Hide() end
-    end, "Also show the flight, sleeping bag and campfire countdowns as their own small bars you can drag anywhere, handy if you hide the main window. Starts with your next flight or sleep.")
     lockCheck = Box("Lock window position", function() return db.locked end, SetLocked,
         "Stops the windows being dragged by accident. Same as the padlock in the title bar.")
     Box("Show minimap button", function() return db.minimap.show end, function(v)
@@ -4113,21 +4192,21 @@ local function BuildOptions()
         if v then minimapBtn:Show() else minimapBtn:Hide() end
     end, "Left-click shows or hides the window, right-click opens settings, shift-click resets. /sst minimap brings it back.")
     y = y - 6
-    Slider(o, "Size", y, 0.5, 2, 0.05, function() return db.scale end, function(v) db.scale = v; Layout() end, "%.2f"); y = y - 44
+    Slider(o, "Size", y, 0.5, 2, 0.05, function() return db.scale end, function(v) db.scale = v; Layout() end, "%.2f", x); y = y - 44
     Slider(o, "Width", y, 180, 500, 5, function() return db.width or WIDTH end, function(v)
         db.width = v; if frame then frame:SetWidth(v) end
-    end, "%d"); y = y - 44
+    end, "%d", x); y = y - 44
     Slider(o, "Lines under an opened row", y, 5, SUB_ROWS, 1, function() return db.subRows or 10 end, function(v)
         db.subRows = v; Layout()
-    end, "%d"); y = y - 44
+    end, "%d", x); y = y - 44
     Slider(o, "Background opacity", y, 0, 1, 0.05, function() return db.alpha end, function(v)
         db.alpha = v; bg:SetColorTexture(0.05, 0.05, 0.06, v)
         if srcFrame then srcFrame.bg:SetColorTexture(0.05, 0.05, 0.06, v) end
-    end, "%.2f"); y = y - 46
-    local leftY = y
+    end, "%.2f", x); y = y - 46
+    local leftY = math.min(col1Y, y)
 
-    -- right column: what gets tracked
-    x, y = 284, -36
+    -- column 3: what gets tracked
+    x, y = COL3, -36
     Section("Tracking")
     Box("Record dungeon runs", function() return db.recordDungeons end, function(v)
         db.recordDungeons = v
@@ -4164,7 +4243,7 @@ local function BuildOptions()
     y = y - 6
     Section("Goals  |cff888888(0 = off)|r")
     NumberBox("Gold per hour (g)", function() return db.goals.gold end, function(v) db.goals.gold = v end,
-        "The Total row's per-hour rate turns green when you beat it, orange when you're under it.")
+        "The loot rows' per-hour rate turns green when you beat it, orange when you're under it.")
     NumberBox("XP per hour", function() return db.goals.xp end, function(v) db.goals.xp = v end,
         "The XP row's per-hour rate turns green when you beat it, orange when you're under it.")
     y = y - 6
@@ -4228,7 +4307,16 @@ for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "
     "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
     "MAIL_SHOW", "MAIL_CLOSED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "UPDATE_INVENTORY_DURABILITY",
     "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "UNIT_AURA" }) do
-    pcall(ev.RegisterEvent, ev, e) -- some events only exist on some clients (CRAFT_SHOW is gone on newer ones)
+    -- some events only exist on some clients (CRAFT_SHOW is gone on newer ones). Unit events are only wanted
+    -- for you: registered for "player" alone, so other players' and mobs' buffs and casts (lots in groups) never reach us
+    local unitOk = false
+    if e:sub(1, 5) == "UNIT_" and ev.RegisterUnitEvent then
+        local ok, res = pcall(ev.RegisterUnitEvent, ev, e, "player")
+        unitOk = ok and res ~= false -- an error or a "no" both fall back to the plain registration
+    end
+    if not unitOk then
+        pcall(ev.RegisterEvent, ev, e)
+    end
 end
 
 -- The clock runs here rather than on the window, so it keeps counting while the window is hidden.
@@ -4591,6 +4679,8 @@ function spend.CampTick()
         spend.camp.cur, spend.camp.fire = nil, nil
         if spend.campBar then spend.campBar:Hide() end
     end
+    local ok, err = pcall(spend.MealCheck)
+    if not ok then spend.meal = nil; spend.Oops("eating bar", err) end
 end
 -- Campfire timer: sitting at a fire gives "Welcoming Campfire", a 60-second countdown (its own timer is used);
 -- when it runs out you have the camp buffs for an hour. Moving cancels it: the bar just goes away.
@@ -4602,7 +4692,7 @@ function spend.FireCheck()
         local len, start = 60, now
         if b.fireDur and b.fireDur > 0 and b.fireExp and b.fireExp > now then len, start = b.fireDur, b.fireExp - b.fireDur end
         c.fire = { fire = true, start = start, len = len }
-        if db.campTimer and db.flightBar then spend.CampBar():Show() end
+        if db.fireTimer and db.flightBar then spend.CampBar():Show() end
     elseif b.fireT and f and b.fireDur and b.fireDur > 0 and b.fireExp and math.abs(f.start + f.len - b.fireExp) > 1 then
         f.start, f.len = b.fireExp - b.fireDur, b.fireDur -- the countdown restarted (sat down again)
     elseif not b.fireT and f then
@@ -4616,7 +4706,8 @@ function spend.FireCheck()
 end
 -- what the camp bar shows: the sleeping bag first, else the campfire
 function spend.CampCur()
-    return spend.camp.cur or spend.camp.fire
+    -- each bar has its own setting: sleeping bag (campTimer) and campfire (fireTimer)
+    return (db.campTimer and spend.camp.cur) or (db.fireTimer and spend.camp.fire) or nil
 end
 function spend.CampCheck()
     local c = spend.camp
@@ -4657,7 +4748,7 @@ end
 
 function spend.CampNow()
     local cur = spend.CampCur()
-    if not (cur and db.campTimer and IsLive()) then return nil end
+    if not (cur and IsLive()) then return nil end -- CampCur already leaves out bars that are turned off
     return cur, GetTime() - cur.start
 end
 function spend.CampText()
@@ -4747,6 +4838,266 @@ function spend.SubTimerRow()
     else
         spend.CampRow()
     end
+end
+
+-- Eating & drinking timer: while the Food / Drink buff is on, a bar counts down the buff and shows your
+-- health / mana (green once what you're restoring is full: you can get up). Standing up early just ends it.
+function spend.SafeNum(v) -- hidden ("secret") or missing numbers count as unknown
+    if v == nil or (issecretvalue and issecretvalue(v)) then return nil end
+    return v
+end
+-- a food or drink spell you just cast, told apart by its description ("...while eating" / "...while drinking");
+-- remembered per kind, so drinking after eating restarts only the drink timer
+spend.mealCast = {}
+function spend.MealCastSeen(spellID)
+    local S = issecretvalue
+    if spellID == nil or (S and S(spellID)) then return end
+    local get = (C_Spell and C_Spell.GetSpellDescription) or GetSpellDescription
+    local d = get and get(spellID)
+    if type(d) ~= "string" or (S and S(d)) then return end
+    d = d:lower()
+    local now = GetTime()
+    if d:find("while eating", 1, true) then spend.mealCast.eat = now end
+    if d:find("while drinking", 1, true) then spend.mealCast.drink = now end
+    if d:find("well fed", 1, true) then spend.mealCast.fed = now end -- buff food: says so in its description
+end
+function spend.MealCheck()
+    spend.mealMemo = nil -- the meal may change below: work the lines out afresh
+    -- in combat the bar is hidden (taking damage removes Food / Drink, and buffs aren't re-read in combat). The meal
+    -- is kept, not cleared: flagged in combat while still eating (a pull in a dungeon), it comes back after the fight
+    -- with its Well Fed watch intact; if the fight did end the meal, the buff read after combat clears it
+    local S = issecretvalue
+    local fight = UnitAffectingCombat("player")
+    if (not (S and S(fight)) and fight) or (InCombatLockdown and InCombatLockdown()) then -- hidden checked first
+        if spend.meal then spend.meal.fight = true end
+        return
+    end
+    local b = aura.Get()
+    if not b.food then
+        spend.meal = nil
+        return
+    end
+    local m, now = spend.meal, GetTime()
+    if m then m.fight = nil end
+    if not m then
+        m = {}
+        spend.meal = m
+    end
+    -- food and drink each keep their own start and end; a fresh buff of one kind (ate again) restarts only that one
+    for _, k in ipairs({ "eat", "drink" }) do
+        local on, dur, exp = b[k], b[k .. "Dur"], b[k .. "Exp"]
+        local p = m[k .. "T"]
+        if not on then
+            m[k .. "T"] = nil
+        elseif not p or (exp and p.exp and math.abs(exp - p.exp) > 1)
+            or (not p.exp and (spend.mealCast[k] or 0) > p.start + 1) then -- no end time: a new cast of this kind (ate or drank again)
+            p = { start = now }
+            if dur and dur > 0 and exp and exp > now then p.start, p.len, p.exp = exp - dur, dur, exp end
+            m[k .. "T"] = p
+            -- a new food starts the Well Fed watch over (the first food's Well Fed must not count for this one)
+            if k == "eat" then m.fed0, m.hadFed, m.fedAt = nil, nil, nil end
+        elseif not p.exp and dur and dur > 0 and exp and exp > now then
+            p.start, p.len, p.exp = exp - dur, dur, exp -- the end time was hidden at first and shows now: count down
+        end
+    end
+    m.eat, m.drink = b.eat, b.drink
+    -- Well Fed landing or refreshed during this meal (its end time moves later, or it appears)
+    if m.fed0 == nil then m.fed0, m.hadFed = b.fedExp or 0, b.fed or false end
+    if not m.fedAt and ((b.fedExp and b.fedExp > m.fed0 + 5) or (b.fed and not m.hadFed)) then m.fedAt = now end
+    if not (m.eatT or m.drinkT) then spend.meal = nil; return end
+    -- one bar for the whole meal: from the earliest start to the latest end
+    local s, e = nil, nil
+    for _, p in ipairs({ m.eatT or false, m.drinkT or false }) do
+        if p then
+            if not s or p.start < s then s = p.start end
+            if p.exp and (not e or p.exp > e) then e = p.exp end
+        end
+    end
+    m.start = s
+    m.len = e and e > s and (e - s) or nil
+    -- the separate bar follows you whatever the main window shows (Today, Week, Lifetime) or if it's hidden
+    if db.foodTimer and db.flightBar and not (spend.mealBar and spend.mealBar:IsShown()) then spend.MealBar():Show() end
+end
+-- a timer setting switched on in the middle of a flight, sleep, campfire or meal: show its separate bar now,
+-- not only from the next one
+function spend.BarsNow()
+    if not (db and db.flightBar) then return end -- separate bars don't depend on what the main window shows
+    local f = spend.flight.cur
+    if f and not f.unknown and db.flightTimer and not (spend.flightBar and spend.flightBar:IsShown()) then
+        local b = spend.FlightBar()
+        b.text:SetText((f.len and "" or "|cff999999(timing)|r ") .. (f.to or ""))
+        b:Show()
+    end
+    if spend.CampCur() and not (spend.campBar and spend.campBar:IsShown()) then spend.CampBar():Show() end
+    if spend.meal and db.foodTimer and not (spend.mealBar and spend.mealBar:IsShown()) then spend.MealBar():Show() end
+end
+-- health and mana as 0-1 (nil if unknown or not a mana user)
+function spend.MealPools()
+    local SafeNum = spend.SafeNum
+    local hp, hpMax = SafeNum(UnitHealth("player")), SafeNum(UnitHealthMax("player"))
+    local mp, mpMax = SafeNum(UnitPower("player", 0)), SafeNum(UnitPowerMax("player", 0))
+    -- third value: true only when the game shows you have no mana at all (hidden mana is not "no mana")
+    return (hp and hpMax and hpMax > 0) and hp / hpMax or nil, (mp and mpMax and mpMax > 0) and mp / mpMax or nil, mpMax == 0
+end
+spend.WELL_FED_WAIT = 11 -- buff food gives Well Fed after 10 seconds of eating (plus a second to be safe)
+-- the bars to show right now: { label, value, pct, r, g, b, tip }
+-- worked out once per frame and shared (the main window asks more than once per redraw); none = one shared empty list
+spend.noLines = {}
+function spend.MealLines(anyView) -- anyView: for the separate bar, which shows whatever the window is on
+    if not spend.meal then return spend.noLines end
+    local now, c = GetTime(), spend.mealMemo
+    if c and c.at == now and c.any == (anyView or false) and c.on == db.foodTimer then return c.lines end
+    local lines = spend.MealLinesCalc(anyView)
+    spend.mealMemo = { at = now, any = anyView or false, on = db.foodTimer, lines = lines }
+    return lines
+end
+function spend.MealLinesCalc(anyView)
+    local m = spend.meal
+    if not (m and m.start and not m.fight and db.foodTimer and (anyView or IsLive())) then return spend.noLines end
+    local now = GetTime()
+    local t = now - m.start
+    local hp, mp, noMana = spend.MealPools()
+    local lines = {}
+    local what = (m.eat and m.drink) and "Eating & drinking" or m.drink and "Drinking" or "Eating"
+    -- green = you can get up, nothing more to gain:
+    --  * eating: full health and long enough for any Well Fed to land; where the game hides your health
+    --    (it often does), Well Fed landing or refreshing during this meal
+    --  * drinking: full mana (a character without mana, or hidden mana, is never told "full" from drinking)
+    local fedLanded = m.fedAt ~= nil
+    local eatOk, drinkOk = true, true
+    if m.eat then
+        if hp then eatOk = hp >= 0.999 and (not m.eatT or now - m.eatT.start >= spend.WELL_FED_WAIT)
+        else
+            -- health hidden: Well Fed landing, or buff food (known from its cast) eaten past the Well Fed wait
+            -- (even where the Well Fed end time is hidden too). Plain food can't be judged: it just counts down
+            local castFed = (spend.mealCast.fed or 0) >= (m.eatT and m.eatT.start or now) - 2
+            eatOk = fedLanded or (castFed and m.eatT ~= nil and now - m.eatT.start >= spend.WELL_FED_WAIT)
+        end
+    end
+    -- drinking only counts as done at full mana; skipped only for characters with no mana at all
+    if m.drink then drinkOk = (mp ~= nil and mp >= 0.999) or (m.eat and noMana) or false end
+    local full = eatOk and drinkOk and (m.eat or m.drink) and true or false
+    local fullText = (m.eat and not hp and fedLanded) and "Well Fed" or "full"
+    local pools = {}
+    if m.eat and hp then pools[#pools + 1] = string.format("HP %d%%", math.floor(hp * 100)) end
+    if m.drink and mp then pools[#pools + 1] = string.format("MP %d%%", math.floor(mp * 100)) end
+    local poolText = #pools > 0 and ("  |cff999999" .. table.concat(pools, "  ") .. "|r") or ""
+    local value, pct
+    if m.len then
+        local left = math.max(0, m.len - t)
+        value, pct = string.format("%d:%02d", math.floor(left / 60), math.floor(left % 60)), math.min(1, t / m.len)
+    else
+        value, pct = string.format("%d:%02d", math.floor(t / 60), math.floor(t % 60)), (m.drink and mp) or hp or 0
+    end
+    if full then
+        lines[1] = { label = "|cff66ff66" .. what .. ": " .. fullText .. "|r  |cff999999you can get up|r", value = "|cff66ff66done|r", pct = 1, r = 0.45, g = 0.85, b = 0.45 }
+    else
+        lines[1] = { label = "|cffffe0a0" .. what .. "|r" .. poolText, value = "|cffffe0a0" .. value .. "|r", pct = pct, r = 0.95, g = 0.80, b = 0.40 }
+    end
+    return lines
+end
+function spend.MealTip()
+    TipTitle("Eating & drinking", "Counts down the Food / Drink buff and shows your health and mana. Turns green when there's nothing more to gain: full, and long enough for any Well Fed buff to land (or, where the game hides your health, once Well Fed lands or refreshes). Standing up just ends the bar.")
+end
+-- rows under the Time row (and the flight / sleeping bag bar) in the main window
+spend.mealRows, spend.mealLaid = {}, 0
+function spend.MealRowFrame(i)
+    local fr = spend.mealRows[i]
+    if fr then return fr end
+    fr = CreateFrame("Frame", nil, frame)
+    fr:SetHeight(SUB_H)
+    local bg = fr:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(); bg:SetColorTexture(0.95, 0.80, 0.40, 0.08)
+    fr.fill = fr:CreateTexture(nil, "ARTWORK")
+    fr.fill:SetPoint("TOPLEFT"); fr.fill:SetPoint("BOTTOMLEFT")
+    fr.value = fr:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    fr.value:SetPoint("RIGHT", -6, 0); fr.value:SetJustifyH("RIGHT")
+    fr.label = fr:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    fr.label:SetPoint("LEFT", 4, 0); fr.label:SetPoint("RIGHT", fr.value, "LEFT", -6, 0)
+    fr.label:SetJustifyH("LEFT"); fr.label:SetWordWrap(false)
+    Draggable(fr, frame)
+    fr:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.MealTip(); GameTooltip:Show()
+    end)
+    fr:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    spend.mealRows[i] = fr
+    return fr
+end
+function spend.MealPaint(fr, ln, alpha, width)
+    fr.label:SetText(ln.label)
+    fr.value:SetText(ln.value)
+    fr.fill:SetColorTexture(ln.r, ln.g, ln.b, alpha)
+    fr.fill:SetWidth(math.max(1, width * math.max(0, math.min(1, ln.pct or 0))))
+    fr.fill:Show()
+end
+function spend.MealRows()
+    local lines = spend.MealLines()
+    for i = 1, spend.mealLaid do
+        local fr, ln = spend.mealRows[i], lines[i]
+        local w = fr and fr:GetWidth() or 0
+        if fr and ln then spend.MealPaint(fr, ln, 0.35, w > 0 and w or 200) end -- 0 before its first layout
+    end
+end
+-- the separate, draggable bar ("Also as separate bars"): one line per meal bar
+function spend.MealBar()
+    local b = spend.mealBar
+    if b then return b end
+    b = CreateFrame("Frame", "SimpleSessionTrackerMeal", UIParent)
+    spend.mealBar = b
+    b:SetSize(220, 30)
+    b:SetFrameStrata("MEDIUM")
+    b:SetClampedToScreen(true)
+    b:SetMovable(true)
+    b:EnableMouse(true)
+    b:RegisterForDrag("LeftButton")
+    b:SetScript("OnDragStart", function(self) if not db.locked then self:StartMoving() end end)
+    b:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); db.mealPos = SnapWindow(self) end)
+    local p = db.mealPos
+    if p then b:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else b:SetPoint("TOP", UIParent, "TOP", 0, -220) end
+    local bg = b:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.05, 0.06, 0.8)
+    b.lines = {}
+    for i = 1, 2 do
+        local l = CreateFrame("Frame", nil, b)
+        l:SetPoint("TOPLEFT", 2, -2 - (i - 1) * 28); l:SetPoint("TOPRIGHT", -2, -2 - (i - 1) * 28); l:SetHeight(26)
+        l.fill = l:CreateTexture(nil, "ARTWORK")
+        l.fill:SetPoint("BOTTOMLEFT", 0, 0); l.fill:SetHeight(4)
+        l.label = l:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        l.label:SetPoint("TOPLEFT", 4, -2); l.label:SetPoint("TOPRIGHT", -44, -2); l.label:SetJustifyH("LEFT"); l.label:SetWordWrap(false)
+        l.value = l:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        l.value:SetPoint("TOPRIGHT", -4, -2)
+        l:EnableMouse(false)
+        b.lines[i] = l
+    end
+    local function Paint(self)
+        local lines = spend.MealLines(true)
+        if #lines == 0 or not db.flightBar then self:Hide(); return end
+        for i, l in ipairs(self.lines) do
+            local ln = lines[i]
+            if ln then spend.MealPaint(l, ln, 0.9, (self:GetWidth() or 220) - 4); l:Show() else l:Hide() end
+        end
+        self:SetHeight(4 + #lines * 28)
+    end
+    b:SetScript("OnUpdate", function(self, el)
+        self.acc = (self.acc or 0) + el
+        if self.acc < 0.2 then return end
+        self.acc = 0
+        local ok, err = pcall(Paint, self)
+        if not ok then self:Hide(); spend.Oops("eating bar", err) end -- hidden, so a bad redraw can't repeat 5 times a second
+    end)
+    -- painted the moment it appears, so it never flashes empty first
+    b:SetScript("OnShow", function(self)
+        self.acc = 0
+        local ok, err = pcall(Paint, self)
+        if not ok then spend.Oops("eating bar", err) end
+    end)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); spend.MealTip()
+        GameTooltip:AddLine("Drag to move the bar.", 0.6, 0.6, 0.6); GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    b:Hide() -- new frames start shown; hidden here so the caller's Show() paints it at once (OnShow)
+    return b
 end
 
 -- time played on the current level (all play, pauses included): counted here, made exact by /played
@@ -4870,7 +5221,7 @@ local function OnLoot(msg)
 end
 
 -- diagnostics: when the game blocks something and blames this addon, keep a note of what and when
-local recentEvents = {}
+local recentEvents = { t = {} }
 ev:SetScript("OnEvent", function(_, event, ...)
     -- the game can hide event details (chat lines, units) as "secret" values the addon may not read: skip those events
     if issecretvalue then
@@ -4885,7 +5236,9 @@ ev:SetScript("OnEvent", function(_, event, ...)
     end
     if event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_ENTERING_WORLD" then spend.aura.dirty = true end
     if event ~= "UPDATE_BATTLEFIELD_SCORE" then
-        table.insert(recentEvents, 1, date("%H:%M:%S") .. " " .. event)
+        -- only read when an action is blocked: keep it cheap (the time is formatted then, not on every event)
+        table.insert(recentEvents, 1, event); table.insert(recentEvents.t, 1, time())
+        recentEvents.t[13] = nil
         recentEvents[13] = nil
     end
     if event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
@@ -4901,7 +5254,11 @@ ev:SetScript("OnEvent", function(_, event, ...)
             table.insert(db.blocked, 1, {
                 when = date("%Y-%m-%d %H:%M:%S"), event = event, func = tostring(what),
                 combat = InCombatLockdown() and true or false, open = table.concat(open, ", "),
-                recent = { unpack(recentEvents) }, stack = debugstack and debugstack(2, 12, 0) or nil,
+                recent = (function()
+                    local r = {}
+                    for i, e in ipairs(recentEvents) do r[i] = date("%H:%M:%S", recentEvents.t[i] or time()) .. " " .. e end
+                    return r
+                end)(), stack = debugstack and debugstack(2, 12, 0) or nil,
             })
             for i = #db.blocked, 11, -1 do db.blocked[i] = nil end
         end
@@ -4910,6 +5267,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
     if event == "PLAYER_LOGIN" then
         SimpleSessionTrackerDB = SimpleSessionTrackerDB or {}
         db = SimpleSessionTrackerDB
+        -- the campfire bar used to share the sleeping bag setting: keep it off for anyone who had that off
+        if db.fireTimer == nil and db.campTimer == false then db.fireTimer = false end
         ApplyDefaults(db, DEFAULTS)
         if (db.defaultsVersion or 0) < 4 then -- Coin / Loot / Total became one Loot value row
             if db.rows and (db.rows.coin or db.rows.loot or db.rows.total) then db.rows.value = true end
@@ -5036,7 +5395,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
         RememberUnit("mouseover")
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
         local unit, _, spellID = ...
-        if unit == "player" then NoteGatherCast(spellID); spend.CraftDone(spellID) end
+        if unit == "player" then
+            NoteGatherCast(spellID); spend.CraftDone(spellID)
+            pcall(spend.MealCastSeen, spellID) -- eating or drinking again: restarts that timer even with no end time
+        end
     elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_UPDATE" then
         spend.CraftOpen("trade")
     elseif event == "CRAFT_SHOW" then
