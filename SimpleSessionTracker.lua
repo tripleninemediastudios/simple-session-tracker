@@ -369,6 +369,14 @@ local function BuffAt(i)
     end
     if UnitBuff then
         local name, _, count, _, dur, expires, _, _, _, id = UnitBuff("player", i)
+        local sec = issecretvalue -- older clients: the same "hidden counts as unknown" rule
+        if sec then
+            if sec(id) then id = nil end
+            if sec(count) then count = nil end
+            if sec(dur) then dur = nil end
+            if sec(expires) then expires = nil end
+            if sec(name) then return id and "" or false, id, count, dur, expires end
+        end
         return name, id, count, dur, expires
     end
 end
@@ -399,6 +407,10 @@ function aura.Scan()
     if acct and not ids then ids = {}; acct.auraIds = ids end
     for i = 1, 40 do
         local name, id, count, dur, expires = BuffAt(i)
+        if issecretvalue then -- belt and braces: never compare a hidden time (that would stop the whole buff read)
+            if dur ~= nil and issecretvalue(dur) then dur = nil end
+            if expires ~= nil and issecretvalue(expires) then expires = nil end
+        end
         if name == nil then break end
         local learned = false
         if name == "" then
@@ -2273,6 +2285,10 @@ local function RestoreDefaults()
     if SetSourcesShown then SetSourcesShown(false) end
     if Layout then Layout() end
     if options and options:IsShown() then options:Hide(); options:Show() end
+    -- separate bars that the defaults turn off go away now, not when the flight, sleep or meal ends
+    if not db.flightBar then
+        for _, b in ipairs({ spend.flightBar or false, spend.campBar or false, spend.mealBar or false }) do if b then b:Hide() end end
+    end
 end
 
 StaticPopupDialogs["SIMPLESESSIONTRACKER_DEFAULTS"] = {
@@ -4162,7 +4178,7 @@ local function BuildOptions()
             if spend.campBar then spend.campBar:Hide() end
             if spend.mealBar then spend.mealBar:Hide() end
         end
-    end, "Also show the bars that are on as their own small bars you can drag anywhere, handy if you hide the main window. Starts with the next flight, sleep, campfire or meal.")
+    end, "Also show the bars that are on as their own small bars you can drag anywhere, handy if you hide the main window. Shows right away if one is running.")
     y = y - 6
     Section("Window")
     Box("Show per-hour rates", function() return db.perHour end, function(v) db.perHour = v; Render() end,
@@ -4830,6 +4846,20 @@ function spend.SafeNum(v) -- hidden ("secret") or missing numbers count as unkno
     if v == nil or (issecretvalue and issecretvalue(v)) then return nil end
     return v
 end
+-- a food or drink spell you just cast, told apart by its description ("...while eating" / "...while drinking");
+-- remembered per kind, so drinking after eating restarts only the drink timer
+spend.mealCast = {}
+function spend.MealCastSeen(spellID)
+    local S = issecretvalue
+    if spellID == nil or (S and S(spellID)) then return end
+    local get = (C_Spell and C_Spell.GetSpellDescription) or GetSpellDescription
+    local d = get and get(spellID)
+    if type(d) ~= "string" or (S and S(d)) then return end
+    d = d:lower()
+    local now = GetTime()
+    if d:find("while eating", 1, true) then spend.mealCast.eat = now end
+    if d:find("while drinking", 1, true) then spend.mealCast.drink = now end
+end
 function spend.MealCheck()
     -- nobody eats in combat: taking damage removes Food / Drink, but buffs aren't re-read in combat, so stop here
     local S = issecretvalue
@@ -4855,7 +4885,7 @@ function spend.MealCheck()
         if not on then
             m[k .. "T"] = nil
         elseif not p or (exp and p.exp and math.abs(exp - p.exp) > 1)
-            or (not p.exp and spend.mealCast and spend.mealCast > p.start + 1) then -- no end time: a new cast means you ate again
+            or (not p.exp and (spend.mealCast[k] or 0) > p.start + 1) then -- no end time: a new cast of this kind (ate or drank again)
             p = { start = now }
             if dur and dur > 0 and exp and exp > now then p.start, p.len, p.exp = exp - dur, dur, exp end
             m[k .. "T"] = p
@@ -4899,7 +4929,8 @@ function spend.MealPools()
     local SafeNum = spend.SafeNum
     local hp, hpMax = SafeNum(UnitHealth("player")), SafeNum(UnitHealthMax("player"))
     local mp, mpMax = SafeNum(UnitPower("player", 0)), SafeNum(UnitPowerMax("player", 0))
-    return (hp and hpMax and hpMax > 0) and hp / hpMax or nil, (mp and mpMax and mpMax > 0) and mp / mpMax or nil
+    -- third value: true only when the game shows you have no mana at all (hidden mana is not "no mana")
+    return (hp and hpMax and hpMax > 0) and hp / hpMax or nil, (mp and mpMax and mpMax > 0) and mp / mpMax or nil, mpMax == 0
 end
 spend.WELL_FED_WAIT = 11 -- buff food gives Well Fed after 10 seconds of eating (plus a second to be safe)
 -- the bars to show right now: { label, value, pct, r, g, b, tip }
@@ -4908,7 +4939,7 @@ function spend.MealLines(anyView) -- anyView: for the separate bar, which shows 
     if not (m and m.start and db.foodTimer and (anyView or IsLive())) then return {} end
     local now = GetTime()
     local t = now - m.start
-    local hp, mp = spend.MealPools()
+    local hp, mp, noMana = spend.MealPools()
     local lines = {}
     local what = (m.eat and m.drink) and "Eating & drinking" or m.drink and "Drinking" or "Eating"
     -- green = you can get up, nothing more to gain:
@@ -4921,7 +4952,8 @@ function spend.MealLines(anyView) -- anyView: for the separate bar, which shows 
         if hp then eatOk = hp >= 0.999 and (not m.eatT or now - m.eatT.start >= spend.WELL_FED_WAIT)
         else eatOk = fedLanded end
     end
-    if m.drink then drinkOk = (mp ~= nil and mp >= 0.999) or (m.eat and not mp and true) or false end
+    -- drinking only counts as done at full mana; skipped only for characters with no mana at all
+    if m.drink then drinkOk = (mp ~= nil and mp >= 0.999) or (m.eat and noMana) or false end
     local full = eatOk and drinkOk and (m.eat or m.drink) and true or false
     local fullText = (m.eat and not hp and fedLanded) and "Well Fed" or "full"
     local pools = {}
@@ -5342,7 +5374,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         local unit, _, spellID = ...
         if unit == "player" then
             NoteGatherCast(spellID); spend.CraftDone(spellID)
-            spend.mealCast = GetTime() -- eating again: lets the eating bar restart even if the buff has no end time
+            pcall(spend.MealCastSeen, spellID) -- eating or drinking again: restarts that timer even with no end time
         end
     elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_UPDATE" then
         spend.CraftOpen("trade")
