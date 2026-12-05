@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.10
 
 - Fix: the data broker icon (Titan Panel, ChocolateBar and similar) now shows the addon's icon.
 - Times of a day or more show in days everywhere (e.g. 2d 4h instead of 52h 00m), including time to level 60 in the XP tooltip.
