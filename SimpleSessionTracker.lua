@@ -494,11 +494,11 @@ local function Activity()
     return "other"
 end
 local function GatherName(spellID)
-    if not gatherNames then
-        gatherNames = {}
+    if not (gatherNames and gatherNames.all) then -- built again until the game has every spell name loaded
+        gatherNames = { all = true }
         for _, id in ipairs(GATHER_SPELLS) do
             local n = SpellName(id)
-            if n then gatherNames[n] = n end
+            if n then gatherNames[n] = n else gatherNames.all = false end
         end
     end
     local n = spellID and SpellName(spellID)
@@ -608,7 +608,7 @@ local EXP_LABEL = { merchant = "Vendor purchases", trainer = "Training", taxi = 
 local spend = { tags = {} }
 
 -- XP per hour goal. "Auto" picks a good pace for your level: 4,000 + 750 per level (rounded to 500),
--- so about 13k at 12, 27.5k at 31, 38k at 45 and 48k at 59. That's about 115 hours /played to 60,
+-- so about 13k at 12, 27.5k at 31, 38k at 45 and 48.5k at 59. That's about 115 hours /played to 60,
 -- a steady experienced pace (from Classic grinding rates per level band; Forever keeps the Classic XP curve).
 function spend.XpGoalFor(level)
     return math.floor((4000 + 750 * level) / 500 + 0.5) * 500
@@ -626,6 +626,7 @@ function spend.XpGoalLevelUp(newLvl)
     if not (db and db.goals and db.goals.xpAuto) then return end
     if (issecretvalue and issecretvalue(newLvl)) or type(newLvl) ~= "number" or newLvl >= MaxLevel() then return end
     print(TAG .. "|cff999999XP goal now " .. Comma(spend.XpGoalFor(newLvl)) .. "/hr (auto)|r")
+    if spend.xpBox then spend.xpBox:SetText(tostring(spend.XpGoalFor(newLvl))) end
 end
 function spend.Tag(label, amount, onTake)
     spend.tags[#spend.tags + 1] = { label = label, amount = amount, untilT = GetTime() + 5, onTake = onTake }
@@ -1026,7 +1027,7 @@ function spend.CraftAct(act)
     local name = casting or (UnitChannelInfo and UnitChannelInfo("player")) or (ChannelInfo and ChannelInfo())
     if issecretvalue and issecretvalue(name) then name = nil end
     if name then
-        if not gatherNames then GatherName(GATHER_SPELLS[1]) end -- fills the list of gathering spell names
+        if not (gatherNames and gatherNames.all) then GatherName(GATHER_SPELLS[1]) end -- fills the list of gathering spell names
         if gatherNames[name] then g.prof, g.last = name, GetTime() end
     end
     g.on = g.prof and GetTime() - (g.last or 0) < 5
@@ -1068,7 +1069,7 @@ function spend.ProfLabel(name, crafting)
         if de == "Disenchant" then L.gather[de] = "Disenchanting" end
         L.craft[mine or "Mining"] = smelt or "Smelting"
         L.craft["Mining"] = smelt or "Smelting"
-        spend.profLabels = L
+        if herb and mine and smelt and de then spend.profLabels = L end -- kept once the game has all the names
     end
     return (crafting and L.craft or L.gather)[name] or name
 end
@@ -4372,11 +4373,12 @@ local function BuildOptions()
         db.goals.xpAuto = false; db.goals.xp = v
         if xpAutoBox then xpAutoBox:SetChecked(false) end
     end, "The XP row's per-hour rate turns green when you beat it, orange when you're under it. Typing your own number turns Auto off.")
+    spend.xpBox = xpBox -- the level-up line refreshes it, so a box left open keeps the new level's number
     xpAutoBox = Box("Auto: a good pace for my level", function() return db.goals.xpAuto end, function(v)
         db.goals.xpAuto = v
         xpBox:SetText(spend.XpGoal() > 0 and tostring(spend.XpGoal()) or "")
         Render()
-    end, "Sets the XP goal for you and raises it as you level: about 13,000/hr at level 12, 27,500 at 31, 38,000 at 45 and 48,000 at 59. "
+    end, "Sets the XP goal for you and raises it as you level: about 13,000/hr at level 12, 27,500 at 31, 38,000 at 45 and 48,500 at 59. "
         .. "That's a steady, experienced pace (about 115 hours played to 60). Turn it off to keep your own number.", 18)
     y = y - 6
     Section("Other windows")
@@ -5023,7 +5025,9 @@ function spend.MealCheck()
             m[k .. "T"] = nil
         elseif not p or (exp and p.exp and math.abs(exp - p.exp) > 1)
             or (not p.exp and (spend.mealCast[k] or 0) > p.start + 1) then -- no end time: a new cast of this kind (ate or drank again)
-            if p then m.fresh = true end -- ate or drank again: the whole bar starts over
+            -- ate or drank again (this kind is still on, or already ended earlier in this meal): the whole bar starts over
+            if p or m["had" .. k] then m.fresh = true; m.hadeat, m.haddrink = nil, nil end
+            m["had" .. k] = true
             p = { start = now }
             if dur and dur > 0 and exp and exp > now then p.start, p.len, p.exp = exp - dur, dur, exp end
             m[k .. "T"] = p
@@ -5722,9 +5726,12 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "days" or cmd == "daily" or cmd == "graph" then
         SetGraphShown(not db.graph.show)
     elseif cmd == "goal" then
-        local what, amount = arg:match("^(%a+)%s*(%w*)")
+        local what, amount = arg:match("^(%a+)%s*(%S*)")
         local auto = amount == "auto"
-        amount = tonumber(amount) or 0
+        local k = amount and amount:match("^(%d+%.?%d*)k$") -- 60k = 60,000
+        amount = k and math.floor(tonumber(k) * 1000) or tonumber(amount)
+        if not (auto or amount or what == "off") or (auto and what ~= "xp") then what = nil end -- not a number: show the usage line, change nothing
+        amount = amount and math.max(0, math.floor(amount)) or 0
         if what == "gold" then db.goals.gold = amount
         elseif what == "xp" then db.goals.xpAuto = auto; if not auto then db.goals.xp = amount end
         elseif what == "off" then db.goals.gold, db.goals.xp, db.goals.xpAuto = 0, 0, false
