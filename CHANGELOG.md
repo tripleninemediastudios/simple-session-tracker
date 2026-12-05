@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.5.10
+
+- Fix: the data broker icon (Titan Panel, ChocolateBar and similar) now shows the addon's icon.
+- Times of a day or more show in days everywhere (e.g. 2d 4h instead of 52h 00m), including time to level 60 in the XP tooltip.
+- "Time to level 60" in the Time row tooltip: played time left at your pace, at this session's pace, at your lifetime pace and at your goal pace (the suggested pace with no goal), your XP per hour (and its % of the suggested pace), and the XP left. Your pace (last 7 days, or lifetime) is compared with the suggested pace at the levels you earned it, then carried through every level still to go, so it speeds up as you level like real XP per hour does. The XP tooltip's "Time to 60" now uses the same estimate.
+- /sst goal: 60k works (60,000), and anything that isn't a number shows the usage line instead of clearing your goal.
+- Professions: disenchanting counts (its time in the Time row, its dust and essences in the Professions row). Quick gathering casts are never missed, a Create with no materials adds no time, crafted items get their vendor price even right after login, and Herbalism, Smelting and Disenchanting show in your game's language.
+- Fix: crafting was never counted on the WoW Forever client (it uses the modern profession window). Crafting time, items made, mats cost and profit now record for every profession, including First Aid and Cooking. Only the recipe you clicked counts (casting something else with the window open does not), and a Create All keeps counting if you close the window.
+- Time row: a "Professions" section with your crafting and gathering time; click it for each profession (Cooking, First Aid, Smelting, Tailoring, Fishing, Mining, Herbalism, Skinning...). Gathering counts while you cast or fish, plus a few seconds to loot and recast; walking between nodes stays "Out and about". Crafting time already saved splits too.
+- XP goal is now a pace slider under Goals: from Relaxed to Top levelers (150%), with a red Power farming end up to 200%, with the suggested pace (100%) marked in gold and the slider snapping onto it. The goal rises as you level: at 100% about 13,000 XP/hr at 12, 27,500 at 31, 38,000 at 45 and 48,500 at 59 (about 118 hours played from 1 to 60); under the slider it shows your goal now and the hours from 1 to 60 at that pace. On by default at the suggested pace (anyone with their own XP goal keeps it); far left = off. /sst goal xp auto or /sst goal xp 120% also set it; /sst goal xp 60000 still sets a fixed number (shown as Custom). Gold stays a typed box. Hovering XP or Time colors your rate and pace the same way (green beating the goal, orange under).
+- Eating & drinking bar: when the food ends and the drink goes on, the bar keeps the whole meal instead of jumping back. Buff food turns it green on non-English clients too. No more one-frame flash of the meal row when switching to Today or Week.
+
 ## 1.5.9
 
 - Lighter on performance, nothing changes in what it shows: it only listens to your own buffs and casts (not every player and mob around you, which adds up in groups and dungeons), works out only the rows you have turned on, and does less work on every frame and event.

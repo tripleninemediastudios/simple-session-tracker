@@ -18,10 +18,11 @@ Four rows are on by default. Turn the others on in settings.
 
 | Row | Shows |
 |---|---|
-| **Time** | How long the session has run. Click it to see the split: in combat, dead, flight paths, crafting, mounted, sleeping bag, campfire, eating and drinking, in town, out and about |
+| **Time** | How long the session has run. Click it to see the split: in combat, dead, flight paths, professions (click it for the time per profession: crafting, gathering, fishing, disenchanting), mounted, sleeping bag, campfire, eating and drinking, in town, out and about |
 | **XP** | XP gained, XP per hour, time to next level (and to 60 when you hover) and a "rested" tag. Click it for XP by mob (with kill counts) and quest XP |
 | **Loot (vendor)** | Gold looted (from mobs, chests, group shares and quest rewards) plus the vendor value of looted items. Click it for gold by source and items with counts |
 | **Net gold** | Your real gold change: everything gained minus everything spent. Click it for Gained and Spent by type |
+| Loot (auction) *(extra)* | Gold looted plus what your loot is worth at the auction house, from TSM or Auctionator (pick which in settings, TSM by default). Turn it on next to Loot (vendor) to see both |
 | Quests *(extra)* | Quests turned in, with their XP and gold |
 | Expenses *(extra)* | Repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank and stable slots |
 | Zones *(extra)* | Time in each zone with XP and gold per hour there, to find the best place to level or farm |
@@ -35,12 +36,14 @@ Four rows are on by default. Turn the others on in settings.
 Hover any row for details, like XP per kill, kills to level, best drops and loot by quality.
 
 ### Dungeon runs, history and graphs
-- **Dungeon runs:** each dungeon or raid run is tracked on its own, and the session keeps counting too. Inside, the window shows the run. When you leave, the run is saved. A corpse run keeps it open for 10 minutes.
+- **Dungeon runs:** each dungeon or raid run is tracked on its own, and the session keeps counting too. The run timer starts with your first kill, not when you zone in. Inside, the window shows the run. When you leave, the run is saved. A corpse run keeps it open for 10 minutes.
 - **Battlegrounds:** each battleground or arena is saved like a run, with win or loss.
 - **History:** pressing reset keeps the old session. Click the window title to switch between the current session, past sessions, dungeon runs and single days. Everything is kept.
 - **Graph:** a resizable window with numbers and gridlines. Days, weeks or months over the last 7, 14, 30 or 90, or all time, for this character, another one or all of them (split into one line per character if you like). Pick from 16 stats, including XP, gold, net gold, income, expenses, auction house, time, kills, quests, deaths, levels and honor. Show it as a line or as bars, per hour or as a running total, with average and goal lines. Compare with the previous period or a second stat. Switch to **This session** to see the current session minute by minute. Hover anywhere for that point, click a day to open it in the main window.
 - **Flight timer:** while you're on a flight path, a bar under the Time row counts down the time left to your destination (or a separate bar you can move, if you like). Flight times are built in, so it's right the first time; any route you fly is timed and used from then on. It keeps going across a logout or /reload.
 - **Sleeping bag and campfire timers:** in a sleeping bag, a bar counts down until your Well-Rested stacks are full. At a campfire, it counts down the minute until your camp buffs start.
+- **Eating & drinking timer:** while you eat or drink, a bar counts down the meal and shows your health and mana. It turns green with "you can get up" once there's nothing more to gain: you're full, and any Well Fed buff from buff food has landed. Getting attacked or standing up just ends it.
+- **Timer bars anywhere:** the flight, sleeping bag, campfire and eating bars show under the Time row, also in dungeon runs. Each can be turned off, and they can also be shown as their own small bars you drag anywhere.
 - **Lifetime totals (optional):** a running total for this character and one for your whole account that never resets. You're asked once; change it any time in settings.
 - **Weekly summary:** the first time you log in on a new week, a one-line recap of last week in your chat (only you see it).
 - **Sources window:** Bars showing which mobs give you the most XP or gold.
@@ -59,7 +62,7 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 **Minimap button:** left-click to show or hide, right-click for settings, shift-click to reset, drag to move.
 
 ### Settings
-Choose rows and what the PvP row shows. Also: per-hour rates, time to level, lock, minimap button, size, width and background opacity, recording dungeon runs and battlegrounds, pausing while AFK (the Time tooltip shows your AFK time either way), resetting on login, and gold and XP per hour goals (the rate turns green when you beat them). **Restore defaults** puts everything back to the recommended set and keeps your data.
+Choose rows, what the PvP row shows, and where auction prices come from (TSM or Auctionator). Turn each timer bar on or off (flight, sleeping bag, campfire, eating & drinking) and show them as separate bars. Also: per-hour rates, time to level, lock, minimap button, size, width and background opacity, recording dungeon runs and battlegrounds, pausing while AFK (the Time tooltip shows your AFK time either way), resetting on login, and gold and XP per hour goals (the rate turns green when you beat them; the XP goal is a pace slider from Relaxed to Top levelers (plus a red Power farming end) that rises as you level, on by default at the suggested pace). **Restore defaults** puts everything back to the recommended set and keeps your data.
 
 ### Commands
 | Command | Does |
@@ -75,7 +78,7 @@ Choose rows and what the PvP row shows. Also: per-hour rates, time to level, loc
 | `/sst sources` | Show or hide the sources window |
 | `/sst days` | Show or hide the graph |
 | `/sst week` | Show last week's and this week's summary |
-| `/sst goal gold 10` / `/sst goal xp 60000` / `/sst goal off` | Set per-hour goals |
+| `/sst goal gold 10` / `/sst goal xp 60000` / `/sst goal xp auto` / `/sst goal xp 120%` / `/sst goal off` | Set per-hour goals (auto or 120% = an XP goal that rises as you level, at that pace) |
 | `/sst report` (`say`, `party`, `raid`, `guild`) | Post a one-line summary to chat |
 | `/sst minimap` | Show or hide the minimap button |
 | `/sst scale 1.2` | Resize (0.5 to 2) |
@@ -85,7 +88,8 @@ Choose rows and what the PvP row shows. Also: per-hour rates, time to level, loc
 - Each character keeps its own sessions. The graph can show all your characters together.
 - Auction sales and expired auctions count when you take them from the mailbox.
 - Shows XP and gold per hour on data broker info bars if you use one.
-- Lightweight: no libraries and no dependencies.
+- Lightweight: no libraries and no dependencies. It only listens to your own buffs and casts, and only works out the rows you have turned on.
+- Never gets in your way: if something goes wrong, it skips that step and keeps going. No error popups, at most one short line in chat.
 - Read-only: it listens to normal game events and draws text. It automates nothing.
 
 ---

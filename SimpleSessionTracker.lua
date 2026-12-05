@@ -23,8 +23,8 @@ local DEFAULTS = {
     ahSource = "tsm", -- auction prices: "tsm" first (default) or "auctionator" first
     rows = { time = true, xp = true, value = true, lootah = false, net = true,
         skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, quests = false, combat = false },
-    goals = { gold = 0, xp = 0 },
-    lootOpen = { coin = false, items = false, quest = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
+    goals = { gold = 0, xp = 0, xpAuto = true, xpPace = 1 }, -- XP goal on at the suggested pace (xpPace: the slider, 1 = 100%)
+    lootOpen = { craftTime = false, coin = false, items = false, quest = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
     ahBids = {}, -- bids placed and not yet won or outbid
     pvpShow = { hk = true, honor = true, kb = true, deaths = false, wl = false, rank = false },
     perHour = true, locked = false, hidden = false, scale = 1, alpha = 0.75,
@@ -92,6 +92,7 @@ end
 
 local function Dur(sec)
     sec = math.floor(sec or 0)
+    if sec >= 86400 then return string.format("%dd %dh", math.floor(sec / 86400), math.floor(sec / 3600) % 24) end -- a day or more: 2d 4h
     if sec >= 3600 then return string.format("%dh %02dm", math.floor(sec / 3600), math.floor(sec / 60) % 60) end
     if sec >= 60 then return string.format("%dm", math.floor(sec / 60)) end
     return sec .. "s"
@@ -330,7 +331,7 @@ local function SourceFromGUID(guid)
 end
 
 -- gathering: a Mining / Herb Gathering / Skinning / Fishing cast just before the loot window
-local GATHER_SPELLS = { 2575, 2366, 8613, 7620 } -- names are read from the game, so any language works
+local GATHER_SPELLS = { 2575, 2366, 8613, 7620, 13262 } -- Mining, Herb Gathering, Skinning, Fishing, Disenchant; names are read from the game, so any language works
 local gatherNames, gatherProf, gatherTime = nil, nil, 0
 
 -- newer clients moved GetSpellInfo into C_Spell
@@ -344,7 +345,7 @@ local function SpellName(id)
 end
 
 -- what you're doing right now, for the Time breakdown (combat is timed from its own events)
-local TIME_LABEL = { dead = "Dead", flight = "Flight paths", craft = "Crafting", mount = "Mounted", sleep = "Sleeping bag", camp = "At a campfire", food = "Eating & drinking", town = "In town / inn", other = "Out and about" }
+local TIME_LABEL = { dead = "Dead", flight = "Flight paths", craft = "Professions", mount = "Mounted", sleep = "Sleeping bag", camp = "At a campfire", food = "Eating & drinking", town = "In town / inn", other = "Out and about" }
 local TIME_ORDER = { "combat", "dead", "flight", "craft", "mount", "sleep", "camp", "food", "town", "other" }
 -- your buff number i: name and spell ID (newer clients dropped UnitBuff for C_UnitAuras)
 local function BuffAt(i)
@@ -398,6 +399,7 @@ function aura.Scan()
         end
         aura.foodNames = foodNames
         aura.drinkName = (SpellName(430) or "drink"):lower()
+        aura.fedName = (SpellName(19705) or "well fed"):lower() -- Well Fed (from buff food), in the game's language
     end
     local st = {}
     -- buffs seen by name are remembered by spell ID (account-wide), so they're still known where the game
@@ -441,7 +443,7 @@ function aura.Scan()
             if n == "resting" then st.resting, st.restDur, st.restExp = true, dur, expires; canon = "resting" end
             if n == "frequent flier" or n == "frequent flyer" then st.flier = true end -- Legacy perk: flights 20% faster
             -- Well Fed (any buff food): only its end time is kept, so the eating bar can see it land or refresh
-            if n == "well fed" then
+            if n == "well fed" or n == aura.fedName then -- the game's own name too, for other languages
                 canon = "well fed"
                 if expires and not (issecretvalue and issecretvalue(expires)) and (not st.fedExp or expires > st.fedExp) then st.fedExp = expires end
                 st.fed = true
@@ -493,11 +495,12 @@ local function Activity()
     return "other"
 end
 local function GatherName(spellID)
-    if not gatherNames then
-        gatherNames = {}
+    -- built again until the game has every spell name loaded (at most every 30 s, so a missing one costs nothing)
+    if not (gatherNames and (gatherNames.all or GetTime() - gatherNames.at < 30)) then
+        gatherNames = { all = true, at = GetTime() }
         for _, id in ipairs(GATHER_SPELLS) do
             local n = SpellName(id)
-            if n then gatherNames[n] = n end
+            if n then gatherNames[n] = n else gatherNames.all = false end
         end
     end
     local n = spellID and SpellName(spellID)
@@ -605,6 +608,44 @@ local EXP_LABEL = { merchant = "Vendor purchases", trainer = "Training", taxi = 
 -- exact spends: the game function that costs gold is watched (hooksecurefunc never taints),
 -- and the next drop in gold is filed under it. amount = nil takes whatever is left.
 local spend = { tags = {} }
+
+-- XP per hour goal. "Auto" picks a good pace for your level: 4,000 + 750 per level (rounded to 500),
+-- so about 13k at 12, 27.5k at 31, 38k at 45 and 48.5k at 59. That's about 118 hours (5 days) /played from 1 to 60,
+-- a steady experienced pace (from Classic grinding rates per level band; Forever keeps the Classic XP curve).
+function spend.XpGoalFor(level)
+    return math.floor((4000 + 750 * level) / 500 + 0.5) * 500
+end
+-- the goal pace slider: the suggested pace times your pace (1 = suggested, 0.5 = relaxed, 1.5 = top levelers, up to 2 = power farming)
+function spend.XpGoalAt(level)
+    local pace = db and db.goals and db.goals.xpPace or 1
+    return math.floor(spend.XpGoalFor(level) * pace / 500 + 0.5) * 500
+end
+function spend.MyLevel()
+    local lvl = UnitLevel("player")
+    if (issecretvalue and issecretvalue(lvl)) or type(lvl) ~= "number" or lvl < 1 then return nil end
+    return math.max(lvl, spend.newLvl or 0) -- right after a level-up the game can still say the old level
+end
+function spend.XpGoal()
+    if not (db and db.goals) then return 0 end
+    if not db.goals.xpAuto then return db.goals.xp or 0 end
+    local lvl = spend.MyLevel()
+    if not lvl or lvl >= MaxLevel() then return 0 end -- no XP to earn at max level
+    return spend.XpGoalAt(lvl)
+end
+-- played hours from 1 to max level at a pace (1 = suggested: about 118)
+function spend.HoursToMax(pace)
+    local h = 0
+    for l = 1, MaxLevel() - 1 do h = h + (spend.LEVEL_XP[l] or 0) / spend.XpGoalFor(l) end
+    return h / (pace or 1)
+end
+-- PLAYER_LEVEL_UP: the goal follows your level by itself; an open settings window shows the new number now (no chat line:
+-- the goal is on for everyone by default, so a line every level would be noise)
+function spend.XpGoalLevelUp(newLvl)
+    if (issecretvalue and issecretvalue(newLvl)) or type(newLvl) ~= "number" then return end
+    spend.newLvl = newLvl
+    if not (db and db.goals and db.goals.xpAuto) or newLvl >= MaxLevel() then return end
+    if spend.xpSlider and spend.xpSlider:IsVisible() then pcall(spend.xpSlider.Refresh) end -- settings open: new number now
+end
 function spend.Tag(label, amount, onTake)
     spend.tags[#spend.tags + 1] = { label = label, amount = amount, untilT = GetTime() + 5, onTake = onTake }
 end
@@ -738,6 +779,13 @@ function spend.Install()
     spend.Hook("TakeTaxiNode", function(index) spend.FlightTaken(index) end)
     spend.Hook("DoTradeSkill", function(index) spend.CraftStart(GetTradeSkillInfo and (GetTradeSkillInfo(index)), "trade", index) end)
     spend.Hook("DoCraft", function(index) spend.CraftStart(GetCraftInfo and (GetCraftInfo(index)), "craft", index) end)
+    -- the WoW Forever client crafts through C_TradeSkillUI (Create / Create All, enchanting an item)
+    local function Recipe(recipeID)
+        local ok, err = pcall(function() spend.CraftStart(recipeID and SpellName(recipeID), "recipe", recipeID) end)
+        if not ok then spend.Oops("crafting", err) end
+    end
+    spend.HookIn(C_TradeSkillUI, "CraftRecipe", Recipe)
+    spend.HookIn(C_TradeSkillUI, "CraftEnchant", Recipe)
     spend.Hook("ClickAuctionSellItemButton", function()
         local name = GetAuctionSellItemInfo and GetAuctionSellItemInfo()
         if name then ah.sellName = name end
@@ -806,26 +854,59 @@ local function SetMoneyContext(ctx, open)
     end
 end
 
--- time to max level: XP left (the rest of this level plus every level after it) at your recent XP per hour
+-- XP from level i to i + 1 (Classic curve, which Forever keeps: 4,084,700 XP from 1 to 60)
 spend.LEVEL_XP = { 400, 900, 1400, 2100, 2800, 3600, 4500, 5400, 6500, 7600, 8800, 10100, 11400, 12900, 14400, 16000,
     17700, 19400, 21300, 23200, 25200, 27300, 29400, 31700, 34000, 36400, 38900, 41400, 44300, 47400, 50800, 54500, 58600,
     62800, 67100, 71600, 76100, 80800, 85700, 90700, 95800, 101000, 106300, 111800, 117500, 123200, 129100, 135100, 141200,
     147500, 153900, 160400, 167100, 173900, 180800, 187900, 195000, 202300, 209800 } -- XP from level i to i + 1
-function spend.ToMax()
-    local lvl, max = UnitLevel("player"), MaxLevel()
-    if lvl >= max then return nil end
-    local left = UnitXPMax("player") - UnitXP("player")
-    for l = lvl + 1, max - 1 do left = left + (spend.LEVEL_XP[l] or 0) end
-    -- rate: the last 7 days you played (at least 10 minutes), else this session
-    local xp, t, src = 0, 0, "last 7 days"
+-- Time to max level, shared by the XP and Time tooltips. XP left = the rest of this level plus every level after
+-- it (spend.LEVEL_XP, scaled if the game's number for your level differs). The suggested pace (spend.XpGoalFor)
+-- rises with level; your speed = your XP vs the suggested pace at the levels you earned it, from the last 7 days
+-- (2 hours or more), else lifetime or all saved days. Your time = the suggested time at your speed.
+-- Returns nil at max level or when hidden; else left, suggested secs, and (after an hour of play) your secs,
+-- your XP per hour, your speed (1 = the suggested pace) and where the pace came from.
+-- With xpIn/secIn/srcIn (and minSec) it uses that pace instead (this session, lifetime).
+function spend.ToMax(xpIn, secIn, srcIn, minSec)
+    local lvl, cur, max, top = UnitLevel("player"), UnitXP("player"), UnitXPMax("player"), MaxLevel()
+    local S = issecretvalue
+    if S and (S(lvl) or S(cur) or S(max)) then return end
+    if type(lvl) ~= "number" or lvl >= top or type(max) ~= "number" or max <= 0 then return end
+    local T = spend.LEVEL_XP
+    local scale = T[lvl] and max / T[lvl] or 1
+    local function Need(l) return (T[l] or T[#T]) * scale end
+    local Bench = spend.XpGoalFor
+    cur = cur or 0
+    local left, benchLeft = max - cur, (max - cur) / Bench(lvl)
+    for l = lvl + 1, top - 1 do left, benchLeft = left + Need(l), benchLeft + Need(l) / Bench(l) end
+    local xp, sec, src = 0, 0, "last 7 days"
+    if xpIn then xp, sec, src = xpIn, secIn or 0, srcIn else
     for i = 0, 6 do
-        local d = db.days[date("%Y-%m-%d", time() - i * 86400)]
-        if d then xp, t = xp + (d.xp or 0), t + (d.elapsed or 0) end
+        local d = db.days and db.days[date("%Y-%m-%d", time() - i * 86400)]
+        if d then xp, sec = xp + (d.xp or 0), sec + (d.elapsed or 0) end
     end
-    if t < 600 then xp, t, src = db.session.xp, db.session.elapsed, "this session" end
-    if t < 600 or xp <= 0 then return left end
-    local rate = xp / t * 3600
-    return left, rate, left / rate * 3600, src
+    if sec < 7200 then
+        xp, sec, src = 0, 0, "all saved days"
+        local acct = SimpleSessionTrackerAccountDB
+        if acct and acct.lifetime == true and db.life and (db.life.elapsed or 0) > 0 then
+            xp, sec, src = db.life.xp or 0, db.life.elapsed, "lifetime"
+        else
+            for _, d in pairs(db.days or {}) do xp, sec = xp + (d.xp or 0), sec + (d.elapsed or 0) end
+        end
+    end
+    end
+    if sec < (minSec or 3600) or xp <= 0 then return left, benchLeft * 3600 end
+    -- the suggested time for the XP you earned, counted back from now through the levels you earned it at
+    local benchPast, rest, l = 0, xp, lvl
+    local take = math.min(rest, cur)
+    benchPast, rest = take / Bench(lvl), rest - take
+    while rest > 0 and l > 1 do
+        l = l - 1
+        take = math.min(rest, Need(l))
+        benchPast, rest = benchPast + take / Bench(l), rest - take
+    end
+    if rest > 0 then benchPast = benchPast + rest / Bench(1) end
+    local speed = math.max(benchPast / sec * 3600, 0.01)
+    return left, benchLeft * 3600, benchLeft / speed * 3600, xp / sec * 3600, speed, src
 end
 
 -- stats by zone: once a second, whatever the session gained goes to the zone you're in
@@ -872,9 +953,16 @@ end
 spend.craft = {}
 function spend.CraftOpen(kind)
     local c = spend.craft
-    if kind == "trade" then c.prof = GetTradeSkillLine and GetTradeSkillLine() or nil
+    if kind == "trade" then
+        -- the WoW Forever client uses the modern profession window (C_TradeSkillUI); older clients GetTradeSkillLine
+        local ui = C_TradeSkillUI
+        local ok, info = pcall(function() return ui and ui.GetBaseProfessionInfo and ui.GetBaseProfessionInfo() end)
+        local n = ok and info and (info.parentProfessionName or info.professionName)
+        if issecretvalue and issecretvalue(n) then n = nil end
+        c.prof = (n ~= "" and n) or (GetTradeSkillLine and GetTradeSkillLine()) or nil
     elseif kind == "craft" then c.prof = (GetCraftDisplaySkillLine and GetCraftDisplaySkillLine()) or (GetCraftName and GetCraftName()) or nil
-    else c.prof, c.want = nil, nil end
+    else c.closedAt = GetTime() end -- window closed: the recipe is kept while a Create All still runs (see CraftAct)
+    if kind then c.closedAt = nil end
     if c.prof == "UNKNOWN" or c.prof == "" then c.prof = nil end
 end
 -- What an item is worth, in copper each: the auction price from TSM or Auctionator (both optional; the
@@ -907,12 +995,29 @@ end
 function spend.CraftStart(name, kind, index)
     if not name then return end
     local c = spend.craft
-    c.want, c.last, c.recipe = name, GetTime(), nil
+    c.want, c.recipe = name, nil -- time starts when the craft cast is seen, so a Create with no mats adds nothing
+    c.wantProf = nil -- set below once the profession is known
     if not index then return end
     pcall(function()
         local r = { mats = {} }
         local num, matInfo, matLink
-        if kind == "trade" then
+        if kind == "recipe" then
+            -- modern profession window (WoW Forever): index is the recipe's spell ID
+            local had = c.prof; spend.CraftOpen("trade"); c.prof = c.prof or had -- every Create: switching professions without closing
+            local s = C_TradeSkillUI.GetRecipeSchematic(index, false)
+            for _, slot in ipairs(s and s.reagentSlotSchematics or {}) do
+                local id = slot.reagents and slot.reagents[1] and slot.reagents[1].itemID
+                if id and slot.quantityRequired and slot.required ~= false then
+                    r.mats[#r.mats + 1] = { link = "item:" .. id, n = slot.quantityRequired }
+                    if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+                end
+            end
+            if s and s.outputItemID then
+                r.out = "item:" .. s.outputItemID
+                if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(s.outputItemID) end
+            end
+            r.made = s and ((s.quantityMin or 1) + (s.quantityMax or s.quantityMin or 1)) / 2 or 1
+        elseif kind == "trade" then
             num, matInfo, matLink = GetTradeSkillNumReagents, GetTradeSkillReagentInfo, GetTradeSkillReagentItemLink
             r.out = GetTradeSkillItemLink and GetTradeSkillItemLink(index)
             local lo, hi = 1, 1
@@ -928,13 +1033,14 @@ function spend.CraftStart(name, kind, index)
         end
         c.recipe = r
     end)
+    c.wantProf = c.prof -- this recipe's profession, even if another profession window opens mid Create All
 end
 function spend.CraftDone(spellID)
     local c = spend.craft
     local name = spellID and SpellName(spellID)
-    if not (c.prof and c.want and name and name == c.want) then return end
+    local prof = c.wantProf or c.prof
+    if not (prof and c.want and name and name == c.want) then return end
     c.last = GetTime()
-    local prof = c.prof
     -- what this one craft cost in mats and what it made is worth (prices as of now)
     local cost, val, vend, ah = 0, 0, 0, false
     local r = c.recipe
@@ -950,7 +1056,9 @@ function spend.CraftDone(spellID)
             ah = ah or isAH
         end
     end
+    local skip = db.run and db.run.waiting and db.run -- a run waiting for its first kill: same as its time
     Each(function(t)
+        if t == skip then return end
         t.crafts = t.crafts or {}
         local e = t.crafts[prof]
         if not e then e = { t = 0, n = 0, items = {} }; t.crafts[prof] = e end
@@ -961,23 +1069,99 @@ function spend.CraftDone(spellID)
         if ah then e.ah = true end
     end)
 end
--- what you're doing now: crafting wins over everything but dead, flying and combat
+-- what you're doing now: crafting or gathering wins over everything but dead, flying and combat.
+-- Runs once a second. Gathering = casting Mining / Herb Gathering / Skinning, or fishing, plus a few
+-- seconds between casts (looting, recasting); walking between nodes stays "Out and about".
+spend.gath = {}
 function spend.CraftAct(act)
+    local g = spend.gath
     local c = spend.craft
-    if not (c.prof and c.want) or act == "dead" or act == "flight" or act == "combat" then return act end
+    -- window closed and no craft for a few seconds: forget the recipe, so a spell with the same name later
+    -- (Basic Campfire is a Cooking recipe and a spellbook spell) never counts as crafting
+    if c.closedAt and GetTime() - c.closedAt > 4 and GetTime() - (c.last or 0) > 4 then
+        local cast = (UnitCastingInfo and UnitCastingInfo("player")) or (CastingInfo and CastingInfo())
+        if not c.want or (issecretvalue and issecretvalue(cast)) or cast ~= c.want then c.want, c.wantProf, c.prof, c.closedAt = nil, nil, nil, nil end
+    end
+    if act == "dead" or act == "flight" or act == "combat" then g.on = nil; return act end
     local casting = (UnitCastingInfo and UnitCastingInfo("player")) or (CastingInfo and CastingInfo())
-    if casting or GetTime() - (c.last or 0) < 4 then return "craft" end
-    return act
+    if issecretvalue and issecretvalue(casting) then casting = nil end
+    if (c.wantProf or c.prof) and c.want and (casting == c.want or GetTime() - (c.last or 0) < 4) then g.on = nil; return "craft" end
+    local name = casting or (UnitChannelInfo and UnitChannelInfo("player")) or (ChannelInfo and ChannelInfo())
+    if issecretvalue and issecretvalue(name) then name = nil end
+    if name then
+        if not gatherNames then GatherName(GATHER_SPELLS[1]) end -- fills the list of gathering spell names
+        if gatherNames[name] then g.prof, g.last = name, GetTime() end
+    end
+    g.on = g.prof and GetTime() - (g.last or 0) < 5
+    return g.on and "craft" or act
 end
 function spend.CraftTick(dt, act)
-    local ses, prof = db.session, spend.craft.prof
-    if not (ses and not ses.paused and act == "craft" and prof) then return end
+    local ses = db.session
+    if not (ses and not ses.paused and act == "craft") then return end
+    local g = spend.gath
+    -- a dungeon run waiting for its first kill doesn't count time yet (same as the Time row), so skip it here too
+    local skip = db.run and db.run.waiting and db.run
+    if g.on then
+        Each(function(t)
+            if t == skip then return end
+            t.gtime = t.gtime or {} -- gathering time per spell name
+            t.gtime[g.prof] = (t.gtime[g.prof] or 0) + dt
+        end)
+        return
+    end
+    local prof = spend.craft.wantProf or spend.craft.prof
+    if not prof then return end
     Each(function(t)
+        if t == skip then return end
         t.crafts = t.crafts or {}
         local e = t.crafts[prof]
         if not e then e = { t = 0, n = 0, items = {} }; t.crafts[prof] = e end
         e.t = e.t + dt
     end)
+end
+-- Time row: a "Professions" section with all crafting and gathering time; click it to open one line per
+-- profession, longest first (names from spend.ProfLabel).
+-- Time saved before the split stays as "Other".
+-- display names in the game's language: the Herb Gathering spell shows as the Herbalism profession,
+-- Mining's crafting window as Smelting, Disenchant as Disenchanting (English) or the spell's own name
+function spend.ProfLabel(name, crafting)
+    local L = spend.profLabels
+    if not (L and (L.all or GetTime() - L.at < 30)) then -- tried again at most every 30 s until every name is known
+        L = { craft = {}, gather = {}, at = GetTime() }
+        local herb, mine, smelt, de = SpellName(2366), SpellName(2575), SpellName(2656), SpellName(13262)
+        local ui = C_TradeSkillUI
+        local ok, h = pcall(function() return ui and ui.GetTradeSkillDisplayName and ui.GetTradeSkillDisplayName(182) end)
+        if herb then L.gather[herb] = (ok and type(h) == "string" and h ~= "" and h) or (herb == "Herb Gathering" and "Herbalism") or herb end
+        if de == "Disenchant" then L.gather[de] = "Disenchanting" end
+        L.craft[mine or "Mining"] = smelt or "Smelting"
+        L.craft["Mining"] = smelt or "Smelting"
+        L.all = (herb and mine and smelt and de) and true or false
+        spend.profLabels = L
+    end
+    return (crafting and L.craft or L.gather)[name] or name
+end
+-- a gathering cast that just finished: counts even if it was too quick for the once-a-second check
+function spend.GatherSeen(spellID)
+    local n = GatherName(spellID)
+    if n then spend.gath.prof, spend.gath.last = n, GetTime() end
+end
+function spend.CraftTimeLines(s, total, list)
+    local open = db.lootOpen.craftTime
+    list[#list + 1] = { name = (open and "- " or "+ ") .. "|cff7fd6c8Professions|r", v = total, time = true, header = "craftTime" }
+    if not open then return end
+    local rows = {}
+    for prof, e in pairs(s.crafts or {}) do
+        if (e.t or 0) >= 1 then rows[#rows + 1] = { name = spend.ProfLabel(prof, true), t = e.t } end
+    end
+    for spell, t in pairs(s.gtime or {}) do
+        if t >= 1 then rows[#rows + 1] = { name = spend.ProfLabel(spell), t = t } end
+    end
+    table.sort(rows, function(a, b) return a.t > b.t end)
+    for _, r in ipairs(rows) do
+        list[#list + 1] = { name = "     " .. r.name, v = r.t, time = true, child = true }
+        total = total - r.t
+    end
+    if total >= 1 then list[#list + 1] = { name = "     Other", v = total, time = true, child = true } end
 end
 
 -- weekly summary: last week (Monday to Sunday) once, the first time you log in on a new week
@@ -1030,7 +1214,7 @@ function spend.Broker()
     local ldb = LibStub and LibStub("LibDataBroker-1.1", true)
     if not ldb or spend.ldb then return end
     spend.ldb = ldb:NewDataObject("SimpleSessionTracker", {
-        type = "data source", label = "Session", text = "-", icon = "Interface\AddOns\SimpleSessionTracker\icon",
+        type = "data source", label = "Session", text = "-", icon = "Interface/AddOns/SimpleSessionTracker/icon",
         OnClick = function(_, button)
             if button == "RightButton" then SlashCmdList.SIMPLESESSIONTRACKER("options")
             else SlashCmdList.SIMPLESESSIONTRACKER(db.hidden and "show" or "hide") end
@@ -1386,7 +1570,7 @@ function spend.ProfList(seg)
         local sign = open[key] and "- " or "+ "
         if d.gather then
             local g = d.gather
-            out[#out + 1] = { name = sign .. d.prof .. "  |cff999999x" .. g.n .. "|r", v = math.abs(d.v), header = key,
+            out[#out + 1] = { name = sign .. spend.ProfLabel(d.prof) .. "  |cff999999x" .. g.n .. "|r", v = math.abs(d.v), header = key,
                 vtext = Money(d.v, true) .. (g.ah and "  |cff999999AH|r" or "") }
             if open[key] then
                 local items = GatherItems(seg, d.prof)
@@ -1399,7 +1583,8 @@ function spend.ProfList(seg)
             end
         else
             local e = d.craft
-            local label = (seg.gather and seg.gather[d.prof]) and (d.prof .. " crafting") or d.prof
+            local label = spend.ProfLabel(d.prof, true) -- Mining's crafting window shows as Smelting
+            if label == d.prof and seg.gather and seg.gather[d.prof] then label = d.prof .. " crafting" end
             out[#out + 1] = { name = sign .. label .. "  |cff999999" .. Dur(e.t) .. ", " .. e.n .. " made|r", v = math.abs(d.v), header = key,
                 vtext = (e.val or e.cost) and SignedMoney(d.v, true) or "|cff999999" .. e.n .. " made|r" }
             if open[key] then
@@ -1443,8 +1628,8 @@ function spend.AfkTip(s)
     local afk = s.afk or 0
     if afk < 60 then return end
     local total = (s.elapsed or 0) + (s.afkOff or 0)
-    TipLine("AFK", Dur(afk) .. (total > 0 and string.format("  |cff999999(%d%% of logged-in time)|r", afk / total * 100) or ""))
-    if (s.afkOff or 0) >= 60 then TipLine("Logged in", Dur(total) .. "  |cff999999(time + AFK pauses)|r") end
+    TipLine("AFK", Dur(afk) .. (total > 0 and string.format("  |cff999999(%d%%)|r", afk / total * 100) or ""))
+    if (s.afkOff or 0) >= 60 then TipLine("Logged in  |cff999999(time + AFK)|r", Dur(total)) end
 end
 
 function spend.ProfTip(seg)
@@ -1545,13 +1730,50 @@ end
 -- rows that have no list to expand
 local NO_EXPAND = { quests = true, combat = true, pvp = true }
 
+-- Time row tooltip: a "Time to level 60" section (numbers from spend.ToMax)
+-- green when beating the goal, orange when under it (same colors as the main window's rate)
+function spend.GoalColor(value, goal)
+    return (value >= goal) and "|cff66ff66" or "|cffffaa44"
+end
+function spend.ToMaxTip()
+    local left, sugg, mine, rate, speed, src = spend.ToMax()
+    if not left then return end
+    local L = Dur
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine("Time to level " .. MaxLevel() .. "  |cff999999(played)|r", 1, 0.82, 0)
+    TipLine("At your pace" .. (mine and ("  |cff999999(" .. src .. ")|r") or ""), mine and ("~" .. L(mine)) or "|cff999999after an hour of play|r")
+    -- two more paces to compare: this session (after 10 minutes) and lifetime (or all saved days)
+    local ses = db.session
+    local _, _, sesT = spend.ToMax(ses and ses.xp or 0, ses and ses.elapsed or 0, "session", 600)
+    TipLine("  This session's pace", sesT and ("~" .. L(sesT)) or "|cff999999after 10 minutes with XP|r")
+    local acct, lx, ls, lsrc = SimpleSessionTrackerAccountDB, 0, 0, "Lifetime pace"
+    if acct and acct.lifetime == true and db.life and (db.life.elapsed or 0) > 0 then lx, ls = db.life.xp or 0, db.life.elapsed
+    else lsrc = "All saved days"; for _, d in pairs(db.days or {}) do lx, ls = lx + (d.xp or 0), ls + (d.elapsed or 0) end end
+    if src ~= "lifetime" and src ~= "all saved days" then -- the main line is already lifetime otherwise
+        local _, _, lifeT = spend.ToMax(lx, ls, "lifetime")
+        TipLine("  " .. lsrc, lifeT and ("~" .. L(lifeT)) or "|cff999999after an hour of play|r")
+    end
+    -- the goal: your pace slider (100% = suggested), a typed XP goal as a flat rate, or the suggested pace with no goal
+    local g, pace = db.goals, db.goals.xpPace or 1
+    if g.xpAuto then
+        TipLine("At goal pace  |cff999999(" .. (pace == 1 and "suggested" or (math.floor(pace * 100 + 0.5) .. "%")) .. ")|r", "~" .. L(sugg / pace))
+    elseif (g.xp or 0) > 0 then
+        TipLine("At your goal  |cff999999(" .. Comma(g.xp) .. "/hr)|r", "~" .. L(left / g.xp * 3600))
+    else
+        TipLine("At suggested pace", "~" .. L(sugg))
+    end
+    -- colored against your goal pace (the slider), or the suggested pace with no pace goal
+    if mine then TipLine("Your pace  |cff999999(% of suggested)|r", spend.GoalColor(speed, db.goals.xpAuto and db.goals.xpPace or 1) .. Comma(rate) .. "/hr  " .. string.format("%d%%", speed * 100) .. "|r") end
+    TipLine("XP left", Comma(left))
+end
+
 local function RowTip(r)
     Anchor(r)
     local k = r.key
     if k == "time" then
         if db.view == "session" then
             TipTitle("Time", "How long this session has run. It only counts while you're logged in and stops while paused. "
-                .. (db.resetOnLogin and "Starts over when you log in or press R." or "It keeps going until you press R."))
+                .. (db.resetOnLogin and "Starts over when you log in or click R." or "It keeps going until you click R."))
         elseif db.view == "run" then
             TipTitle("Time: " .. s.name, (s.waiting and "|cffffd100Waiting for the first kill: the timer starts then.|r " or "")
                 .. "Time spent inside this dungeon run, from the first kill. It's saved to the run history when you leave. If you leave dead, it stays open for 10 minutes for the corpse run.")
@@ -1574,11 +1796,13 @@ local function RowTip(r)
         end
         if s.fights > 0 then TipLine("In combat", string.format("%d%%  |cff999999(%d fights)|r", CombatPct(s), s.fights)) end
         spend.AfkTip(s)
+        if IsLive() then local ok, err = pcall(spend.ToMaxTip); if not ok then spend.Oops("tooltip", err) end end -- time to 60 (own character only)
         GameTooltip:AddLine("Double-click the title to shrink the window to one line.", 0.6, 0.6, 0.6, true)
     elseif k == "xp" then
         TipTitle("XP", "All XP gained: kills, quests, exploring and anything else.")
-        TipLine("Per hour", Comma(PerHour(s.xp)))
-        if db.goals.xp > 0 then TipLine("Goal", Comma(db.goals.xp) .. "/hr" .. string.format("  |cff999999%d%%|r", PerHour(s.xp) / db.goals.xp * 100)) end
+        local xg = spend.XpGoal()
+        TipLine("Per hour", (xg > 0 and spend.GoalColor(PerHour(s.xp), xg) or "") .. Comma(PerHour(s.xp)) .. (xg > 0 and "|r" or ""))
+        if xg > 0 then TipLine("Goal", Comma(xg) .. "/hr" .. (db.goals.xpAuto and ("  |cff999999" .. math.floor((db.goals.xpPace or 1) * 100 + 0.5) .. "% pace|r") or "") .. "  " .. spend.GoalColor(PerHour(s.xp), xg) .. string.format("%d%%", PerHour(s.xp) / xg * 100) .. "|r") end
         TipLine("From kills", Comma(s.killXP))
         TipLine("From quests", Comma(s.questXP or 0))
         TipLine("Exploring and other", Comma(math.max(0, s.xp - s.killXP - QuestXPInSources(s))))
@@ -1589,15 +1813,15 @@ local function RowTip(r)
             TipLine("To next level", Comma(need))
             local lt = db.lvlTime
             if lt and lt.level == UnitLevel("player") then
-                TipLine("Time on this level", Dur(lt.t) .. (lt.exact and "" or "  |cff999999(counted since install; /played makes it exact)|r"))
+                TipLine("Time on this level", (lt.exact and "" or "~") .. Dur(lt.t)) -- ~ = counted since install; /played makes it exact
             end
             local rate = PerHour(s.xp)
             if rate > 0 then TipLine("Time to level", "~" .. Dur(need / rate * 3600)) end
             if s.kills > 0 and s.killXP > 0 then TipLine("Kills to level", "~" .. Comma(math.ceil(need / (s.killXP / s.kills)))) end
-            local left, rate, secs, src = spend.ToMax()
+            local left, sugg, mine = spend.ToMax() -- same numbers as the Time row's "Time to level 60"
             if left then
                 TipLine("XP to " .. MaxLevel(), Comma(left))
-                if secs then TipLine("Time to " .. MaxLevel(), "~" .. Dur(secs) .. " played  |cff999999(" .. Short(rate) .. "/hr, " .. src .. ")|r") end
+                TipLine("Time to " .. MaxLevel() .. "  |cff999999(" .. (mine and "your pace" or "suggested") .. ", played)|r", "~" .. Dur(mine or sugg))
             end
             local rested = GetXPExhaustion and GetXPExhaustion()
             if issecretvalue and issecretvalue(rested) then rested = nil end
@@ -1620,7 +1844,7 @@ local function RowTip(r)
     elseif k == "value" then
         TipTitle("Loot (vendor)", "Gold you looted plus what your looted items sell for at a vendor, plus quest rewards (gold and items, shown on their own). Sales and mail aren't included (see Net gold). Auction prices aren't used here: turn on the Loot (auction) row for those.")
         TipLine("Per hour", Money(PerHour(s.coin + s.loot)))
-        if db.goals.gold > 0 then TipLine("Goal", db.goals.gold .. "g/hr" .. string.format("  |cff999999%d%%|r", PerHour(s.coin + s.loot) / (db.goals.gold * 10000) * 100)) end
+        if db.goals.gold > 0 then TipLine("Goal", db.goals.gold .. "g/hr  " .. spend.GoalColor(PerHour(s.coin + s.loot), db.goals.gold * 10000) .. string.format("%d%%", PerHour(s.coin + s.loot) / (db.goals.gold * 10000) * 100) .. "|r") end
         GameTooltip:AddLine(" ")
         local qGold, qLoot = s.src.coin[SRC_QUEST] or 0, s.src.loot[SRC_QUEST] or 0
         local qN = SumTbl(s.qItemN or {})
@@ -1676,7 +1900,7 @@ local function RowTip(r)
     end
     if not NO_EXPAND[k] then
         local open = k == "time" and "Click to see how the time was spent: combat, dead, flying, eating, in town." or "Click to see where it came from."
-        GameTooltip:AddLine(db.expanded == k and "Click to close the source list." or open, 0.6, 0.6, 0.6)
+        GameTooltip:AddLine(db.expanded == k and "Click to close the source list." or open, 0.6, 0.6, 0.6, true) -- wraps: never widens the tooltip
     end
     GameTooltip:Show()
 end
@@ -1728,7 +1952,11 @@ local function SubList()
                 local name = key == "combat" and ("In combat" .. ((s.fights or 0) > 0 and ("  |cff999999(" .. s.fights .. (s.fights == 1 and " fight)" or " fights)") .. "|r") or ""))
                     or key == "dead" and ("Dead" .. ((s.deaths or 0) > 0 and ("  |cff999999(" .. s.deaths .. (s.deaths == 1 and " death)" or " deaths)") .. "|r") or ""))
                     or TIME_LABEL[key]
-                list[#list + 1] = { name = name, v = v, time = true, tkey = key }
+                if key == "craft" then
+                    spend.CraftTimeLines(s, v, list) -- a "Professions" section: click it for each profession
+                else
+                    list[#list + 1] = { name = name, v = v, time = true }
+                end
             end
         end
         return list
@@ -1879,7 +2107,7 @@ Render = function()
             local eta = TimeToLevel()
             local v = {
                 time  = Clock(s.elapsed) .. mark,
-                xp    = Comma(s.xp) .. GoalRate(Short(PerHour(s.xp)), PerHour(s.xp), db.goals.xp) .. (eta and ("  |cff999999lvl " .. Dur(eta) .. "|r") or ""),
+                xp    = Comma(s.xp) .. GoalRate(Short(PerHour(s.xp)), PerHour(s.xp), spend.XpGoal()) .. (eta and ("  |cff999999lvl " .. Dur(eta) .. "|r") or ""),
                 value = Money(total) .. GoalRate(Money(PerHour(total), true), PerHour(total), db.goals.gold * 10000),
                 lootah = function()
                     local t = s.coin + (s.lootAH or s.loot)
@@ -3593,7 +3821,7 @@ function G.ShowHover(f, i)
     if d.main.ok[i] then TipLine("Graph: " .. d.label, METRICS.Fmt(m, d.main.v[i])) end
     if d.cmp and d.cmp.ok[i] then TipLine(d.cmpLabel, METRICS.Fmt(d.cm, d.cmp.v[i])) end
     if not d.session and (db.graph.group or "day") == "day" and (db.graph.char or "me") == "me" and db.days[d.keys[i][1]] then
-        GameTooltip:AddLine("Click to show this day in the main window.", 0.6, 0.6, 0.6)
+        GameTooltip:AddLine("Click to show this day in the main window.", 0.6, 0.6, 0.6, true)
     end
     GameTooltip:Show()
 end
@@ -3749,7 +3977,7 @@ function G.Draw(f)
         Take(d.main)
     end
     if d.cmpPrev then Take(d.cmp) end
-    local goal = gr.avg and d.rate and ((m.key == "xp" and db.goals.xp > 0 and db.goals.xp) or (m.key == "gold" and db.goals.gold > 0 and db.goals.gold * 10000))
+    local goal = gr.avg and d.rate and ((m.key == "xp" and spend.XpGoal() > 0 and spend.XpGoal()) or (m.key == "gold" and db.goals.gold > 0 and db.goals.gold * 10000))
     if goal then hi = math.max(hi, goal) end
     local noData = hi == 0 and lo == 0
     local step
@@ -3889,7 +4117,8 @@ function G.Draw(f)
         end
         if cnt > 1 and not d.session then G.HLine(f, Y(tot / cnt), { 0.8, 0.8, 0.8 }, "avg " .. METRICS.Fmt(m, tot / cnt)) end
     end
-    if goal then G.HLine(f, Y(goal), { 0.4, 0.9, 0.4 }, "goal " .. METRICS.Fmt(m, goal)) end
+    -- the XP goal is the one for your level now (days do not keep their level), so the label says so
+    if goal then G.HLine(f, Y(goal), { 0.4, 0.9, 0.4 }, (m.key == "xp" and db.goals.xpAuto and spend.MyLevel() and ("goal at lvl " .. spend.MyLevel() .. " ") or "goal ") .. METRICS.Fmt(m, goal)) end
 end
 
 -- redraws at most every 5 seconds on its own; force = right away (after a click)
@@ -4024,13 +4253,22 @@ local function Slider(parent, label, y, minV, maxV, step, get, set, fmt, x)
     track:SetColorTexture(0.25, 0.25, 0.28, 1)
     sl:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
     sl:EnableMouse(true)
-    local function Label(v) t:SetText(label .. ":  |cffffffff" .. string.format(fmt, v) .. "|r") end
-    sl:SetScript("OnShow", function(self) self:SetValue(get()); Label(get()) end)
-    sl:SetScript("OnValueChanged", function(_, v)
+    local function Label(v) t:SetText(label .. ":  |cffffffff" .. (type(fmt) == "function" and fmt(v) or string.format(fmt, v)) .. "|r") end
+    -- shown or refreshed: the thumb moves to the saved value without saving anything
+    function sl.Refresh() sl.quiet = true; sl:SetValue(get()); sl.quiet = nil; Label(get()) end
+    sl:SetScript("OnShow", sl.Refresh)
+    local function Changed(self, v)
         v = math.floor(v / step + 0.5) * step
-        set(v); Label(v)
+        local snapped = set(v) -- a setter can snap the value (e.g. to a marked default)
+        if snapped and snapped ~= v then self:SetValue(snapped); return end
+        Label(v)
+    end
+    sl:SetScript("OnValueChanged", function(self, v)
+        if self.quiet then return end
+        local ok, err = pcall(Changed, self, v) -- quiet errors: a setting that fails never pops up
+        if not ok then spend.Oops("settings", err) end
     end)
-    return sl
+    return sl, t
 end
 
 local function BuildOptions()
@@ -4081,7 +4319,13 @@ local function BuildOptions()
         local e = CreateFrame("EditBox", nil, o, "InputBoxTemplate")
         e:SetSize(70, 20); e:SetPoint("TOPLEFT", x + 160, y)
         e:SetAutoFocus(false); e:SetNumeric(true); e:SetMaxLetters(7)
-        local function Save(self) set(tonumber(self:GetText()) or 0); self:SetText(get() > 0 and tostring(get()) or ""); Render() end
+        local function Save(self)
+            -- nothing typed since you clicked in: change nothing (the box may have been refreshed meanwhile)
+            if self.before ~= nil and self:GetText() == self.before then self:SetText(get() > 0 and tostring(get()) or ""); return end
+            self.before = nil
+            set(tonumber(self:GetText()) or 0); self:SetText(get() > 0 and tostring(get()) or ""); Render()
+        end
+        e:SetScript("OnEditFocusGained", function(self) self.before = self:GetText() end)
         e:SetScript("OnShow", function(self) self:SetText(get() > 0 and tostring(get()) or "") end)
         e:SetScript("OnEnterPressed", function(self) Save(self); self:ClearFocus() end)
         e:SetScript("OnEditFocusLost", Save)
@@ -4089,6 +4333,7 @@ local function BuildOptions()
         e:SetScript("OnEnter", function(self) GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); TipTitle(label, tip); GameTooltip:Show() end)
         e:SetScript("OnLeave", function() GameTooltip:Hide() end)
         y = y - 26
+        return e
     end
     local ROW_TIPS = {
         time = "Session time. Hover it for start time and combat time.",
@@ -4241,11 +4486,79 @@ local function BuildOptions()
     PvPOpt("Battlegrounds won / lost", "wl", "Shown as wins-losses, e.g. 3-1.")
     PvPOpt("Rank", "rank", "Your current PvP rank. Hover the row for progress to the next one.")
     y = y - 6
-    Section("Goals  |cff888888(0 = off)|r")
-    NumberBox("Gold per hour (g)", function() return db.goals.gold end, function(v) db.goals.gold = v end,
-        "The loot rows' per-hour rate turns green when you beat it, orange when you're under it.")
-    NumberBox("XP per hour", function() return db.goals.xp end, function(v) db.goals.xp = v end,
-        "The XP row's per-hour rate turns green when you beat it, orange when you're under it.")
+    Section("Goals")
+    NumberBox("Gold per hour goal (g)", function() return db.goals.gold end, function(v) db.goals.gold = v end,
+        "The loot rows' per-hour rate turns green when you beat it, orange when you're under it. Empty or 0 = off.")
+    -- XP goal: a pace slider. Far left = off; then relaxed to top levelers around the suggested pace (100%,
+    -- marked, and the slider snaps to it). The goal follows your level. A number set with /sst goal xp shows as Custom.
+    local function PaceName(p)
+        return p <= 55 and "Relaxed" or p <= 80 and "Casual" or p < 100 and "Steady" or p == 100 and "Suggested"
+            or p <= 125 and "Fast" or p <= 150 and "Top levelers" or "|cffff5555Power farming|r"
+    end
+    local xpSl
+    local xpInfo = o:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    xpSl = Slider(o, "XP per hour goal", y, 30, 200, 5, function()
+        if db.goals.xpAuto then return math.floor((db.goals.xpPace or 1) * 100 + 0.5) end
+        local xp, lvl = db.goals.xp or 0, spend.MyLevel()
+        if xp <= 0 then return 30 end
+        return lvl and math.max(35, math.min(200, math.floor(xp / spend.XpGoalFor(lvl) * 20 + 0.5) * 5)) or 100 -- custom: about there
+    end, function(v)
+        if v < 35 then db.goals.xpAuto = false; db.goals.xp = 0; Render(); return end
+        if math.abs(v - 100) <= 5 then v = 100 end -- a slight snap onto the suggested pace (the thumb moves there on release)
+        db.goals.xpAuto, db.goals.xpPace = true, v / 100
+        Render()
+    end, function(v)
+        if not db.goals.xpAuto and (db.goals.xp or 0) > 0 then
+            xpInfo:SetText("|cff999999Set with /sst goal xp: drag to use a pace instead|r")
+            return "Custom " .. Comma(db.goals.xp) .. "/hr"
+        end
+        if v < 35 or not db.goals.xpAuto then xpInfo:SetText("|cff999999Drag right to set a goal that rises as you level|r"); return "Off" end
+        if math.abs(v - 100) <= 5 then v = 100 end -- snapped: show what is saved
+        local now = spend.XpGoal()
+        -- three short lines, so they fit the settings column
+        xpInfo:SetText("|cff999999" .. (now > 0 and ("Goal at level " .. (spend.MyLevel() or "?") .. ": " .. Comma(now) .. " XP/hr\n") or "")
+            .. "About " .. math.floor(spend.HoursToMax(v / 100) + 0.5) .. " h played from 1 to " .. MaxLevel() .. "|r"
+            .. ((now > 0 and s) and ("\n|cff999999Your rate:|r " .. (PerHour(s.xp) >= now and "|cff66ff66" or "|cffffaa44")
+                .. Comma(math.floor(PerHour(s.xp))) .. " XP/hr|r |cff999999(" .. (PerHour(s.xp) >= now and "beating it" or "under") .. ")|r") or ""))
+        return v .. "%  " .. PaceName(v)
+    end, x)
+    xpInfo:SetPoint("TOPLEFT", x + 4, y - 50)
+    xpInfo:SetWidth(230); xpInfo:SetJustifyH("LEFT") -- wraps inside the column instead of running past the window
+    -- the suggested pace, marked on the track; the two ends named under it
+    local tick = xpSl:CreateTexture(nil, "ARTWORK")
+    tick:SetColorTexture(1, 0.82, 0, 0.9); tick:SetSize(2, 12)
+    -- the thumb (32 px) travels from half its width in to half its width short of the end, so the mark does too
+    local function At(p) return 16 + (p - 30) / (200 - 30) * (xpSl:GetWidth() - 32) end
+    tick:SetPoint("CENTER", xpSl, "LEFT", At(100), 0)
+    -- past 150% (top levelers): a red stretch for power farming (AoE farms, boosts)
+    local red = xpSl:CreateTexture(nil, "BORDER")
+    red:SetColorTexture(0.85, 0.2, 0.2, 0.8); red:SetHeight(6)
+    red:SetPoint("LEFT", xpSl, "LEFT", At(150), 0); red:SetPoint("RIGHT", xpSl, "RIGHT", 0, 0)
+    local function End(text, point)
+        local fs = o:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        fs:SetPoint(point, xpSl, point == "TOPLEFT" and "BOTTOMLEFT" or "BOTTOMRIGHT", 0, -1); fs:SetText(text)
+    end
+    End("Off", "TOPLEFT"); End("|cffff5555Power farming|r", "TOPRIGHT")
+    local function XpTip(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        TipTitle("XP per hour goal", "Your XP rate turns green when you beat it, orange when you're under it. The goal rises as you level. "
+            .. "100% (the gold mark) is the suggested pace, a steady experienced leveler: about 13,000 XP/hr at level 12, 38,000 at 45 and 48,500 at 59, "
+            .. "about 118 hours played from 1 to 60. Relaxed is about half that; top levelers are about 1.5 times it. The red end (up to 2 times) is power farming: AoE farms and boosts. Far left turns it off.")
+        GameTooltip:Show()
+    end
+    xpSl:SetScript("OnEnter", function(self) local ok, err = pcall(XpTip, self); if not ok then spend.Oops("settings", err) end end)
+    xpSl:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    spend.xpSlider = xpSl -- refreshed on level-up and by /sst goal
+    -- let go near 100%: the thumb lands on the snap. While settings stay open, "Your rate" updates every 2 s (not mid-drag)
+    local since = 0
+    xpSl:HookScript("OnMouseUp", function() local ok, err = pcall(xpSl.Refresh); if not ok then spend.Oops("settings", err) end end)
+    xpSl:HookScript("OnUpdate", function(_, dt)
+        since = since + dt
+        if since < 2 or IsMouseButtonDown("LeftButton") then return end
+        since = 0
+        local ok, err = pcall(xpSl.Refresh); if not ok then spend.Oops("settings", err) end
+    end)
+    y = y - 100 -- slider, its ends, and up to three info lines
     y = y - 6
     Section("Other windows")
     Box("Show sources window", function() return db.sources.show end, function(v) SetSourcesShown(v) end,
@@ -4891,6 +5204,10 @@ function spend.MealCheck()
             m[k .. "T"] = nil
         elseif not p or (exp and p.exp and math.abs(exp - p.exp) > 1)
             or (not p.exp and (spend.mealCast[k] or 0) > p.start + 1) then -- no end time: a new cast of this kind (ate or drank again)
+            -- ate or drank again (this kind is still on, or already ended earlier in this meal): the bar drops the old
+            -- meal and spans only the buffs on now (from the earliest of them, so a drink still going keeps its start)
+            if p or m["had" .. k] then m.fresh = true; m.hadeat, m.haddrink = nil, nil end
+            m["had" .. k] = true
             p = { start = now }
             if dur and dur > 0 and exp and exp > now then p.start, p.len, p.exp = exp - dur, dur, exp end
             m[k .. "T"] = p
@@ -4913,10 +5230,14 @@ function spend.MealCheck()
             if p.exp and (not e or p.exp > e) then e = p.exp end
         end
     end
+    -- the bar never shrinks back: when the food ends and the drink goes on, it keeps the whole meal's span
+    if not m.fresh and m.start and m.start < s then s = m.start end
+    if not m.fresh and m.len and m.start and (not e or m.start + m.len > e) then e = m.start + m.len end
+    m.fresh = nil
     m.start = s
     m.len = e and e > s and (e - s) or nil
     -- the separate bar follows you whatever the main window shows (Today, Week, Lifetime) or if it's hidden
-    if db.foodTimer and db.flightBar and not (spend.mealBar and spend.mealBar:IsShown()) then spend.MealBar():Show() end
+    if db.foodTimer and db.flightBar and not spend.mealBarBroken and not (spend.mealBar and spend.mealBar:IsShown()) then spend.MealBar():Show() end
 end
 -- a timer setting switched on in the middle of a flight, sleep, campfire or meal: show its separate bar now,
 -- not only from the next one
@@ -4929,7 +5250,7 @@ function spend.BarsNow()
         b:Show()
     end
     if spend.CampCur() and not (spend.campBar and spend.campBar:IsShown()) then spend.CampBar():Show() end
-    if spend.meal and db.foodTimer and not (spend.mealBar and spend.mealBar:IsShown()) then spend.MealBar():Show() end
+    if spend.meal and db.foodTimer and not spend.mealBarBroken and not (spend.mealBar and spend.mealBar:IsShown()) then spend.MealBar():Show() end
 end
 -- health and mana as 0-1 (nil if unknown or not a mana user)
 function spend.MealPools()
@@ -4946,9 +5267,9 @@ spend.noLines = {}
 function spend.MealLines(anyView) -- anyView: for the separate bar, which shows whatever the window is on
     if not spend.meal then return spend.noLines end
     local now, c = GetTime(), spend.mealMemo
-    if c and c.at == now and c.any == (anyView or false) and c.on == db.foodTimer then return c.lines end
+    if c and c.at == now and c.any == (anyView or false) and c.on == db.foodTimer and c.view == db.view then return c.lines end
     local lines = spend.MealLinesCalc(anyView)
-    spend.mealMemo = { at = now, any = anyView or false, on = db.foodTimer, lines = lines }
+    spend.mealMemo = { at = now, any = anyView or false, on = db.foodTimer, view = db.view, lines = lines }
     return lines
 end
 function spend.MealLinesCalc(anyView)
@@ -5083,7 +5404,7 @@ function spend.MealBar()
         if self.acc < 0.2 then return end
         self.acc = 0
         local ok, err = pcall(Paint, self)
-        if not ok then self:Hide(); spend.Oops("eating bar", err) end -- hidden, so a bad redraw can't repeat 5 times a second
+        if not ok then self:Hide(); spend.mealBarBroken = true; spend.Oops("eating bar", err) end -- stays hidden until /reload, so a bad redraw never retries
     end)
     -- painted the moment it appears, so it never flashes empty first
     b:SetScript("OnShow", function(self)
@@ -5135,8 +5456,15 @@ ev:SetScript("OnUpdate", function(_, dt)
     if ses and spend.isAfk then spend.AddAfk(ses, dt) end
     acc = acc + dt
     if acc >= 1 then
-        acc = 0
-        activity = spend.CraftAct(Activity())
+        -- the second just gone goes to its profession under the same activity the Time row counted it as,
+        -- so the Professions lines add up to the Professions total
+        local sec = acc
+        acc = 0 -- reset first, and wrapped: an error in CraftTick must not stop the once-a-second work
+        local ok, err = pcall(spend.CraftTick, sec, activity)
+        if not ok then spend.Oops("professions time", err) end
+        activity = Activity()
+        ok, err = pcall(spend.CraftAct, activity)
+        if ok then activity = err else spend.Oops("professions time", err) end -- on an error: the plain activity
         local run = db.run
         if run and run.outsideSince and time() - run.outsideSince > RUN_GRACE then FinishRun() end
         if ses and not ses.paused then spend.Sample(ses) end -- one timeline point a minute for the session graph
@@ -5146,7 +5474,6 @@ ev:SetScript("OnUpdate", function(_, dt)
         spend.CampTick()
         spend.KillCheck()
         spend.ZoneTick(1)
-        spend.CraftTick(1, activity)
         spend.BrokerText()
         syncAcc = syncAcc + 1
         if bgKB and syncAcc % 15 == 0 and RequestBattlefieldScoreData then RequestBattlefieldScoreData() end
@@ -5269,6 +5596,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
         db = SimpleSessionTrackerDB
         -- the campfire bar used to share the sleeping bag setting: keep it off for anyone who had that off
         if db.fireTimer == nil and db.campTimer == false then db.fireTimer = false end
+        -- the XP goal starts at the suggested pace; anyone who already typed their own XP goal keeps it
+        if db.goals and db.goals.xpAuto == nil and (db.goals.xp or 0) > 0 then db.goals.xpAuto = false end
         ApplyDefaults(db, DEFAULTS)
         if (db.defaultsVersion or 0) < 4 then -- Coin / Loot / Total became one Loot value row
             if db.rows and (db.rows.coin or db.rows.loot or db.rows.total) then db.rows.value = true end
@@ -5396,10 +5725,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
         local unit, _, spellID = ...
         if unit == "player" then
-            NoteGatherCast(spellID); spend.CraftDone(spellID)
+            NoteGatherCast(spellID); spend.GatherSeen(spellID); spend.CraftDone(spellID)
             pcall(spend.MealCastSeen, spellID) -- eating or drinking again: restarts that timer even with no end time
         end
-    elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_UPDATE" then
+    elseif event == "TRADE_SKILL_SHOW" then
         spend.CraftOpen("trade")
     elseif event == "CRAFT_SHOW" then
         spend.CraftOpen("craft")
@@ -5512,6 +5841,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         end
     elseif event == "PLAYER_LEVEL_UP" then
         Each(function(t) t.levels = (t.levels or 0) + 1 end)
+        spend.XpGoalLevelUp(...) -- kept out of this handler: it is at Lua's 60-upvalue limit
     elseif event == "TIME_PLAYED_MSG" then
         local _, atLevel = ...
         if tonumber(atLevel) then db.lvlTime = { level = UnitLevel("player"), t = tonumber(atLevel), exact = true } end
@@ -5582,14 +5912,25 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "days" or cmd == "daily" or cmd == "graph" then
         SetGraphShown(not db.graph.show)
     elseif cmd == "goal" then
-        local what, amount = arg:match("^(%a+)%s*(%d*)")
-        amount = tonumber(amount) or 0
+        local what, amount = arg:match("^(%a+)%s*(%S*)")
+        local pct = amount and tonumber(amount:match("^(%d+)%%$") or "") -- 120% = the goal pace slider
+        if pct and what == "xp" then -- under 35% is off, same as the slider's far left
+            if pct < 35 then amount = "0" else local p = math.min(200, math.floor(pct / 5 + 0.5) * 5); if math.abs(p - 100) <= 5 then p = 100 end; db.goals.xpPace = p / 100; amount = "auto" end -- slider steps and its snap
+        end
+        local auto = amount == "auto"
+        local k = amount and amount:match("^(%d+%.?%d*)k$") -- 60k = 60,000
+        amount = k and math.floor(tonumber(k) * 1000) or tonumber(amount)
+        if amount and (amount ~= amount or amount >= 1e9) then amount = nil end -- "nan", "inf" and silly sizes: not a number
+        if not (auto or amount or what == "off") or (auto and what ~= "xp") then what = nil end -- not a number: show the usage line, change nothing
+        amount = amount and math.max(0, math.floor(amount)) or 0
         if what == "gold" then db.goals.gold = amount
-        elseif what == "xp" then db.goals.xp = amount
-        elseif what == "off" then db.goals.gold, db.goals.xp = 0, 0
-        else print(TAG .. "/sst goal gold 10  (10g per hour)  |  /sst goal xp 60000  |  /sst goal off") end
+        elseif what == "xp" then db.goals.xpAuto = auto; if not auto then db.goals.xp = amount end
+        elseif what == "off" then db.goals.gold, db.goals.xp, db.goals.xpAuto = 0, 0, false
+        else print(TAG .. "/sst goal gold 10  (10g per hour)  |  /sst goal xp 60000  |  /sst goal xp auto  (a goal that rises as you level, at your last pace)  |  /sst goal xp 120%  (its pace)  |  /sst goal off") end
+        if spend.xpSlider and spend.xpSlider:IsVisible() then pcall(spend.xpSlider.Refresh) end -- settings open: show it now
+        local xg = spend.XpGoal()
         print(TAG .. "goals: " .. (db.goals.gold > 0 and (db.goals.gold .. "g/hr") or "no gold goal") .. ", "
-            .. (db.goals.xp > 0 and (Comma(db.goals.xp) .. " XP/hr") or "no XP goal"))
+            .. (xg > 0 and (Comma(xg) .. " XP/hr" .. (db.goals.xpAuto and (" (" .. math.floor((db.goals.xpPace or 1) * 100 + 0.5) .. "% pace, rises as you level)") or "")) or (db.goals.xpAuto and "XP goal by pace (none at max level)" or "no XP goal")))
     elseif cmd == "report" then
         Report(arg)
     elseif cmd == "minimap" then
