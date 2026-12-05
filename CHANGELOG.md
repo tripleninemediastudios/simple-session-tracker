@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.5
 
 - Fewer errors when the game hides values from addons: your status (dead, combat, taxi, mounted, resting), the zone name, XP, rested XP and money are now checked before use, like the AFK fix in 1.5.2.
 - Safety net: if something unexpected still fails, the addon skips that one step and keeps running instead of repeating the same error. It notes it once in chat and saves it for a bug report.
