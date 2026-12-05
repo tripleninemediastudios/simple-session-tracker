@@ -1680,7 +1680,8 @@ local NO_EXPAND = { quests = true, combat = true, pvp = true }
 
 -- Time row tooltip: played time left to max level at your own pace. XP needed per level is the Classic table
 -- (Forever keeps the Classic curve); if the game's number for your current level differs, it's scaled to match.
--- Pace = this character's lifetime XP per hour if lifetime totals are on, else all its saved days.
+-- Pace = this character's lifetime (or all saved days), compared with the steady pace for the levels it was earned
+-- at; the time left uses the steady pace per level (rising with level) at that same speed.
 spend.XP_LEVEL = { 400, 900, 1400, 2100, 2800, 3600, 4500, 5400, 6500, 7600, 8800, 10100, 11400, 12900, 14400,
     16000, 17700, 19400, 21300, 23200, 25300, 27400, 29600, 31900, 34300, 36800, 39400, 42100, 44900, 47800,
     50800, 53900, 57100, 60400, 63800, 67300, 70900, 74600, 78400, 82300, 86300, 90400, 94600, 98900, 103300,
@@ -1692,12 +1693,17 @@ function spend.ToMaxTip()
     if type(lvl) ~= "number" or lvl >= top or type(max) ~= "number" or max <= 0 then return end
     local T = spend.XP_LEVEL
     local scale = T[lvl] and max / T[lvl] or 1
-    local left = max - (cur or 0)
-    for l = lvl + 1, top - 1 do left = left + (T[l] or T[#T]) * scale end
+    local Need = function(l) return (T[l] or T[#T]) * scale end
+    local Bench = spend.XpGoalFor -- a steady XP per hour for each level: it rises as you level
+    cur = cur or 0
+    -- XP and time still to go at the steady pace, level by level
+    local left, benchLeft = max - cur, (max - cur) / Bench(lvl)
+    for l = lvl + 1, top - 1 do left, benchLeft = left + Need(l), benchLeft + Need(l) / Bench(l) end
+    -- your pace so far
     local xp, sec, src = 0, 0, "all your saved days"
     local acct = SimpleSessionTrackerAccountDB
     if acct and acct.lifetime == true and db.life and (db.life.elapsed or 0) > 0 then
-        xp, sec, src = db.life.xp or 0, db.life.elapsed, "your lifetime pace"
+        xp, sec, src = db.life.xp or 0, db.life.elapsed, "lifetime"
     else
         for _, d in pairs(db.days or {}) do xp, sec = xp + (d.xp or 0), sec + (d.elapsed or 0) end
     end
@@ -1706,11 +1712,22 @@ function spend.ToMaxTip()
         TipLine("To " .. top, Comma(left) .. " XP  |cff999999(time estimate after an hour of play)|r")
         return
     end
-    local rate = xp / sec * 3600
-    local t = left / rate * 3600
+    -- how fast you've been vs the steady pace at the levels where you earned that XP (counted back from now),
+    -- so the estimate speeds up for the higher levels the same way real XP per hour does
+    local benchPast, rest, l = 0, xp, lvl
+    local take = math.min(rest, cur)
+    benchPast, rest = take / Bench(lvl), rest - take
+    while rest > 0 and l > 1 do
+        l = l - 1
+        take = math.min(rest, Need(l))
+        benchPast, rest = benchPast + take / Bench(l), rest - take
+    end
+    if rest > 0 then benchPast = benchPast + rest / Bench(1) end
+    local speed = benchPast / sec * 3600 -- 1 = the steady pace; 0.8 = 80% of it
+    local t = benchLeft / math.max(speed, 0.01) * 3600
     local text = t >= 86400 and string.format("%dd %dh", math.floor(t / 86400), math.floor(t / 3600) % 24) or Dur(t)
     TipLine("To " .. top, "~" .. text .. " played  |cff999999(" .. Comma(left) .. " XP)|r")
-    TipLine("Pace", Comma(rate) .. " XP/hr  |cff999999(" .. src .. ")|r")
+    TipLine("Pace", Comma(xp / sec * 3600) .. " XP/hr  |cff999999(" .. src .. "; speeds up as you level)|r")
 end
 
 local function RowTip(r)
