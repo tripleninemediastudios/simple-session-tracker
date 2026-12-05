@@ -909,7 +909,7 @@ function spend.CraftOpen(kind)
         if issecretvalue and issecretvalue(n) then n = nil end
         c.prof = (n ~= "" and n) or (GetTradeSkillLine and GetTradeSkillLine()) or nil
     elseif kind == "craft" then c.prof = (GetCraftDisplaySkillLine and GetCraftDisplaySkillLine()) or (GetCraftName and GetCraftName()) or nil
-    else c.prof, c.want = nil, nil end
+    else c.open = false end -- window closed: keep the recipe, so a Create All still running keeps counting (matched by name)
     if c.prof == "UNKNOWN" or c.prof == "" then c.prof = nil end
 end
 -- What an item is worth, in copper each: the auction price from TSM or Auctionator (both optional; the
@@ -949,7 +949,7 @@ function spend.CraftStart(name, kind, index)
         local num, matInfo, matLink
         if kind == "recipe" then
             -- modern profession window (WoW Forever): index is the recipe's spell ID
-            if not c.prof then spend.CraftOpen("trade") end
+            local had = c.prof; spend.CraftOpen("trade"); c.prof = c.prof or had -- every Create: switching professions without closing
             local s = C_TradeSkillUI.GetRecipeSchematic(index, false)
             for _, slot in ipairs(s and s.reagentSlotSchematics or {}) do
                 local id = slot.reagents and slot.reagents[1] and slot.reagents[1].itemID
@@ -1018,7 +1018,7 @@ function spend.CraftAct(act)
     local c = spend.craft
     local casting = (UnitCastingInfo and UnitCastingInfo("player")) or (CastingInfo and CastingInfo())
     if issecretvalue and issecretvalue(casting) then casting = nil end
-    if c.prof and c.want and (casting or GetTime() - (c.last or 0) < 4) then g.on = nil; return "craft" end
+    if c.prof and c.want and (casting == c.want or GetTime() - (c.last or 0) < 4) then g.on = nil; return "craft" end
     local name = casting or (UnitChannelInfo and UnitChannelInfo("player")) or (ChannelInfo and ChannelInfo())
     if issecretvalue and issecretvalue(name) then name = nil end
     if name then

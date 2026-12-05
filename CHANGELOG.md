@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Fix: crafting was never counted on the WoW Forever client (it uses the modern profession window). Crafting time, items made, mats cost and profit now record for every profession, including First Aid and Cooking.
+- Fix: crafting was never counted on the WoW Forever client (it uses the modern profession window). Crafting time, items made, mats cost and profit now record for every profession, including First Aid and Cooking. Only the recipe you clicked counts (casting something else with the window open does not), and a Create All keeps counting if you close the window.
 - Time row: a "Professions" section with your crafting and gathering time; click it for each profession (Cooking, First Aid, Smelting, Tailoring, Fishing, Mining, Herbalism, Skinning...). Gathering counts while you cast or fish, plus a few seconds to loot and recast; walking between nodes stays "Out and about". Crafting time already saved splits too.
 - XP goal: new "Auto: a good pace for my level" switch under Goals (or /sst goal xp auto). It fills in a goal for your level and raises it as you level: about 13,000 XP/hr at 12, 27,500 at 31, 38,000 at 45 and 48,000 at 59, a steady experienced pace. Typing your own number turns it off.
 - Eating & drinking bar: when the food ends and the drink goes on, the bar keeps the whole meal instead of jumping back. Buff food turns it green on non-English clients too. No more one-frame flash of the meal row when switching to Today or Week.
