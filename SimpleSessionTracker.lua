@@ -2759,18 +2759,21 @@ end -- sources window
 ------------------------------------------------------------------------
 -- dungeon runs: recorded alongside the session while you're inside a dungeon or raid
 ------------------------------------------------------------------------
--- A new dungeon run waits (clock stopped) until the first mob dies: you, a pet or the group killing it.
--- Kills come from the combat log (PARTY_KILL), and from the kill XP message as a backup.
-spend.killWatch = CreateFrame("Frame")
-spend.killWatch:SetScript("OnEvent", function()
-    if not CombatLogGetCurrentEventInfo then return end
-    local _, sub = CombatLogGetCurrentEventInfo()
-    if issecretvalue and issecretvalue(sub) then return end
-    if sub == "PARTY_KILL" then spend.RunStart() end
-end)
-function spend.RunWait(on)
-    spend.killWatch:UnregisterAllEvents()
-    if on then pcall(spend.killWatch.RegisterEvent, spend.killWatch, "COMBAT_LOG_EVENT_UNFILTERED") end
+-- A new dungeon run waits (clock stopped) until the first mob dies. This client doesn't let addons read the
+-- combat log (registering for it is blocked), so a kill is noticed from: the kill XP message, your target
+-- or mouseover dying (checked every second), or opening loot.
+function spend.KillCheck()
+    local run = db and db.run
+    if not (run and run.waiting and not run.outsideSince) then return end
+    for _, u in ipairs({ "target", "mouseover" }) do
+        local ok, dead = pcall(function()
+            if not UnitExists(u) then return false end
+            local d, friend = UnitIsDead(u), UnitIsFriend("player", u)
+            if issecretvalue and (issecretvalue(d) or issecretvalue(friend)) then return false end
+            return d and not friend and not UnitIsPlayer(u)
+        end)
+        if ok and dead then spend.RunStart(); return end
+    end
 end
 function spend.RunStart()
     local run = db and db.run
@@ -2778,13 +2781,11 @@ function spend.RunStart()
         run.waiting = nil
         run.started = time()
         print(TAG .. "first kill: " .. run.name .. " timer started.")
-        spend.RunWait(false)
         if Render then Render() end
     end
 end
 
 FinishRun = function()
-    spend.RunWait(false)
     local run = db.run
     if not run then return end
     db.run = nil
@@ -2812,14 +2813,12 @@ local function CheckZone()
         local name, _, _, _, _, _, _, id = GetInstanceInfo()
         if run and run.id == id then
             run.outsideSince = nil -- back from a corpse run, or logged back in inside
-            spend.RunWait(run.waiting)
         else
             if run then FinishRun() end
             db.run = NewSegment(name or "Dungeon")
             db.run.id = id
             db.run.pvp = pvpZone or nil
             db.run.waiting = not pvpZone or nil -- dungeon clock starts on the first kill
-            spend.RunWait(db.run.waiting)
             print(TAG .. "recording " .. (pvpZone and "battleground: " or "dungeon run: ") .. db.run.name
                 .. (pvpZone and "" or " (timer starts on the first kill)") .. ". Your whole session keeps counting too.")
             if db.view == "session" then db.view = "run" end -- show the run while you're in it
@@ -4979,6 +4978,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         spend.LevelTick()
         spend.FlightTick()
         spend.CampTick()
+        spend.KillCheck()
         spend.ZoneTick(1)
         spend.CraftTick(1, activity)
         spend.BrokerText()
@@ -5210,6 +5210,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "CHAT_MSG_LOOT" then
         OnLoot((...))
     elseif event == "LOOT_OPENED" then
+        spend.RunStart() -- looting means something died: starts a dungeon run that is waiting for its first kill
         FindLootSource()
     elseif event == "LOOT_CLOSED" then
         if lootSource then lootSourceTime = GetTime() end -- chat lines can arrive just after the window closes
