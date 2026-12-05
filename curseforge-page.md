@@ -62,7 +62,7 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 **Minimap button:** left-click to show or hide, right-click for settings, shift-click to reset, drag to move.
 
 ### Settings
-Choose rows, what the PvP row shows, and where auction prices come from (TSM or Auctionator). Turn each timer bar on or off (flight, sleeping bag, campfire, eating & drinking) and show them as separate bars. Also: per-hour rates, time to level, lock, minimap button, size, width and background opacity, recording dungeon runs and battlegrounds, pausing while AFK (the Time tooltip shows your AFK time either way), resetting on login, and gold and XP per hour goals (the rate turns green when you beat them). **Restore defaults** puts everything back to the recommended set and keeps your data.
+Choose rows, what the PvP row shows, and where auction prices come from (TSM or Auctionator). Turn each timer bar on or off (flight, sleeping bag, campfire, eating & drinking) and show them as separate bars. Also: per-hour rates, time to level, lock, minimap button, size, width and background opacity, recording dungeon runs and battlegrounds, pausing while AFK (the Time tooltip shows your AFK time either way), resetting on login, and gold and XP per hour goals (the rate turns green when you beat them; the XP goal can set itself to a good pace for your level). **Restore defaults** puts everything back to the recommended set and keeps your data.
 
 ### Commands
 | Command | Does |
@@ -78,7 +78,7 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM or 
 | `/sst sources` | Show or hide the sources window |
 | `/sst days` | Show or hide the graph |
 | `/sst week` | Show last week's and this week's summary |
-| `/sst goal gold 10` / `/sst goal xp 60000` / `/sst goal off` | Set per-hour goals |
+| `/sst goal gold 10` / `/sst goal xp 60000` / `/sst goal xp auto` / `/sst goal off` | Set per-hour goals (auto = a good XP pace for your level) |
 | `/sst report` (`say`, `party`, `raid`, `guild`) | Post a one-line summary to chat |
 | `/sst minimap` | Show or hide the minimap button |
 | `/sst scale 1.2` | Resize (0.5 to 2) |

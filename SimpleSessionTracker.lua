@@ -23,7 +23,7 @@ local DEFAULTS = {
     ahSource = "tsm", -- auction prices: "tsm" first (default) or "auctionator" first
     rows = { time = true, xp = true, value = true, lootah = false, net = true,
         skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, quests = false, combat = false },
-    goals = { gold = 0, xp = 0 },
+    goals = { gold = 0, xp = 0, xpAuto = false },
     lootOpen = { coin = false, items = false, quest = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
     ahBids = {}, -- bids placed and not yet won or outbid
     pvpShow = { hk = true, honor = true, kb = true, deaths = false, wl = false, rank = false },
@@ -606,6 +606,21 @@ local EXP_LABEL = { merchant = "Vendor purchases", trainer = "Training", taxi = 
 -- exact spends: the game function that costs gold is watched (hooksecurefunc never taints),
 -- and the next drop in gold is filed under it. amount = nil takes whatever is left.
 local spend = { tags = {} }
+
+-- XP per hour goal. "Auto" picks a good pace for your level: 4,000 + 750 per level (rounded to 500),
+-- so about 13k at 12, 27.5k at 31, 38k at 45 and 48k at 59. That's about 115 hours /played to 60,
+-- a steady experienced pace (from Classic grinding rates per level band; Forever keeps the Classic XP curve).
+function spend.XpGoalFor(level)
+    return math.floor((4000 + 750 * level) / 500 + 0.5) * 500
+end
+function spend.XpGoal()
+    if not (db and db.goals) then return 0 end
+    if not db.goals.xpAuto then return db.goals.xp or 0 end
+    local lvl = UnitLevel("player")
+    if (issecretvalue and issecretvalue(lvl)) or type(lvl) ~= "number" or lvl < 1 then return 0 end
+    if lvl >= MaxLevel() then return 0 end -- no XP to earn at max level
+    return spend.XpGoalFor(lvl)
+end
 function spend.Tag(label, amount, onTake)
     spend.tags[#spend.tags + 1] = { label = label, amount = amount, untilT = GetTime() + 5, onTake = onTake }
 end
@@ -1579,7 +1594,8 @@ local function RowTip(r)
     elseif k == "xp" then
         TipTitle("XP", "All XP gained: kills, quests, exploring and anything else.")
         TipLine("Per hour", Comma(PerHour(s.xp)))
-        if db.goals.xp > 0 then TipLine("Goal", Comma(db.goals.xp) .. "/hr" .. string.format("  |cff999999%d%%|r", PerHour(s.xp) / db.goals.xp * 100)) end
+        local xg = spend.XpGoal()
+        if xg > 0 then TipLine("Goal", Comma(xg) .. "/hr" .. (db.goals.xpAuto and "  |cff999999auto|r" or "") .. string.format("  |cff999999%d%%|r", PerHour(s.xp) / xg * 100)) end
         TipLine("From kills", Comma(s.killXP))
         TipLine("From quests", Comma(s.questXP or 0))
         TipLine("Exploring and other", Comma(math.max(0, s.xp - s.killXP - QuestXPInSources(s))))
@@ -1880,7 +1896,7 @@ Render = function()
             local eta = TimeToLevel()
             local v = {
                 time  = Clock(s.elapsed) .. mark,
-                xp    = Comma(s.xp) .. GoalRate(Short(PerHour(s.xp)), PerHour(s.xp), db.goals.xp) .. (eta and ("  |cff999999lvl " .. Dur(eta) .. "|r") or ""),
+                xp    = Comma(s.xp) .. GoalRate(Short(PerHour(s.xp)), PerHour(s.xp), spend.XpGoal()) .. (eta and ("  |cff999999lvl " .. Dur(eta) .. "|r") or ""),
                 value = Money(total) .. GoalRate(Money(PerHour(total), true), PerHour(total), db.goals.gold * 10000),
                 lootah = function()
                     local t = s.coin + (s.lootAH or s.loot)
@@ -3750,7 +3766,7 @@ function G.Draw(f)
         Take(d.main)
     end
     if d.cmpPrev then Take(d.cmp) end
-    local goal = gr.avg and d.rate and ((m.key == "xp" and db.goals.xp > 0 and db.goals.xp) or (m.key == "gold" and db.goals.gold > 0 and db.goals.gold * 10000))
+    local goal = gr.avg and d.rate and ((m.key == "xp" and spend.XpGoal() > 0 and spend.XpGoal()) or (m.key == "gold" and db.goals.gold > 0 and db.goals.gold * 10000))
     if goal then hi = math.max(hi, goal) end
     local noData = hi == 0 and lo == 0
     local step
@@ -4090,6 +4106,7 @@ local function BuildOptions()
         e:SetScript("OnEnter", function(self) GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); TipTitle(label, tip); GameTooltip:Show() end)
         e:SetScript("OnLeave", function() GameTooltip:Hide() end)
         y = y - 26
+        return e
     end
     local ROW_TIPS = {
         time = "Session time. Hover it for start time and combat time.",
@@ -4245,8 +4262,18 @@ local function BuildOptions()
     Section("Goals  |cff888888(0 = off)|r")
     NumberBox("Gold per hour (g)", function() return db.goals.gold end, function(v) db.goals.gold = v end,
         "The loot rows' per-hour rate turns green when you beat it, orange when you're under it.")
-    NumberBox("XP per hour", function() return db.goals.xp end, function(v) db.goals.xp = v end,
-        "The XP row's per-hour rate turns green when you beat it, orange when you're under it.")
+    local xpAutoBox
+    local xpBox = NumberBox("XP per hour", function() return spend.XpGoal() end, function(v)
+        if db.goals.xpAuto and v == spend.XpGoal() then return end -- left untouched: keep auto
+        db.goals.xpAuto = false; db.goals.xp = v
+        if xpAutoBox then xpAutoBox:SetChecked(false) end
+    end, "The XP row's per-hour rate turns green when you beat it, orange when you're under it. Typing your own number turns Auto off.")
+    xpAutoBox = Box("Auto: a good pace for my level", function() return db.goals.xpAuto end, function(v)
+        db.goals.xpAuto = v
+        xpBox:SetText(spend.XpGoal() > 0 and tostring(spend.XpGoal()) or "")
+        Render()
+    end, "Sets the XP goal for you and raises it as you level: about 13,000/hr at level 12, 27,500 at 31, 38,000 at 45 and 48,000 at 59. "
+        .. "That's a steady, experienced pace (about 115 hours played to 60). Turn it off to keep your own number.", 18)
     y = y - 6
     Section("Other windows")
     Box("Show sources window", function() return db.sources.show end, function(v) SetSourcesShown(v) end,
@@ -5518,6 +5545,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
         end
     elseif event == "PLAYER_LEVEL_UP" then
         Each(function(t) t.levels = (t.levels or 0) + 1 end)
+        local newLvl = ...
+        if db.goals.xpAuto and type(newLvl) == "number" and not (issecretvalue and issecretvalue(newLvl)) and newLvl < MaxLevel() then
+            print(TAG .. "|cff999999XP goal now " .. Comma(spend.XpGoalFor(newLvl)) .. "/hr (auto)|r")
+        end
     elseif event == "TIME_PLAYED_MSG" then
         local _, atLevel = ...
         if tonumber(atLevel) then db.lvlTime = { level = UnitLevel("player"), t = tonumber(atLevel), exact = true } end
@@ -5588,14 +5619,16 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "days" or cmd == "daily" or cmd == "graph" then
         SetGraphShown(not db.graph.show)
     elseif cmd == "goal" then
-        local what, amount = arg:match("^(%a+)%s*(%d*)")
+        local what, amount = arg:match("^(%a+)%s*(%w*)")
+        local auto = amount == "auto"
         amount = tonumber(amount) or 0
         if what == "gold" then db.goals.gold = amount
-        elseif what == "xp" then db.goals.xp = amount
-        elseif what == "off" then db.goals.gold, db.goals.xp = 0, 0
-        else print(TAG .. "/sst goal gold 10  (10g per hour)  |  /sst goal xp 60000  |  /sst goal off") end
+        elseif what == "xp" then db.goals.xpAuto = auto; if not auto then db.goals.xp = amount end
+        elseif what == "off" then db.goals.gold, db.goals.xp, db.goals.xpAuto = 0, 0, false
+        else print(TAG .. "/sst goal gold 10  (10g per hour)  |  /sst goal xp 60000  |  /sst goal xp auto  (a good pace for your level)  |  /sst goal off") end
+        local xg = spend.XpGoal()
         print(TAG .. "goals: " .. (db.goals.gold > 0 and (db.goals.gold .. "g/hr") or "no gold goal") .. ", "
-            .. (db.goals.xp > 0 and (Comma(db.goals.xp) .. " XP/hr") or "no XP goal"))
+            .. (xg > 0 and (Comma(xg) .. " XP/hr" .. (db.goals.xpAuto and " (auto, rises as you level)" or "")) or (db.goals.xpAuto and "XP goal auto (none at max level)" or "no XP goal")))
     elseif cmd == "report" then
         Report(arg)
     elseif cmd == "minimap" then
