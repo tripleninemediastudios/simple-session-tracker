@@ -23,7 +23,7 @@ local DEFAULTS = {
     ahSource = "tsm", -- auction prices: "tsm" first (default) or "auctionator" first
     rows = { time = true, xp = true, value = true, lootah = false, net = true,
         skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, quests = false, combat = false },
-    goals = { gold = 0, xp = 0, xpAuto = false, xpPace = 1 }, -- xpPace: the goal pace slider (1 = suggested)
+    goals = { gold = 0, xp = 0, xpAuto = true, xpPace = 1 }, -- XP goal on at the suggested pace (xpPace: the slider, 1 = 100%)
     lootOpen = { craftTime = false, coin = false, items = false, quest = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
     ahBids = {}, -- bids placed and not yet won or outbid
     pvpShow = { hk = true, honor = true, kb = true, deaths = false, wl = false, rank = false },
@@ -5540,6 +5540,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
         db = SimpleSessionTrackerDB
         -- the campfire bar used to share the sleeping bag setting: keep it off for anyone who had that off
         if db.fireTimer == nil and db.campTimer == false then db.fireTimer = false end
+        -- the XP goal starts at the suggested pace; anyone who already typed their own XP goal keeps it
+        if db.goals and db.goals.xpAuto == nil and (db.goals.xp or 0) > 0 then db.goals.xpAuto = false end
         ApplyDefaults(db, DEFAULTS)
         if (db.defaultsVersion or 0) < 4 then -- Coin / Loot / Total became one Loot value row
             if db.rows and (db.rows.coin or db.rows.loot or db.rows.total) then db.rows.value = true end
