@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- No more Lua error windows from this addon: any error it still hits (in a menu, tooltip or command) shows as one short line in chat instead, and is saved for a bug report. Other addons' errors are untouched.
+- No more Lua error windows from this addon: any error it still hits (in a menu, tooltip or command) shows as one short line in chat instead, with a brief description (like "line 1234: attempt to index a nil value"), and is saved for a bug report. Other addons' errors are untouched.
 - Eating & drinking timer: while you eat or drink, a bar under the Time row counts down the Food / Drink buff and shows your health and mana. It turns green once you're full, so you can get up early. Standing up just ends the bar. On by default (settings: "Eating & drinking timer"); also on the separate bar if "Timers: separate bar too" is on.
 
 ## 1.5.7
