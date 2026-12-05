@@ -78,7 +78,7 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM or 
 | `/sst sources` | Show or hide the sources window |
 | `/sst days` | Show or hide the graph |
 | `/sst week` | Show last week's and this week's summary |
-| `/sst goal gold 10` / `/sst goal xp 60000` / `/sst goal xp auto` / `/sst goal off` | Set per-hour goals (auto = a good XP pace for your level) |
+| `/sst goal gold 10` / `/sst goal xp 60000` / `/sst goal xp auto` / `/sst goal off` | Set per-hour goals (auto = the suggested XP pace for your level) |
 | `/sst report` (`say`, `party`, `raid`, `guild`) | Post a one-line summary to chat |
 | `/sst minimap` | Show or hide the minimap button |
 | `/sst scale 1.2` | Resize (0.5 to 2) |
