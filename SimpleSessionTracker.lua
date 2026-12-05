@@ -4849,20 +4849,17 @@ function spend.MealLines()
     else
         value, pct = string.format("%d:%02d", math.floor(t / 60), math.floor(t % 60)), (m.drink and mp) or hp or 0
     end
-    -- buff food: Well Fed after 10 seconds of eating, shown on this same bar (a tick where it happens,
-    -- and a few words in the label) rather than a bar of its own
+    -- buff food: Well Fed after 10 seconds of eating, shown only as a thin tick on the bar where it happens
     local waiting = m.buffFood and not m.fedAt
-    local fedLeft = math.ceil(math.max(0, spend.WELL_FED_AFTER - t))
-    local fedText = waiting and ("  |cffffcc66Well Fed in " .. fedLeft .. "s|r") or (m.buffFood and "  |cff66ff66Well Fed|r") or ""
     local mark = m.buffFood and m.len and m.len > spend.WELL_FED_AFTER and spend.WELL_FED_AFTER / m.len or nil
     if full and waiting then
-        -- full, but getting up now loses Well Fed
-        lines[1] = { label = "|cffffe0a0" .. what .. ": full|r  |cffffcc66wait " .. fedLeft .. "s for Well Fed|r", value = "|cffffe0a0" .. value .. "|r",
+        -- full, but getting up now loses Well Fed: stays gold (not "you can get up") until the marker is passed
+        lines[1] = { label = "|cffffe0a0" .. what .. ": full|r", value = "|cffffe0a0" .. value .. "|r",
             pct = pct, r = 0.95, g = 0.80, b = 0.40 }
     elseif full then
-        lines[1] = { label = "|cff66ff66" .. what .. ": full|r" .. fedText .. "  |cff999999you can get up|r", value = "|cff66ff66done|r", pct = 1, r = 0.45, g = 0.85, b = 0.45 }
+        lines[1] = { label = "|cff66ff66" .. what .. ": full|r  |cff999999you can get up|r", value = "|cff66ff66done|r", pct = 1, r = 0.45, g = 0.85, b = 0.45 }
     else
-        lines[1] = { label = "|cffffe0a0" .. what .. "|r" .. fedText .. poolText, value = "|cffffe0a0" .. value .. "|r", pct = pct, r = 0.95, g = 0.80, b = 0.40 }
+        lines[1] = { label = "|cffffe0a0" .. what .. "|r" .. poolText, value = "|cffffe0a0" .. value .. "|r", pct = pct, r = 0.95, g = 0.80, b = 0.40 }
     end
     lines[1].mark, lines[1].fed = mark, m.buffFood and (m.fedAt and "done" or "wait") or nil
     return lines
