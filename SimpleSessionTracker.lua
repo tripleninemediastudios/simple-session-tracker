@@ -409,14 +409,13 @@ function aura.Scan()
                     local both = n:find("refreshment", 1, true)
                     if both then st.eat, st.drink = true, true; canon = "refreshment"
                     elseif drink then st.drink = true; canon = "drink"
-                    else st.eat = true; st.eatId = id; canon = "food" end
+                    else st.eat = true; canon = "food" end
                     if not st.foodExp or (expires and expires > st.foodExp) then
                         st.foodDur, st.foodExp, st.foodId = dur, expires, id
                     end
                     break
                 end
             end
-            if n == "well fed" then st.wellFed, st.wfExp = true, expires; canon = "well fed" end
             if n == "resting" then st.resting, st.restDur, st.restExp = true, dur, expires; canon = "resting" end
             if n == "frequent flier" or n == "frequent flyer" then st.flier = true end -- Legacy perk: flights 20% faster
             if n:find("campfire") then
@@ -2046,7 +2045,7 @@ Layout = function()
                     y = y + SUB_H + 1
                 end
                 if r.key == "time" then
-                    -- eating / drinking, and the Well Fed countdown: their own bars below that
+                    -- eating / drinking: its own bar below that
                     for i = 1, #spend.MealLines() do
                         local mr = spend.MealRowFrame(i)
                         mr:ClearAllPoints()
@@ -4096,7 +4095,7 @@ local function BuildOptions()
         db.foodTimer = v
         if not v and spend.mealBar then spend.mealBar:Hide() end
         Render()
-    end, "While you eat or drink, a bar under the Time row counts down the Food / Drink buff and shows your health and mana. It turns green once you're full, so you can get up early. Buff food: the label counts down the 10 seconds until you get Well Fed, with a tick on the bar where it happens. Standing up just ends it.")
+    end, "While you eat or drink, a bar under the Time row counts down the Food / Drink buff and shows your health and mana. It turns green once you're full, so you can get up early. Standing up just ends it.")
     Box("Timers: separate bar too", function() return db.flightBar end, function(v)
         db.flightBar = v
         if not v and spend.flightBar then spend.flightBar:Hide() end
@@ -4747,20 +4746,10 @@ function spend.SubTimerRow()
 end
 
 -- Eating & drinking timer: while the Food / Drink buff is on, a bar counts down the buff and shows your
--- health / mana (green once what you're restoring is full: you can get up). Eating a buff food adds a second
--- bar: 10 seconds of eating until you get Well Fed. Standing up early just ends both bars.
-spend.WELL_FED_AFTER = 10
+-- health / mana (green once what you're restoring is full: you can get up). Standing up early just ends it.
 function spend.SafeNum(v) -- hidden ("secret") or missing numbers count as unknown
     if v == nil or (issecretvalue and issecretvalue(v)) then return nil end
     return v
-end
-function spend.SpellDesc(id)
-    if not id then return nil end
-    local d
-    if C_Spell and C_Spell.GetSpellDescription then d = C_Spell.GetSpellDescription(id)
-    elseif GetSpellDescription then d = GetSpellDescription(id) end
-    if d == nil or (issecretvalue and issecretvalue(d)) or d == "" then return nil end
-    return d
 end
 function spend.MealCheck()
     local b = aura.Get()
@@ -4776,48 +4765,10 @@ function spend.MealCheck()
         if b.foodDur and b.foodDur > 0 and b.foodExp and b.foodExp > now then
             m.start, m.len, m.exp = b.foodExp - b.foodDur, b.foodDur, b.foodExp
         end
-        -- the spell you cast to start eating (the food item's own spell) can say more than the Food buff
-        local lc = spend.lastCast
-        if lc and now - lc.t < 3 then m.castId = lc.id end
-        m.wf0, m.wfExp0 = b.wellFed, b.wfExp
         spend.meal = m
         if db.foodTimer and db.flightBar then spend.MealBar():Show() end
     end
     m.eat, m.drink = b.eat, b.drink
-    if b.eatId then m.eatId = b.eatId end
-    -- buff food: the food's spell text mentions becoming well fed, or this food gave Well Fed before
-    -- (remembered by the food item's spell). Checked until the text has loaded.
-    local acct = SimpleSessionTrackerAccountDB
-    local known = acct and acct.buffFoodIds
-    if m.eat and not m.buffFood then
-        for _, id in ipairs({ m.castId or 0, m.eatId or 0 }) do
-            local d = id > 0 and spend.SpellDesc(id)
-            if d and d:lower():find("well fed", 1, true) then m.buffFood = true end
-            if known and id > 0 and id ~= m.eatId and known[id] then m.buffFood = true end
-        end
-    end
-    -- Well Fed showing up (new, or renewed) while eating: it was buff food after all
-    local fresh = b.wellFed and (not m.wf0 or (b.wfExp and m.wfExp0 and b.wfExp > m.wfExp0 + 2))
-    if m.eat and fresh and not m.fedAt then
-        m.buffFood, m.fedAt = true, now
-        -- remember it by the food item's spell (not the shared Food buff), so next time the countdown shows
-        if acct and m.castId and m.castId ~= m.eatId then
-            acct.buffFoodIds = acct.buffFoodIds or {}
-            acct.buffFoodIds[m.castId] = true
-        end
-    end
-    if m.buffFood and not m.fedAt and now - m.start >= spend.WELL_FED_AFTER then
-        m.fedAt = now
-    end
-    -- a short log of recent meals in the saved data, to check what the game reports (read after a /reload)
-    if m.eat and not m.logged and now - m.start >= spend.WELL_FED_AFTER + 2 then
-        m.logged = true
-        db.mealLog = db.mealLog or {}
-        local function D(id) local d = id and spend.SpellDesc(id); return d and d:sub(1, 160) end
-        table.insert(db.mealLog, 1, { when = date("%H:%M:%S"), eatId = m.eatId, castId = m.castId, len = m.len,
-            eatDesc = D(m.eatId), castDesc = D(m.castId), buffFood = m.buffFood or false, fedSeen = fresh or false, wf0 = m.wf0 or false })
-        for i = #db.mealLog, 6, -1 do db.mealLog[i] = nil end
-    end
 end
 -- health and mana as 0-1 (nil if unknown or not a mana user)
 function spend.MealPools()
@@ -4849,25 +4800,15 @@ function spend.MealLines()
     else
         value, pct = string.format("%d:%02d", math.floor(t / 60), math.floor(t % 60)), (m.drink and mp) or hp or 0
     end
-    -- buff food: Well Fed after 10 seconds of eating, shown only as a thin tick on the bar where it happens
-    local waiting = m.buffFood and not m.fedAt
-    local mark = m.buffFood and m.len and m.len > spend.WELL_FED_AFTER and spend.WELL_FED_AFTER / m.len or nil
-    if full and waiting then
-        -- full, but getting up now loses Well Fed: stays gold (not "you can get up") until the marker is passed
-        lines[1] = { label = "|cffffe0a0" .. what .. ": full|r", value = "|cffffe0a0" .. value .. "|r",
-            pct = pct, r = 0.95, g = 0.80, b = 0.40 }
-    elseif full then
+    if full then
         lines[1] = { label = "|cff66ff66" .. what .. ": full|r  |cff999999you can get up|r", value = "|cff66ff66done|r", pct = 1, r = 0.45, g = 0.85, b = 0.45 }
     else
         lines[1] = { label = "|cffffe0a0" .. what .. "|r" .. poolText, value = "|cffffe0a0" .. value .. "|r", pct = pct, r = 0.95, g = 0.80, b = 0.40 }
     end
-    lines[1].mark, lines[1].fed = mark, m.buffFood and (m.fedAt and "done" or "wait") or nil
     return lines
 end
-function spend.MealTip(fed)
-    TipTitle("Eating & drinking", "Counts down the Food / Drink buff and shows your health and mana. Turns green once what you're restoring is full, so you can get up early. Standing up just ends the bar."
-        .. (fed and ("\n\nBuff food: you get Well Fed after " .. spend.WELL_FED_AFTER .. " seconds of eating (the tick on the bar). "
-            .. (fed == "done" and "You have it now." or "Stand up before then and you don't get it.")) or ""))
+function spend.MealTip()
+    TipTitle("Eating & drinking", "Counts down the Food / Drink buff and shows your health and mana. Turns green once what you're restoring is full, so you can get up early. Standing up just ends the bar.")
 end
 -- rows under the Time row (and the flight / sleeping bag bar) in the main window
 spend.mealRows, spend.mealLaid = {}, 0
@@ -4887,7 +4828,7 @@ function spend.MealRowFrame(i)
     fr.label:SetJustifyH("LEFT"); fr.label:SetWordWrap(false)
     Draggable(fr, frame)
     fr:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.MealTip(self.fed); GameTooltip:Show()
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.MealTip(); GameTooltip:Show()
     end)
     fr:SetScript("OnLeave", function() GameTooltip:Hide() end)
     spend.mealRows[i] = fr
@@ -4896,22 +4837,9 @@ end
 function spend.MealPaint(fr, ln, alpha, width)
     fr.label:SetText(ln.label)
     fr.value:SetText(ln.value)
-    fr.fed = ln.fed
     fr.fill:SetColorTexture(ln.r, ln.g, ln.b, alpha)
     fr.fill:SetWidth(math.max(1, width * math.max(0, math.min(1, ln.pct or 0))))
     fr.fill:Show()
-    -- the Well Fed point: a thin tick across the bar, gold until you reach it, then green
-    if ln.mark then
-        if not fr.mark then fr.mark = fr:CreateTexture(nil, "OVERLAY"); fr.mark:SetWidth(2) end
-        local x = math.floor(width * ln.mark + 0.5)
-        fr.mark:ClearAllPoints()
-        fr.mark:SetPoint("TOPLEFT", fr, "TOPLEFT", x, 0)
-        fr.mark:SetPoint("BOTTOMLEFT", fr, "BOTTOMLEFT", x, 0)
-        if ln.fed == "done" then fr.mark:SetColorTexture(0.45, 1.00, 0.45, 0.9) else fr.mark:SetColorTexture(1.00, 0.80, 0.30, 0.9) end
-        fr.mark:Show()
-    elseif fr.mark then
-        fr.mark:Hide()
-    end
 end
 function spend.MealRows()
     local lines = spend.MealLines()
@@ -4965,7 +4893,7 @@ function spend.MealBar()
     end)
     b:SetScript("OnEnter", function(self)
         local lines = spend.MealLines()
-        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); spend.MealTip(lines[1] and lines[1].fed)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); spend.MealTip()
         GameTooltip:AddLine("Drag to move the bar.", 0.6, 0.6, 0.6); GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -5258,7 +5186,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         RememberUnit("mouseover")
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
         local unit, _, spellID = ...
-        if unit == "player" then NoteGatherCast(spellID); spend.CraftDone(spellID); spend.lastCast = { id = spellID, t = GetTime() } end
+        if unit == "player" then NoteGatherCast(spellID); spend.CraftDone(spellID) end
     elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_UPDATE" then
         spend.CraftOpen("trade")
     elseif event == "CRAFT_SHOW" then
