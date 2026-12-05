@@ -615,7 +615,7 @@ local spend = { tags = {} }
 function spend.XpGoalFor(level)
     return math.floor((4000 + 750 * level) / 500 + 0.5) * 500
 end
--- the goal pace slider: the suggested pace times your pace (1 = suggested, 0.5 = relaxed, 1.5 = top levelers)
+-- the goal pace slider: the suggested pace times your pace (1 = suggested, 0.5 = relaxed, 1.5 = top levelers, up to 2 = power farming)
 function spend.XpGoalAt(level)
     local pace = db and db.goals and db.goals.xpPace or 1
     return math.floor(spend.XpGoalFor(level) * pace / 500 + 0.5) * 500
@@ -1753,7 +1753,15 @@ function spend.ToMaxTip()
         local _, _, lifeT = spend.ToMax(lx, ls, "lifetime")
         TipLine("  " .. lsrc, lifeT and ("~" .. L(lifeT)) or "|cff999999after an hour of play|r")
     end
-    TipLine("At suggested pace", "~" .. L(sugg))
+    -- the goal: your pace slider (100% = suggested), a typed XP goal as a flat rate, or the suggested pace with no goal
+    local g, pace = db.goals, db.goals.xpPace or 1
+    if g.xpAuto then
+        TipLine("At goal pace  |cff999999(" .. (pace == 1 and "suggested" or (math.floor(pace * 100 + 0.5) .. "%")) .. ")|r", "~" .. L(sugg / pace))
+    elseif (g.xp or 0) > 0 then
+        TipLine("At your goal  |cff999999(" .. Comma(g.xp) .. "/hr)|r", "~" .. L(left / g.xp * 3600))
+    else
+        TipLine("At suggested pace", "~" .. L(sugg))
+    end
     -- colored against your goal pace (the slider), or the suggested pace with no pace goal
     if mine then TipLine("Your pace", spend.GoalColor(speed, db.goals.xpAuto and db.goals.xpPace or 1) .. Comma(rate) .. " XP/hr  " .. string.format("%d%%", speed * 100) .. "|r|cff999999 of suggested (" .. src .. ")|r") end
     TipLine("XP left", Comma(left))
@@ -4485,15 +4493,15 @@ local function BuildOptions()
     -- marked, and the slider snaps to it). The goal follows your level. A number set with /sst goal xp shows as Custom.
     local function PaceName(p)
         return p <= 55 and "Relaxed" or p <= 80 and "Casual" or p < 100 and "Steady" or p == 100 and "Suggested"
-            or p <= 125 and "Fast" or "Top levelers"
+            or p <= 125 and "Fast" or p <= 150 and "Top levelers" or "|cffff5555Power farming|r"
     end
     local xpSl
     local xpInfo = o:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    xpSl = Slider(o, "XP per hour goal", y, 30, 150, 5, function()
+    xpSl = Slider(o, "XP per hour goal", y, 30, 200, 5, function()
         if db.goals.xpAuto then return math.floor((db.goals.xpPace or 1) * 100 + 0.5) end
         local xp, lvl = db.goals.xp or 0, spend.MyLevel()
         if xp <= 0 then return 30 end
-        return lvl and math.max(35, math.min(150, math.floor(xp / spend.XpGoalFor(lvl) * 20 + 0.5) * 5)) or 100 -- custom: about there
+        return lvl and math.max(35, math.min(200, math.floor(xp / spend.XpGoalFor(lvl) * 20 + 0.5) * 5)) or 100 -- custom: about there
     end, function(v)
         if v < 35 then db.goals.xpAuto = false; db.goals.xp = 0; Render(); return end
         if math.abs(v - 100) <= 5 then v = 100 end -- a slight snap onto the suggested pace (the thumb moves there on release)
@@ -4520,17 +4528,22 @@ local function BuildOptions()
     local tick = xpSl:CreateTexture(nil, "ARTWORK")
     tick:SetColorTexture(1, 0.82, 0, 0.9); tick:SetSize(2, 12)
     -- the thumb (32 px) travels from half its width in to half its width short of the end, so the mark does too
-    tick:SetPoint("CENTER", xpSl, "LEFT", 16 + (100 - 30) / (150 - 30) * (xpSl:GetWidth() - 32), 0)
+    local function At(p) return 16 + (p - 30) / (200 - 30) * (xpSl:GetWidth() - 32) end
+    tick:SetPoint("CENTER", xpSl, "LEFT", At(100), 0)
+    -- past 150% (top levelers): a red stretch for power farming (AoE farms, boosts)
+    local red = xpSl:CreateTexture(nil, "BORDER")
+    red:SetColorTexture(0.85, 0.2, 0.2, 0.8); red:SetHeight(6)
+    red:SetPoint("LEFT", xpSl, "LEFT", At(150), 0); red:SetPoint("RIGHT", xpSl, "RIGHT", 0, 0)
     local function End(text, point)
         local fs = o:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         fs:SetPoint(point, xpSl, point == "TOPLEFT" and "BOTTOMLEFT" or "BOTTOMRIGHT", 0, -1); fs:SetText(text)
     end
-    End("Off", "TOPLEFT"); End("Top levelers", "TOPRIGHT")
+    End("Off", "TOPLEFT"); End("|cffff5555Power farming|r", "TOPRIGHT")
     xpSl:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         TipTitle("XP per hour goal", "Your XP rate turns green when you beat it, orange when you're under it. The goal rises as you level. "
             .. "100% (the gold mark) is the suggested pace, a steady experienced leveler: about 13,000 XP/hr at level 12, 38,000 at 45 and 48,500 at 59, "
-            .. "about 118 hours played from 1 to 60. Relaxed is about half that; top levelers are about 1.5 times it. Far left turns it off.")
+            .. "about 118 hours played from 1 to 60. Relaxed is about half that; top levelers are about 1.5 times it. The red end (up to 2 times) is power farming: AoE farms and boosts. Far left turns it off.")
         GameTooltip:Show()
     end)
     xpSl:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -5901,7 +5914,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         local what, amount = arg:match("^(%a+)%s*(%S*)")
         local pct = amount and tonumber(amount:match("^(%d+)%%$") or "") -- 120% = the goal pace slider
         if pct and what == "xp" then -- under 35% is off, same as the slider's far left
-            if pct < 35 then amount = "0" else db.goals.xpPace = math.min(150, math.floor(pct / 5 + 0.5) * 5) / 100; amount = "auto" end -- slider steps of 5
+            if pct < 35 then amount = "0" else db.goals.xpPace = math.min(200, math.floor(pct / 5 + 0.5) * 5) / 100; amount = "auto" end -- slider steps of 5
         end
         local auto = amount == "auto"
         local k = amount and amount:match("^(%d+%.?%d*)k$") -- 60k = 60,000
