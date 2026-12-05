@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.8
+
+- No more Lua error windows from this addon: any error it still hits (in a menu, tooltip or command) shows as one short line in chat instead, with a brief description (like "line 1234: attempt to index a nil value"), and is saved for a bug report. Other addons' errors are untouched.
+
 ## 1.5.7
 
 - New Loot (auction) row, off by default: gold looted plus what your loot is worth at the auction house, with vendor price for items no price addon knows. Turn it on in settings to see it next to the vendor row. Click it for gold and items by auction value. Loot from before this update counts at vendor price.
