@@ -1740,7 +1740,7 @@ function spend.ToMaxTip()
     if not left then return end
     local L = Dur
     GameTooltip:AddLine(" ")
-    GameTooltip:AddLine("Time to level " .. MaxLevel() .. "  |cff999999(played time)|r", 1, 0.82, 0)
+    GameTooltip:AddLine("Time to level " .. MaxLevel() .. "  |cff999999(played)|r", 1, 0.82, 0)
     TipLine("At your pace" .. (mine and ("  |cff999999(" .. src .. ")|r") or ""), mine and ("~" .. L(mine)) or "|cff999999after an hour of play|r")
     -- two more paces to compare: this session (after 10 minutes) and lifetime (or all saved days)
     local ses = db.session
@@ -1900,7 +1900,7 @@ local function RowTip(r)
     end
     if not NO_EXPAND[k] then
         local open = k == "time" and "Click to see how the time was spent: combat, dead, flying, eating, in town." or "Click to see where it came from."
-        GameTooltip:AddLine(db.expanded == k and "Click to close the source list." or open, 0.6, 0.6, 0.6)
+        GameTooltip:AddLine(db.expanded == k and "Click to close the source list." or open, 0.6, 0.6, 0.6, true) -- wraps: never widens the tooltip
     end
     GameTooltip:Show()
 end
@@ -3821,7 +3821,7 @@ function G.ShowHover(f, i)
     if d.main.ok[i] then TipLine("Graph: " .. d.label, METRICS.Fmt(m, d.main.v[i])) end
     if d.cmp and d.cmp.ok[i] then TipLine(d.cmpLabel, METRICS.Fmt(d.cm, d.cmp.v[i])) end
     if not d.session and (db.graph.group or "day") == "day" and (db.graph.char or "me") == "me" and db.days[d.keys[i][1]] then
-        GameTooltip:AddLine("Click to show this day in the main window.", 0.6, 0.6, 0.6)
+        GameTooltip:AddLine("Click to show this day in the main window.", 0.6, 0.6, 0.6, true)
     end
     GameTooltip:Show()
 end
