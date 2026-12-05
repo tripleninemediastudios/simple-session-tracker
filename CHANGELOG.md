@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.5.7
+
+- New Loot (auction) row, off by default: gold looted plus what your loot is worth at the auction house, with vendor price for items no price addon knows. Turn it on in settings to see it next to the vendor row. Click it for gold and items by auction value. Loot from before this update counts at vendor price.
+- New setting under Loot (auction): "Auction prices: TSM / Auctionator", pick one (TSM by default). The other addon only fills in items the chosen one doesn't know. Also used for profession values.
+- The Loot value row is now called Loot (vendor). It works the same as before.
+
+## 1.5.6
+
+- Sleeping bag and campfire timer bars now also show while the window shows a dungeon run, not only the session.
+- They also work inside dungeons, where the game hides buff names from addons: the addon remembers each buff by its spell ID when it sees it outside and recognizes it inside too.
+
 ## 1.5.5
 
 - Fewer errors when the game hides values from addons: your status (dead, combat, taxi, mounted, resting), the zone name, XP, rested XP and money are now checked before use, like the AFK fix in 1.5.2.
