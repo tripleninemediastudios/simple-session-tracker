@@ -4483,7 +4483,7 @@ local function BuildOptions()
         end
         if v < 35 or not db.goals.xpAuto then xpInfo:SetText("|cff999999Drag right to set a goal that rises as you level|r"); return "Off" end
         local now = spend.XpGoal()
-        xpInfo:SetText("|cff999999" .. (now > 0 and (Comma(now) .. " XP/hr now, ") or "") .. "about "
+        xpInfo:SetText("|cff999999" .. (now > 0 and (Comma(now) .. " XP/hr at your level (" .. (spend.MyLevel() or "?") .. "), ") or "") .. "about "
             .. math.floor(spend.HoursToMax(v / 100) + 0.5) .. " h played from 1 to " .. MaxLevel() .. "|r")
         return v .. "%  " .. PaceName(v)
     end, x)
