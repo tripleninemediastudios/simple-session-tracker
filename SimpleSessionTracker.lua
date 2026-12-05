@@ -1194,7 +1194,7 @@ function spend.Broker()
     local ldb = LibStub and LibStub("LibDataBroker-1.1", true)
     if not ldb or spend.ldb then return end
     spend.ldb = ldb:NewDataObject("SimpleSessionTracker", {
-        type = "data source", label = "Session", text = "-", icon = "Interface\AddOns\SimpleSessionTracker\icon",
+        type = "data source", label = "Session", text = "-", icon = "Interface/AddOns/SimpleSessionTracker/icon",
         OnClick = function(_, button)
             if button == "RightButton" then SlashCmdList.SIMPLESESSIONTRACKER("options")
             else SlashCmdList.SIMPLESESSIONTRACKER(db.hidden and "show" or "hide") end
