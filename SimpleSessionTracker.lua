@@ -4415,7 +4415,7 @@ local function BuildOptions()
         if not v and spend.mealBar then spend.mealBar:Hide() end
         Render()
     end, "While you eat or drink: time left on the Food / Drink buff and your health and mana. Turns green once you're full, so you can get up early. Standing up just ends it.")
-    Box("Also show as movable bars", function() return db.flightBar end, function(v)
+    Box("Also show independently (movable)", function() return db.flightBar end, function(v)
         db.flightBar = v
         if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
         if not v then
@@ -5359,7 +5359,7 @@ function spend.MealRows()
         if fr and ln then spend.MealPaint(fr, ln, 0.35, w > 0 and w or 200) end -- 0 before its first layout
     end
 end
--- the separate, draggable bar ("Also show as movable bars"): one line per meal bar
+-- the separate, draggable bar ("Also show independently (movable)"): one line per meal bar
 function spend.MealBar()
     local b = spend.mealBar
     if b then return b end

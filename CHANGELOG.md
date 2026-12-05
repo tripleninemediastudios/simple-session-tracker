@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Settings: "Also as separate bars" is now "Also show as movable bars", with a clearer tooltip: the timers always show in the main window, and this adds a bar for each one that you can drag anywhere.
+- Settings: "Also as separate bars" is now "Also show independently (movable)", with a clearer tooltip: the timers always show in the main window, and this adds a bar for each one that you can drag anywhere.
 
 ## 1.5.10
 
