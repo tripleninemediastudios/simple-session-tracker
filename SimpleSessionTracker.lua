@@ -41,6 +41,7 @@ local DEFAULTS = {
     flightTimer = true,
     flightBar = false,
     campTimer = true,
+    foodTimer = true,
     collapsed = false,
     sources = { show = false, mode = "xp" },
     days = {},
@@ -345,8 +346,17 @@ local function BuffAt(i)
         local ok, a = pcall(C_UnitAuras.GetBuffDataByIndex, "player", i)
         if not ok then return false end -- hidden: skip it
         if a then
-            if issecretvalue and issecretvalue(a.name) then return false end
-            return a.name, a.spellId, a.applications, a.duration, a.expirationTime
+            local sec = issecretvalue
+            local id, n, d, e = a.spellId, a.applications, a.duration, a.expirationTime
+            if sec then -- any hidden part counts as unknown
+                if sec(id) then id = nil end
+                if sec(n) then n = nil end
+                if sec(d) then d = nil end
+                if sec(e) then e = nil end
+                -- hidden name (e.g. in dungeons): "" so the scan can still tell the buff by its spell ID
+                if sec(a.name) then return id and "" or false, id, n, d, e end
+            end
+            return a.name, id, n, d, e
         end
         return nil -- end of the list
     end
@@ -372,28 +382,59 @@ function aura.Scan()
             if n then foodNames[#foodNames + 1] = n:lower() end
         end
         aura.foodNames = foodNames
+        aura.drinkName = (SpellName(430) or "drink"):lower()
     end
     local st = {}
+    -- buffs seen by name are remembered by spell ID (account-wide), so they're still known where the game
+    -- hides buff names from addons (dungeons): there the name comes back as "" and the ID finds it
+    local acct = SimpleSessionTrackerAccountDB
+    local ids = acct and acct.auraIds
+    if acct and not ids then ids = {}; acct.auraIds = ids end
     for i = 1, 40 do
         local name, id, count, dur, expires = BuffAt(i)
         if name == nil then break end
+        local learned = false
+        if name == "" then
+            name = id and ids and ids[id] or false
+            learned = name and true
+        end
         if name then
             local n = name:lower()
+            local canon -- what to remember this buff's ID as
             for _, f in ipairs(foodNames) do
-                if n == f or n:find(f, 1, true) then st.food = true end
+                if n == f or n:find(f, 1, true) then
+                    st.food = true
+                    -- eating or drinking (mage Refreshment is both); and the buff's timer and spell, for the bar
+                    local drink = n:find("drink", 1, true) or n == (aura.drinkName or "drink")
+                    local both = n:find("refreshment", 1, true)
+                    if both then st.eat, st.drink = true, true; canon = "refreshment"
+                    elseif drink then st.drink = true; canon = "drink"
+                    else st.eat = true; st.eatId = id; canon = "food" end
+                    if not st.foodExp or (expires and expires > st.foodExp) then
+                        st.foodDur, st.foodExp, st.foodId = dur, expires, id
+                    end
+                    break
+                end
             end
-            if n == "resting" then st.resting, st.restDur, st.restExp = true, dur, expires end
+            if n == "well fed" then st.wellFed = true; canon = "well fed" end
+            if n == "resting" then st.resting, st.restDur, st.restExp = true, dur, expires; canon = "resting" end
             if n == "frequent flier" or n == "frequent flyer" then st.flier = true end -- Legacy perk: flights 20% faster
             if n:find("campfire") then
                 st.fire = true
+                canon = canon or "campfire"
                 -- "Welcoming Campfire": a one-minute countdown while you sit at a fire; stay put and you get
                 -- the camp buffs for an hour (a longer campfire buff is the result, not the countdown)
-                if n == "welcoming campfire" or (dur and dur > 0 and dur <= 120) then st.fireT, st.fireDur, st.fireExp = true, dur, expires end
+                if n == "welcoming campfire" or (dur and dur > 0 and dur <= 120) then
+                    st.fireT, st.fireDur, st.fireExp = true, dur, expires
+                    canon = "welcoming campfire"
+                end
             end
             -- a Legacy perk shares the Well-Rested name; the sleeping bag's buff is the one on a timer
-            if id == aura.WELL_RESTED_ID or ((n == "well-rested" or n == "well rested") and dur and dur > 0) then
+            if id == aura.WELL_RESTED_ID or ((n == "well-rested" or n == "well rested") and (learned or (dur and dur > 0))) then
                 st.wrStacks, st.wrExp = math.max(1, count or 1), expires
+                canon = "well-rested"
             end
+            if canon and id and ids and not learned and ids[id] ~= canon then ids[id] = canon end
         end
     end
     return st
@@ -1856,7 +1897,9 @@ Render = function()
             end
 
             if (db.rows.time and spend.SubTimerNow() ~= nil or false) ~= (spend.flightLaid or false) then Layout(); return end
+            if (db.rows.time and #spend.MealLines() or 0) ~= spend.mealLaid then Layout(); return end
             spend.SubTimerRow()
+            spend.MealRows()
             local list = SubList()
             local want = db.expanded and db.rows[db.expanded] and math.max(1, math.min(#list, db.subRows or 10, SUB_ROWS)) or 0
             if want ~= laidOutSubs then Layout(); return end
@@ -1977,6 +2020,8 @@ Layout = function()
     laidOutSubs = 0
     spend.flightLaid = false
     if spend.flightRow then spend.flightRow:Hide() end
+    spend.mealLaid = 0
+    for _, mr in ipairs(spend.mealRows) do mr:Hide() end
     for _, sr in ipairs(subRows) do sr:Hide() end
     if subRows.thumb then subRows.thumb:Hide() end
     if db.collapsed then
@@ -1999,6 +2044,18 @@ Layout = function()
                     fr:Show()
                     spend.flightLaid = true
                     y = y + SUB_H + 1
+                end
+                if r.key == "time" then
+                    -- eating / drinking, and the Well Fed countdown: their own bars below that
+                    for i = 1, #spend.MealLines() do
+                        local mr = spend.MealRowFrame(i)
+                        mr:ClearAllPoints()
+                        mr:SetPoint("TOPLEFT", 10, -y)
+                        mr:SetPoint("TOPRIGHT", -1, -y)
+                        mr:Show()
+                        spend.mealLaid = i
+                        y = y + SUB_H + 1
+                    end
                 end
                 if r.key == db.expanded then
                     for i = 1, subs do
@@ -2173,7 +2230,7 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "foodTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -4036,6 +4093,11 @@ local function BuildOptions()
         if not v and spend.campBar then spend.campBar:Hide() end
         Render()
     end, "While you're in a sleeping bag, a bar under the Time row counts down until your Well-Rested stacks are full: 3 minutes from nothing, 1 minute if you already have Well-Rested. At a campfire, it counts down the minute until your camp buffs start. Getting up or moving away just ends it.")
+    Box("Eating & drinking timer", function() return db.foodTimer end, function(v)
+        db.foodTimer = v
+        if not v and spend.mealBar then spend.mealBar:Hide() end
+        Render()
+    end, "While you eat or drink, a bar under the Time row counts down the Food / Drink buff and shows your health and mana. It turns green once you're full, so you can get up early. Buff food adds a second bar counting down the 10 seconds of eating until you get Well Fed. Standing up just ends them.")
     Box("Timers: separate bar too", function() return db.flightBar end, function(v)
         db.flightBar = v
         if not v and spend.flightBar then spend.flightBar:Hide() end
@@ -4526,6 +4588,7 @@ function spend.CampTick()
         spend.camp.cur, spend.camp.fire = nil, nil
         if spend.campBar then spend.campBar:Hide() end
     end
+    if not pcall(spend.MealCheck) then spend.meal = nil end
 end
 -- Campfire timer: sitting at a fire gives "Welcoming Campfire", a 60-second countdown (its own timer is used);
 -- when it runs out you have the camp buffs for an hour. Moving cancels it: the bar just goes away.
@@ -4682,6 +4745,194 @@ function spend.SubTimerRow()
     else
         spend.CampRow()
     end
+end
+
+-- Eating & drinking timer: while the Food / Drink buff is on, a bar counts down the buff and shows your
+-- health / mana (green once what you're restoring is full: you can get up). Eating a buff food adds a second
+-- bar: 10 seconds of eating until you get Well Fed. Standing up early just ends both bars.
+spend.WELL_FED_AFTER = 10
+function spend.SafeNum(v) -- hidden ("secret") or missing numbers count as unknown
+    if v == nil or (issecretvalue and issecretvalue(v)) then return nil end
+    return v
+end
+function spend.SpellDesc(id)
+    if not id then return nil end
+    local d
+    if C_Spell and C_Spell.GetSpellDescription then d = C_Spell.GetSpellDescription(id)
+    elseif GetSpellDescription then d = GetSpellDescription(id) end
+    if d == nil or (issecretvalue and issecretvalue(d)) or d == "" then return nil end
+    return d
+end
+function spend.MealCheck()
+    local b = aura.Get()
+    local m, now = spend.meal, GetTime()
+    if not b.food then
+        spend.meal = nil
+        return
+    end
+    -- a new Food/Drink buff (or a fresh one: ate again) starts over
+    if m and b.foodExp and m.exp and math.abs(b.foodExp - m.exp) > 1 then m = nil end
+    if not m then
+        m = { start = now }
+        if b.foodDur and b.foodDur > 0 and b.foodExp and b.foodExp > now then
+            m.start, m.len, m.exp = b.foodExp - b.foodDur, b.foodDur, b.foodExp
+        end
+        spend.meal = m
+        if db.foodTimer and db.flightBar then spend.MealBar():Show() end
+    end
+    m.eat, m.drink = b.eat, b.drink
+    if b.eatId then m.eatId = b.eatId end
+    -- buff food: its spell text says you become well fed after 10 seconds of eating
+    if m.eat and m.buffFood == nil and m.eatId then
+        local d = spend.SpellDesc(m.eatId)
+        if d then m.buffFood = d:lower():find("well fed", 1, true) ~= nil end
+    end
+    if m.buffFood and not m.fedAt and now - m.start >= spend.WELL_FED_AFTER then
+        m.fedAt = now
+    end
+end
+-- health and mana as 0-1 (nil if unknown or not a mana user)
+function spend.MealPools()
+    local SafeNum = spend.SafeNum
+    local hp, hpMax = SafeNum(UnitHealth("player")), SafeNum(UnitHealthMax("player"))
+    local mp, mpMax = SafeNum(UnitPower("player", 0)), SafeNum(UnitPowerMax("player", 0))
+    return (hp and hpMax and hpMax > 0) and hp / hpMax or nil, (mp and mpMax and mpMax > 0) and mp / mpMax or nil
+end
+-- the bars to show right now: { label, value, pct, r, g, b, tip }
+function spend.MealLines()
+    local m = spend.meal
+    if not (m and db.foodTimer and IsLive()) then return {} end
+    local now = GetTime()
+    local t = now - m.start
+    local hp, mp = spend.MealPools()
+    local lines = {}
+    local what = (m.eat and m.drink) and "Eating & drinking" or m.drink and "Drinking" or "Eating"
+    -- full = everything you're restoring is topped off
+    local full = (not m.eat or (hp and hp >= 0.999)) and (not m.drink or not mp or mp >= 0.999)
+    if m.eat and not hp then full = false end
+    local pools = {}
+    if m.eat and hp then pools[#pools + 1] = string.format("HP %d%%", math.floor(hp * 100)) end
+    if m.drink and mp then pools[#pools + 1] = string.format("MP %d%%", math.floor(mp * 100)) end
+    local poolText = #pools > 0 and ("  |cff999999" .. table.concat(pools, "  ") .. "|r") or ""
+    local value, pct
+    if m.len then
+        local left = math.max(0, m.len - t)
+        value, pct = string.format("%d:%02d", math.floor(left / 60), math.floor(left % 60)), math.min(1, t / m.len)
+    else
+        value, pct = string.format("%d:%02d", math.floor(t / 60), math.floor(t % 60)), (m.drink and mp) or hp or 0
+    end
+    if full then
+        lines[1] = { label = "|cff66ff66" .. what .. ": full|r  |cff999999you can get up|r", value = "|cff66ff66done|r", pct = 1, r = 0.45, g = 0.85, b = 0.45 }
+    else
+        lines[1] = { label = "|cffffe0a0" .. what .. "|r" .. poolText, value = "|cffffe0a0" .. value .. "|r", pct = pct, r = 0.95, g = 0.80, b = 0.40 }
+    end
+    if m.buffFood and not (m.fedAt and now - m.fedAt > 6) then
+        if m.fedAt then
+            lines[2] = { label = "|cff66ff66Well Fed|r  |cff999999buff on when you stop eating|r", value = "|cff66ff66done|r", pct = 1, r = 0.45, g = 0.85, b = 0.45, fed = true }
+        else
+            local left = math.max(0, spend.WELL_FED_AFTER - t)
+            lines[2] = { label = "|cffffcc66Well Fed in|r  |cff999999keep eating|r", value = string.format("|cffffcc660:%02d|r", math.ceil(left)),
+                pct = math.min(1, t / spend.WELL_FED_AFTER), r = 1.00, g = 0.70, b = 0.25, fed = true }
+        end
+    end
+    return lines
+end
+function spend.MealTip(fed)
+    if fed then
+        TipTitle("Well Fed", "Buff food gives Well Fed once you've eaten for " .. spend.WELL_FED_AFTER .. " seconds. Stand up before then and you don't get it.")
+    else
+        TipTitle("Eating & drinking", "Counts down the Food / Drink buff and shows your health and mana. Turns green once what you're restoring is full, so you can get up early. Standing up just ends the bar.")
+    end
+end
+-- rows under the Time row (and the flight / sleeping bag bar) in the main window
+spend.mealRows, spend.mealLaid = {}, 0
+function spend.MealRowFrame(i)
+    local fr = spend.mealRows[i]
+    if fr then return fr end
+    fr = CreateFrame("Frame", nil, frame)
+    fr:SetHeight(SUB_H)
+    local bg = fr:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(); bg:SetColorTexture(0.95, 0.80, 0.40, 0.08)
+    fr.fill = fr:CreateTexture(nil, "ARTWORK")
+    fr.fill:SetPoint("TOPLEFT"); fr.fill:SetPoint("BOTTOMLEFT")
+    fr.value = fr:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    fr.value:SetPoint("RIGHT", -6, 0); fr.value:SetJustifyH("RIGHT")
+    fr.label = fr:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    fr.label:SetPoint("LEFT", 4, 0); fr.label:SetPoint("RIGHT", fr.value, "LEFT", -6, 0)
+    fr.label:SetJustifyH("LEFT"); fr.label:SetWordWrap(false)
+    Draggable(fr, frame)
+    fr:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.MealTip(self.fed); GameTooltip:Show()
+    end)
+    fr:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    spend.mealRows[i] = fr
+    return fr
+end
+function spend.MealPaint(fr, ln, alpha, width)
+    fr.label:SetText(ln.label)
+    fr.value:SetText(ln.value)
+    fr.fed = ln.fed
+    fr.fill:SetColorTexture(ln.r, ln.g, ln.b, alpha)
+    fr.fill:SetWidth(math.max(1, width * math.max(0, math.min(1, ln.pct or 0))))
+    fr.fill:Show()
+end
+function spend.MealRows()
+    local lines = spend.MealLines()
+    for i = 1, spend.mealLaid do
+        local fr, ln = spend.mealRows[i], lines[i]
+        if fr and ln then spend.MealPaint(fr, ln, 0.35, fr:GetWidth() or 200) end
+    end
+end
+-- the separate, draggable bar ("Timers: separate bar too"): one line per meal bar
+function spend.MealBar()
+    local b = spend.mealBar
+    if b then return b end
+    b = CreateFrame("Frame", "SimpleSessionTrackerMeal", UIParent)
+    spend.mealBar = b
+    b:SetSize(220, 30)
+    b:SetFrameStrata("MEDIUM")
+    b:SetClampedToScreen(true)
+    b:SetMovable(true)
+    b:EnableMouse(true)
+    b:RegisterForDrag("LeftButton")
+    b:SetScript("OnDragStart", function(self) if not db.locked then self:StartMoving() end end)
+    b:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); db.mealPos = SnapWindow(self) end)
+    local p = db.mealPos
+    if p then b:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else b:SetPoint("TOP", UIParent, "TOP", 0, -220) end
+    local bg = b:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.05, 0.06, 0.8)
+    b.lines = {}
+    for i = 1, 2 do
+        local l = CreateFrame("Frame", nil, b)
+        l:SetPoint("TOPLEFT", 2, -2 - (i - 1) * 28); l:SetPoint("TOPRIGHT", -2, -2 - (i - 1) * 28); l:SetHeight(26)
+        l.fill = l:CreateTexture(nil, "ARTWORK")
+        l.fill:SetPoint("BOTTOMLEFT", 0, 0); l.fill:SetHeight(4)
+        l.label = l:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        l.label:SetPoint("TOPLEFT", 4, -2); l.label:SetPoint("TOPRIGHT", -44, -2); l.label:SetJustifyH("LEFT"); l.label:SetWordWrap(false)
+        l.value = l:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        l.value:SetPoint("TOPRIGHT", -4, -2)
+        l:EnableMouse(false)
+        b.lines[i] = l
+    end
+    b:SetScript("OnUpdate", function(self, el)
+        self.acc = (self.acc or 0) + el
+        if self.acc < 0.2 then return end
+        self.acc = 0
+        local lines = spend.MealLines()
+        if #lines == 0 or not db.flightBar then self:Hide(); return end
+        for i, l in ipairs(self.lines) do
+            local ln = lines[i]
+            if ln then spend.MealPaint(l, ln, 0.9, (self:GetWidth() or 220) - 4); l:Show() else l:Hide() end
+        end
+        self:SetHeight(4 + #lines * 28)
+    end)
+    b:SetScript("OnEnter", function(self)
+        local lines = spend.MealLines()
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); spend.MealTip(false)
+        GameTooltip:AddLine("Drag to move the bar.", 0.6, 0.6, 0.6); GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return b
 end
 
 -- time played on the current level (all play, pauses included): counted here, made exact by /played
