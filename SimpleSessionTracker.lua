@@ -4062,9 +4062,27 @@ local function BuildOptions()
     for _, def in ipairs(ROWS) do
         if not MAIN[def.key] and def.key ~= "pvp" then RowBox(def.key, def.label, ROW_TIPS[def.key]) end
         if def.key == "lootah" then
-            Box("Use Auctionator prices first", function() return db.ahSource == "auctionator" end,
-                function(v) db.ahSource = v and "auctionator" or "tsm"; Render() end,
-                "Off (default): auction prices come from TSM, and Auctionator only fills in items TSM doesn't know. On: Auctionator first, TSM fills the gaps. Used by Loot (auction) and Professions. Prices are taken when you loot, so this changes new loot only.", 18)
+            -- where auction prices come from: pick one (radio buttons), TSM by default
+            local radios = {}
+            local tip = "Where auction prices come from, for Loot (auction) and Professions. The other addon only fills in items the chosen one doesn't know. Prices are taken when you loot, so a change counts for new loot only."
+            for _, opt in ipairs({ { "tsm", "Auction prices: TSM" }, { "auctionator", "Auction prices: Auctionator" } }) do
+                local key = opt[1]
+                local cb = Box(opt[2], function() return (db.ahSource or "tsm") == key end, function()
+                    db.ahSource = key
+                    for _, r in ipairs(radios) do r:SetChecked((db.ahSource or "tsm") == r.key) end
+                    Render()
+                end, tip, 18)
+                cb.key = key
+                radios[#radios + 1] = cb
+                pcall(function() -- round radio look instead of a square checkbox
+                    local tex = "Interface\\Buttons\\UI-RadioButton"
+                    cb:SetSize(16, 16)
+                    cb:SetNormalTexture(tex); cb:GetNormalTexture():SetTexCoord(0, 0.25, 0, 1)
+                    cb:SetPushedTexture(tex); cb:GetPushedTexture():SetTexCoord(0, 0.25, 0, 1)
+                    cb:SetCheckedTexture(tex); cb:GetCheckedTexture():SetTexCoord(0.25, 0.5, 0, 1)
+                    cb:SetHighlightTexture(tex); cb:GetHighlightTexture():SetTexCoord(0.5, 0.75, 0, 1)
+                end)
+            end
         end
     end
     y = y - 6
