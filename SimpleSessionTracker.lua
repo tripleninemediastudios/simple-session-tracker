@@ -4091,7 +4091,8 @@ function G.Draw(f)
         end
         if cnt > 1 and not d.session then G.HLine(f, Y(tot / cnt), { 0.8, 0.8, 0.8 }, "avg " .. METRICS.Fmt(m, tot / cnt)) end
     end
-    if goal then G.HLine(f, Y(goal), { 0.4, 0.9, 0.4 }, "goal " .. METRICS.Fmt(m, goal)) end
+    -- the XP goal is the one for your level now (days do not keep their level), so the label says so
+    if goal then G.HLine(f, Y(goal), { 0.4, 0.9, 0.4 }, (m.key == "xp" and db.goals.xpAuto and spend.MyLevel() and ("goal at lvl " .. spend.MyLevel() .. " ") or "goal ") .. METRICS.Fmt(m, goal)) end
 end
 
 -- redraws at most every 5 seconds on its own; force = right away (after a click)
@@ -4489,7 +4490,6 @@ local function BuildOptions()
                 .. Comma(math.floor(PerHour(s.xp))) .. " XP/hr|r  |cff999999(" .. (PerHour(s.xp) >= now and "beating it" or "under it") .. ")|r") or ""))
         return v .. "%  " .. PaceName(v)
     end, x)
-    xpSl:SetPoint("TOPLEFT", x + 4, y - 18)
     xpInfo:SetPoint("TOPLEFT", x + 4, y - 50)
     -- the suggested pace, marked on the track; the two ends named under it
     local tick = xpSl:CreateTexture(nil, "ARTWORK")
