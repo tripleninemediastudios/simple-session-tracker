@@ -23,7 +23,7 @@ local DEFAULTS = {
     ahSource = "tsm", -- auction prices: "tsm" first (default) or "auctionator" first
     rows = { time = true, xp = true, value = true, lootah = false, net = true,
         skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, quests = false, combat = false },
-    goals = { gold = 0, xp = 0, xpAuto = false },
+    goals = { gold = 0, xp = 0, xpAuto = false, xpPace = 1 }, -- xpPace: the goal pace slider (1 = suggested)
     lootOpen = { craftTime = false, coin = false, items = false, quest = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
     ahBids = {}, -- bids placed and not yet won or outbid
     pvpShow = { hk = true, honor = true, kb = true, deaths = false, wl = false, rank = false },
@@ -615,20 +615,35 @@ local spend = { tags = {} }
 function spend.XpGoalFor(level)
     return math.floor((4000 + 750 * level) / 500 + 0.5) * 500
 end
+-- the goal pace slider: the suggested pace times your pace (1 = suggested, 0.5 = relaxed, 1.5 = top levelers)
+function spend.XpGoalAt(level)
+    local pace = db and db.goals and db.goals.xpPace or 1
+    return math.floor(spend.XpGoalFor(level) * pace / 500 + 0.5) * 500
+end
+function spend.MyLevel()
+    local lvl = UnitLevel("player")
+    if (issecretvalue and issecretvalue(lvl)) or type(lvl) ~= "number" or lvl < 1 then return nil end
+    return lvl
+end
 function spend.XpGoal()
     if not (db and db.goals) then return 0 end
     if not db.goals.xpAuto then return db.goals.xp or 0 end
-    local lvl = UnitLevel("player")
-    if (issecretvalue and issecretvalue(lvl)) or type(lvl) ~= "number" or lvl < 1 then return 0 end
-    if lvl >= MaxLevel() then return 0 end -- no XP to earn at max level
-    return spend.XpGoalFor(lvl)
+    local lvl = spend.MyLevel()
+    if not lvl or lvl >= MaxLevel() then return 0 end -- no XP to earn at max level
+    return spend.XpGoalAt(lvl)
+end
+-- played hours from 1 to max level at a pace (1 = suggested: about 118)
+function spend.HoursToMax(pace)
+    local h = 0
+    for l = 1, MaxLevel() - 1 do h = h + (spend.LEVEL_XP[l] or 0) / spend.XpGoalFor(l) end
+    return h / (pace or 1)
 end
 -- PLAYER_LEVEL_UP: one grey chat line with the new auto goal
 function spend.XpGoalLevelUp(newLvl)
     if not (db and db.goals and db.goals.xpAuto) then return end
     if (issecretvalue and issecretvalue(newLvl)) or type(newLvl) ~= "number" or newLvl >= MaxLevel() then return end
-    print(TAG .. "|cff999999XP goal now " .. Comma(spend.XpGoalFor(newLvl)) .. "/hr (suggested)|r")
-    if spend.xpBox and not spend.xpBox:HasFocus() then spend.xpBox:SetText(tostring(spend.XpGoalFor(newLvl))) end
+    print(TAG .. "|cff999999XP goal now " .. Comma(spend.XpGoalAt(newLvl)) .. "/hr (goal pace)|r")
+    if spend.xpSlider and spend.xpSlider:IsVisible() then spend.xpSlider.Refresh() end -- settings open: new number now
 end
 function spend.Tag(label, amount, onTake)
     spend.tags[#spend.tags + 1] = { label = label, amount = amount, untilT = GetTime() + 5, onTake = onTake }
@@ -1758,7 +1773,7 @@ local function RowTip(r)
         TipTitle("XP", "All XP gained: kills, quests, exploring and anything else.")
         TipLine("Per hour", Comma(PerHour(s.xp)))
         local xg = spend.XpGoal()
-        if xg > 0 then TipLine("Goal", Comma(xg) .. "/hr" .. (db.goals.xpAuto and "  |cff999999suggested|r" or "") .. string.format("  |cff999999%d%%|r", PerHour(s.xp) / xg * 100)) end
+        if xg > 0 then TipLine("Goal", Comma(xg) .. "/hr" .. (db.goals.xpAuto and ("  |cff999999" .. math.floor((db.goals.xpPace or 1) * 100 + 0.5) .. "% pace|r") or "") .. string.format("  |cff999999%d%%|r", PerHour(s.xp) / xg * 100)) end
         TipLine("From kills", Comma(s.killXP))
         TipLine("From quests", Comma(s.questXP or 0))
         TipLine("Exploring and other", Comma(math.max(0, s.xp - s.killXP - QuestXPInSources(s))))
@@ -4208,13 +4223,18 @@ local function Slider(parent, label, y, minV, maxV, step, get, set, fmt, x)
     track:SetColorTexture(0.25, 0.25, 0.28, 1)
     sl:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal")
     sl:EnableMouse(true)
-    local function Label(v) t:SetText(label .. ":  |cffffffff" .. string.format(fmt, v) .. "|r") end
-    sl:SetScript("OnShow", function(self) self:SetValue(get()); Label(get()) end)
-    sl:SetScript("OnValueChanged", function(_, v)
+    local function Label(v) t:SetText(label .. ":  |cffffffff" .. (type(fmt) == "function" and fmt(v) or string.format(fmt, v)) .. "|r") end
+    -- shown or refreshed: the thumb moves to the saved value without saving anything
+    function sl.Refresh() sl.quiet = true; sl:SetValue(get()); sl.quiet = nil; Label(get()) end
+    sl:SetScript("OnShow", sl.Refresh)
+    sl:SetScript("OnValueChanged", function(self, v)
+        if self.quiet then return end
         v = math.floor(v / step + 0.5) * step
-        set(v); Label(v)
+        local snapped = set(v) -- a setter can snap the value (e.g. to a marked default)
+        if snapped and snapped ~= v then self:SetValue(snapped); return end
+        Label(v)
     end)
-    return sl
+    return sl, t
 end
 
 local function BuildOptions()
@@ -4432,23 +4452,61 @@ local function BuildOptions()
     PvPOpt("Battlegrounds won / lost", "wl", "Shown as wins-losses, e.g. 3-1.")
     PvPOpt("Rank", "rank", "Your current PvP rank. Hover the row for progress to the next one.")
     y = y - 6
-    Section("Goals  |cff888888(0 = off)|r")
-    NumberBox("Gold per hour (g)", function() return db.goals.gold end, function(v) db.goals.gold = v end,
-        "The loot rows' per-hour rate turns green when you beat it, orange when you're under it.")
-    local xpAutoBox
-    local xpBox = NumberBox("XP per hour", function() return spend.XpGoal() end, function(v)
-        if db.goals.xpAuto and v == spend.XpGoal() then return end -- left untouched: keep auto
-        db.goals.xpAuto = false; db.goals.xp = v
-        if xpAutoBox then xpAutoBox:SetChecked(false) end
-    end, "The XP row's per-hour rate turns green when you beat it, orange when you're under it. Typing your own number turns Use Suggested Goal Pace off.")
-    spend.xpBox = xpBox -- the level-up line refreshes it, so a box left open keeps the new level's number
-    xpAutoBox = Box("Use Suggested Goal Pace", function() return db.goals.xpAuto end, function(v)
-        db.goals.xpAuto = v
-        xpBox:SetText(spend.XpGoal() > 0 and tostring(spend.XpGoal()) or "")
+    Section("Goals")
+    NumberBox("Gold per hour goal (g)", function() return db.goals.gold end, function(v) db.goals.gold = v end,
+        "The loot rows' per-hour rate turns green when you beat it, orange when you're under it. Empty or 0 = off.")
+    -- XP goal: a pace slider. Far left = off; then relaxed to top levelers around the suggested pace (100%,
+    -- marked, and the slider snaps to it). The goal follows your level. A number set with /sst goal xp shows as Custom.
+    local function PaceName(p)
+        return p <= 55 and "Relaxed" or p <= 80 and "Casual" or p < 100 and "Steady" or p == 100 and "Suggested"
+            or p <= 125 and "Fast" or "Top levelers"
+    end
+    local xpSl, xpLabel
+    local xpInfo = o:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    xpSl, xpLabel = Slider(o, "XP per hour goal", y, 30, 150, 5, function()
+        if db.goals.xpAuto then return math.floor((db.goals.xpPace or 1) * 100 + 0.5) end
+        local xp, lvl = db.goals.xp or 0, spend.MyLevel()
+        if xp <= 0 then return 30 end
+        return lvl and math.max(35, math.min(150, math.floor(xp / spend.XpGoalFor(lvl) * 20 + 0.5) * 5)) or 100 -- custom: about there
+    end, function(v)
+        if v < 35 then db.goals.xpAuto = false; db.goals.xp = 0; Render(); return end
+        if math.abs(v - 100) <= 5 and v ~= 100 then return 100 end -- a slight snap onto the suggested pace
+        db.goals.xpAuto, db.goals.xpPace = true, v / 100
         Render()
-    end, "Sets the XP goal for you and raises it as you level: about 13,000/hr at level 12, 27,500 at 31, 38,000 at 45 and 48,500 at 59. "
-        .. "That's a steady, experienced pace (about 118 hours, 5 days, played from 1 to 60). Turn it off to keep your own number.", 18)
-    spend.xpAutoBox = xpAutoBox -- /sst goal refreshes it when the settings are open
+    end, function(v)
+        local info
+        if not db.goals.xpAuto and (db.goals.xp or 0) > 0 then
+            info = "Set with /sst goal xp: drag to use a pace instead"
+            xpInfo:SetText("|cff999999" .. info .. "|r")
+            return "Custom " .. Comma(db.goals.xp) .. "/hr"
+        end
+        if v < 35 or not db.goals.xpAuto then xpInfo:SetText("|cff999999Drag right to set a goal that rises as you level|r"); return "Off" end
+        local now = spend.XpGoal()
+        xpInfo:SetText("|cff999999" .. (now > 0 and (Comma(now) .. " XP/hr now, ") or "") .. "about "
+            .. math.floor(spend.HoursToMax(v / 100) + 0.5) .. " h played from 1 to " .. MaxLevel() .. "|r")
+        return v .. "%  " .. PaceName(v)
+    end, x)
+    xpSl:SetPoint("TOPLEFT", x + 4, y - 18)
+    xpInfo:SetPoint("TOPLEFT", x + 4, y - 50)
+    -- the suggested pace, marked on the track; the two ends named under it
+    local tick = xpSl:CreateTexture(nil, "ARTWORK")
+    tick:SetColorTexture(1, 0.82, 0, 0.9); tick:SetSize(2, 12)
+    tick:SetPoint("CENTER", xpSl, "LEFT", (100 - 30) / (150 - 30) * xpSl:GetWidth(), 0)
+    local function End(text, point)
+        local fs = o:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        fs:SetPoint(point, xpSl, point == "TOPLEFT" and "BOTTOMLEFT" or "BOTTOMRIGHT", 0, -1); fs:SetText(text)
+    end
+    End("Off", "TOPLEFT"); End("Top levelers", "TOPRIGHT")
+    xpSl:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        TipTitle("XP per hour goal", "Your XP rate turns green when you beat it, orange when you're under it. The goal rises as you level. "
+            .. "100% (the gold mark) is the suggested pace, a steady experienced leveler: about 13,000 XP/hr at level 12, 38,000 at 45 and 48,500 at 59, "
+            .. "about 118 hours played from 1 to 60. Relaxed is about half that; top levelers are about 1.5 times it. Far left turns it off.")
+        GameTooltip:Show()
+    end)
+    xpSl:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    spend.xpSlider = xpSl -- refreshed on level-up and by /sst goal
+    y = y - 76
     y = y - 6
     Section("Other windows")
     Box("Show sources window", function() return db.sources.show end, function(v) SetSourcesShown(v) end,
@@ -5797,6 +5855,8 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         SetGraphShown(not db.graph.show)
     elseif cmd == "goal" then
         local what, amount = arg:match("^(%a+)%s*(%S*)")
+        local pct = amount and tonumber(amount:match("^(%d+)%%$") or "") -- 120% = the goal pace slider
+        if pct and what == "xp" then db.goals.xpPace = math.max(0.3, math.min(1.5, pct / 100)); amount = "auto" end
         local auto = amount == "auto"
         local k = amount and amount:match("^(%d+%.?%d*)k$") -- 60k = 60,000
         amount = k and math.floor(tonumber(k) * 1000) or tonumber(amount)
@@ -5805,12 +5865,11 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         if what == "gold" then db.goals.gold = amount
         elseif what == "xp" then db.goals.xpAuto = auto; if not auto then db.goals.xp = amount end
         elseif what == "off" then db.goals.gold, db.goals.xp, db.goals.xpAuto = 0, 0, false
-        else print(TAG .. "/sst goal gold 10  (10g per hour)  |  /sst goal xp 60000  |  /sst goal xp auto  (the suggested pace for your level)  |  /sst goal off") end
-        if spend.xpAutoBox then spend.xpAutoBox:SetChecked(db.goals.xpAuto and true or false) end -- settings open: show it now
-        if spend.xpBox and not spend.xpBox:HasFocus() then spend.xpBox:SetText(spend.XpGoal() > 0 and tostring(spend.XpGoal()) or "") end
+        else print(TAG .. "/sst goal gold 10  (10g per hour)  |  /sst goal xp 60000  |  /sst goal xp auto  (a goal that rises as you level)  |  /sst goal xp 120%  (its pace)  |  /sst goal off") end
+        if spend.xpSlider and spend.xpSlider:IsVisible() then spend.xpSlider.Refresh() end -- settings open: show it now
         local xg = spend.XpGoal()
         print(TAG .. "goals: " .. (db.goals.gold > 0 and (db.goals.gold .. "g/hr") or "no gold goal") .. ", "
-            .. (xg > 0 and (Comma(xg) .. " XP/hr" .. (db.goals.xpAuto and " (suggested, rises as you level)" or "")) or (db.goals.xpAuto and "suggested XP goal (none at max level)" or "no XP goal")))
+            .. (xg > 0 and (Comma(xg) .. " XP/hr" .. (db.goals.xpAuto and (" (" .. math.floor((db.goals.xpPace or 1) * 100 + 0.5) .. "% pace, rises as you level)") or "")) or (db.goals.xpAuto and "XP goal by pace (none at max level)" or "no XP goal")))
     elseif cmd == "report" then
         Report(arg)
     elseif cmd == "minimap" then
