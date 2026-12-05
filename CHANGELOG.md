@@ -1,6 +1,8 @@
 # Changelog
 
-## 1.5.8
+## Unreleased
+
+- Lighter on performance, nothing changes in what it shows: it only listens to your own buffs and casts (not every player and mob around you, which adds up in groups and dungeons), works out only the rows you have turned on, and does less work on every frame and event.
 
 - No more Lua error windows from this addon: any error it still hits (in a menu, tooltip or command) shows as one short line in chat instead, with a brief description (like "line 1234: attempt to index a nil value"), and is saved for a bug report. Other addons' errors are untouched.
 

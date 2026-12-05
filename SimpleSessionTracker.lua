@@ -203,15 +203,21 @@ local function DayLabel(key, fmt)
     return date(fmt or "%a %b %d", time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 12 }))
 end
 
-local function Today()
-    local k = date("%Y-%m-%d")
-    local d = db.days[k]
-    if not d then
-        d = NewSegment(DayLabel(k))
-        d.day = k
-        db.days[k] = d
+-- (runs every frame from the clock, so the date text is only worked out once a second, not every frame)
+local Today
+do
+    local key, at = nil, -1
+    Today = function()
+        local now = time()
+        if now ~= at then at, key = now, date("%Y-%m-%d") end
+        local d = db.days[key]
+        if not d then
+            d = NewSegment(DayLabel(key))
+            d.day = key
+            db.days[key] = d
+        end
+        return d
     end
-    return d
 end
 
 -- Everything that happens counts into the session, today, and the dungeon run while you're inside it.
@@ -1852,54 +1858,59 @@ Render = function()
                 time  = Clock(s.elapsed) .. mark,
                 xp    = Comma(s.xp) .. GoalRate(Short(PerHour(s.xp)), PerHour(s.xp), db.goals.xp) .. (eta and ("  |cff999999lvl " .. Dur(eta) .. "|r") or ""),
                 value = Money(total) .. GoalRate(Money(PerHour(total), true), PerHour(total), db.goals.gold * 10000),
-                lootah = (function()
+                lootah = function()
                     local t = s.coin + (s.lootAH or s.loot)
                     return Money(t) .. GoalRate(Money(PerHour(t), true), PerHour(t), db.goals.gold * 10000)
-                end)(),
-                net = (function()
+                end,
+                net = function()
                     local n = NetOf(s)
                     if next(s.inc) == nil and next(s.exp) == nil then return "|cff888888none yet|r" end
                     return SignedMoney(n) .. (db.perHour and ("  |cff999999" .. SignedMoney(PerHour(n), true) .. "/hr|r") or "")
-                end)(),
-                exp = (function()
+                end,
+                exp = function()
                     local e = SumTbl(s.exp)
                     if e == 0 then return "|cff888888none yet|r" end
                     return "|cffff6666-|r" .. Money(e) .. Rate(Money(PerHour(e), true))
-                end)(),
-                zones = (function()
+                end,
+                zones = function()
                     local list = spend.ZoneList(s)
                     if #list == 0 then return "|cff888888none yet|r" end
                     return list[1].name .. (#list > 1 and ("  |cff999999(" .. #list .. " zones)|r") or "")
-                end)(),
-                ah = (function()
+                end,
+                ah = function()
                     local sold, bought, dep, nSold, nFail = spend.ah.Totals(s)
                     if sold + bought + dep + nFail + (s.ahOutbid or 0) == 0 and next(s.ahPost) == nil then return "|cff888888none yet|r" end
                     return SignedMoney(sold - bought - dep, true) .. "  |cff999999(" .. nSold .. " sold"
                         .. (nFail > 0 and (", |cffffaa44" .. nFail .. " failed|r|cff999999") or "") .. ")|r"
-                end)(),
+                end,
                 quests = s.quests == 0 and "|cff888888none yet|r"
                     or (s.quests .. " done  " .. Short(s.questXP) .. " XP  " .. Money(s.questGold, true)),
                 combat = s.fights == 0 and "|cff888888none yet|r"
                     or (string.format("%d%%", CombatPct(s)) .. "  |cff999999(" .. s.fights .. " fights)|r"),
                 pvp = PvPText(s, IsLive()),
-                rep = (function()
+                rep = function()
                     local list = RepList(s)
                     if #list == 0 then return "|cff888888none yet|r" end
                     local total = 0
                     for _, e in ipairs(list) do total = total + e.v end
                     return Signed(total) .. "  |cff999999(" .. #list .. (#list == 1 and " faction)" or " factions)") .. "|r"
-                end)(),
+                end,
                 gather = spend.ProfText(s),
-                skills = (function()
+                skills = function()
                     local g, n = SkillTotal(s)
                     if n == 0 then return "|cff888888none yet|r" end
                     return "+" .. g .. "  |cff999999(" .. n .. (n == 1 and " skill)" or " skills)") .. "|r"
-                end)(),
+                end,
             }
             local rx = IsLive() and GetXPExhaustion and GetXPExhaustion()
             local rested = not (issecretvalue and issecretvalue(rx)) and rx and rx > 0
             for _, r in ipairs(rows) do
-                r.value:SetText(v[r.key])
+                -- only the rows you show are worked out (the busier ones are functions, run here when needed)
+                if db.rows[r.key] then
+                    local val = v[r.key]
+                    if type(val) == "function" then val = val() end
+                    r.value:SetText(val)
+                end
                 if r.key == "xp" then r.label:SetText(rested and "XP |cff4da6ffrested|r" or "XP") end
             end
 
@@ -4228,7 +4239,11 @@ for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "
     "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
     "MAIL_SHOW", "MAIL_CLOSED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "UPDATE_INVENTORY_DURABILITY",
     "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "UNIT_AURA" }) do
-    pcall(ev.RegisterEvent, ev, e) -- some events only exist on some clients (CRAFT_SHOW is gone on newer ones)
+    -- some events only exist on some clients (CRAFT_SHOW is gone on newer ones). Unit events are only wanted
+    -- for you: registered for "player" alone, so other players' and mobs' buffs and casts (lots in groups) never reach us
+    if not (e:sub(1, 5) == "UNIT_" and ev.RegisterUnitEvent and pcall(ev.RegisterUnitEvent, ev, e, "player")) then
+        pcall(ev.RegisterEvent, ev, e)
+    end
 end
 
 -- The clock runs here rather than on the window, so it keeps counting while the window is hidden.
@@ -4870,7 +4885,7 @@ local function OnLoot(msg)
 end
 
 -- diagnostics: when the game blocks something and blames this addon, keep a note of what and when
-local recentEvents = {}
+local recentEvents = { t = {} }
 ev:SetScript("OnEvent", function(_, event, ...)
     -- the game can hide event details (chat lines, units) as "secret" values the addon may not read: skip those events
     if issecretvalue then
@@ -4885,7 +4900,9 @@ ev:SetScript("OnEvent", function(_, event, ...)
     end
     if event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_ENTERING_WORLD" then spend.aura.dirty = true end
     if event ~= "UPDATE_BATTLEFIELD_SCORE" then
-        table.insert(recentEvents, 1, date("%H:%M:%S") .. " " .. event)
+        -- only read when an action is blocked: keep it cheap (the time is formatted then, not on every event)
+        table.insert(recentEvents, 1, event); table.insert(recentEvents.t, 1, time())
+        recentEvents.t[13] = nil
         recentEvents[13] = nil
     end
     if event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
@@ -4901,7 +4918,11 @@ ev:SetScript("OnEvent", function(_, event, ...)
             table.insert(db.blocked, 1, {
                 when = date("%Y-%m-%d %H:%M:%S"), event = event, func = tostring(what),
                 combat = InCombatLockdown() and true or false, open = table.concat(open, ", "),
-                recent = { unpack(recentEvents) }, stack = debugstack and debugstack(2, 12, 0) or nil,
+                recent = (function()
+                    local r = {}
+                    for i, e in ipairs(recentEvents) do r[i] = date("%H:%M:%S", recentEvents.t[i] or time()) .. " " .. e end
+                    return r
+                end)(), stack = debugstack and debugstack(2, 12, 0) or nil,
             })
             for i = #db.blocked, 11, -1 do db.blocked[i] = nil end
         end
