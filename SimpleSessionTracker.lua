@@ -20,6 +20,7 @@ local SRC_ITEM = "Opened containers"
 local SRC_OTHER = "Other"
 
 local DEFAULTS = {
+    ahSource = "tsm", -- auction prices: "tsm" first (default) or "auctionator" first
     rows = { time = true, xp = true, value = true, lootah = false, net = true,
         skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, quests = false, combat = false },
     goals = { gold = 0, xp = 0 },
@@ -847,23 +848,28 @@ function spend.CraftOpen(kind)
     else c.prof, c.want = nil, nil end
     if c.prof == "UNKNOWN" or c.prof == "" then c.prof = nil end
 end
--- What an item is worth, in copper each: the auction price from TSM, or Auctionator if TSM doesn't know it
--- (both optional), otherwise what a vendor pays. Second value: the vendor price; third: true if AH.
+-- What an item is worth, in copper each: the auction price from TSM or Auctionator (both optional; the
+-- "Auction prices from" setting picks which is asked first, TSM by default, the other fills gaps),
+-- otherwise what a vendor pays. Second value: the vendor price; third: true if AH.
+spend.priceFrom = {
+    tsm = function(id)
+        if not (TSM_API and TSM_API.GetCustomPriceValue) then return nil end
+        local ok, v = pcall(TSM_API.GetCustomPriceValue, "dbmarket", "i:" .. id) -- TSM's market value
+        if ok and type(v) == "number" and v > 0 then return v end
+    end,
+    auctionator = function(id)
+        local api = Auctionator and Auctionator.API and Auctionator.API.v1
+        if not (api and api.GetAuctionPriceByItemID) then return nil end
+        local ok, v = pcall(api.GetAuctionPriceByItemID, "SimpleSessionTracker", id) -- last-scanned price
+        if ok and type(v) == "number" and v > 0 then return v end
+    end,
+}
 function spend.ItemValue(link)
     local id = link and tonumber(link:match("item:(%d+)"))
     if not id then return 0, 0, false end
     local vend = select(11, GetInfo(link)) or 0
-    local ah
-    -- TSM's market value first, Auctionator's last-scanned price if TSM doesn't know the item
-    if TSM_API and TSM_API.GetCustomPriceValue then
-        local ok, v = pcall(TSM_API.GetCustomPriceValue, "dbmarket", "i:" .. id)
-        if ok and type(v) == "number" and v > 0 then ah = v end
-    end
-    local api = Auctionator and Auctionator.API and Auctionator.API.v1
-    if not ah and api and api.GetAuctionPriceByItemID then
-        local ok, v = pcall(api.GetAuctionPriceByItemID, "SimpleSessionTracker", id)
-        if ok and type(v) == "number" and v > 0 then ah = v end
-    end
+    local first = (db and db.ahSource == "auctionator") and "auctionator" or "tsm"
+    local ah = spend.priceFrom[first](id) or spend.priceFrom[first == "tsm" and "auctionator" or "tsm"](id)
     return ah or vend, vend, ah ~= nil
 end
 
@@ -1572,7 +1578,7 @@ local function RowTip(r)
     elseif k == "lootah" then
         local tsm = TSM_API and TSM_API.GetCustomPriceValue
         local atr = Auctionator and Auctionator.API and Auctionator.API.v1
-        TipTitle("Loot (auction)", "Gold you looted plus what your looted items are worth at the auction house: TSM's market value, or Auctionator's last scan if TSM doesn't know the item. Items neither knows count at vendor price. Quest reward items stay at vendor price. Prices are taken when you loot. Loot from before this row existed counts at vendor price.")
+        TipTitle("Loot (auction)", "Gold you looted plus what your looted items are worth at the auction house: " .. (db.ahSource == "auctionator" and "Auctionator's last scan, or TSM's market value if Auctionator doesn't know the item" or "TSM's market value, or Auctionator's last scan if TSM doesn't know the item") .. " (change it in settings). Items neither knows count at vendor price. Quest reward items stay at vendor price. Prices are taken when you loot. Loot from before this row existed counts at vendor price.")
         if not (tsm or atr) then GameTooltip:AddLine("TSM or Auctionator isn't loaded, so this matches the vendor value.", 1, 0.5, 0.3, true) end
         local t = s.coin + (s.lootAH or s.loot)
         TipLine("Per hour", Money(PerHour(t)))
@@ -4055,6 +4061,11 @@ local function BuildOptions()
     Section("Extra rows")
     for _, def in ipairs(ROWS) do
         if not MAIN[def.key] and def.key ~= "pvp" then RowBox(def.key, def.label, ROW_TIPS[def.key]) end
+        if def.key == "lootah" then
+            Box("Use Auctionator prices first", function() return db.ahSource == "auctionator" end,
+                function(v) db.ahSource = v and "auctionator" or "tsm"; Render() end,
+                "Off (default): auction prices come from TSM, and Auctionator only fills in items TSM doesn't know. On: Auctionator first, TSM fills the gaps. Used by Loot (auction) and Professions. Prices are taken when you loot, so this changes new loot only.", 18)
+        end
     end
     y = y - 6
     Section("Window")
