@@ -40,7 +40,8 @@ local DEFAULTS = {
     showETA = true,
     flightTimer = true,
     flightBar = false,
-    campTimer = true,
+    campTimer = true, -- sleeping bag bar
+    fireTimer = true, -- campfire bar
     foodTimer = true,
     collapsed = false,
     sources = { show = false, mode = "xp" },
@@ -2249,7 +2250,7 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "foodTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -3982,13 +3983,14 @@ local function Checkbox(parent, label, y, get, set, tip, x)
     return cb
 end
 
-local function Slider(parent, label, y, minV, maxV, step, get, set, fmt)
+local function Slider(parent, label, y, minV, maxV, step, get, set, fmt, x)
+    local px = (x or 14) + 4
     local t = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    t:SetPoint("TOPLEFT", 18, y)
+    t:SetPoint("TOPLEFT", px, y)
     local sl = CreateFrame("Slider", nil, parent)
     sl:SetOrientation("HORIZONTAL")
     sl:SetSize(220, 16)
-    sl:SetPoint("TOPLEFT", 18, y - 18)
+    sl:SetPoint("TOPLEFT", px, y - 18)
     sl:SetMinMaxValues(minV, maxV)
     sl:SetValueStep(step)
     if sl.SetObeyStepOnDrag then sl:SetObeyStepOnDrag(true) end
@@ -4009,7 +4011,7 @@ end
 local function BuildOptions()
     local o = CreateFrame("Frame", "SimpleSessionTrackerOptions", UIParent)
     options = o
-    o:SetSize(540, 400)
+    o:SetSize(818, 400) -- three columns; the height is set at the end
     o:SetPoint("CENTER")
     o:SetFrameStrata("HIGH") -- same layer as the graph: whichever you click or open last is on top
     o:SetToplevel(true)
@@ -4079,8 +4081,9 @@ local function BuildOptions()
         combat = "Share of time spent in combat, and number of fights.",
     }
     local MAIN = { time = true, xp = true, value = true, net = true }
+    local COL2, COL3 = 282, 550 -- three columns: rows (x = 14) | timer bars & window | tracking
 
-    -- left column: what the window shows
+    -- column 1: which rows the window shows
     Section("Main rows")
     for _, def in ipairs(ROWS) do
         if MAIN[def.key] then RowBox(def.key, def.label, ROW_TIPS[def.key]) end
@@ -4093,7 +4096,7 @@ local function BuildOptions()
             -- where auction prices come from: pick one (radio buttons), TSM by default
             local radios = {}
             local tip = "Where auction prices come from, for Loot (auction) and Professions. The other addon only fills in items the chosen one doesn't know. Prices are taken when you loot, so a change counts for new loot only."
-            for _, opt in ipairs({ { "tsm", "Auction prices: TSM" }, { "auctionator", "Auction prices: Auctionator" } }) do
+            for _, opt in ipairs({ { "tsm", "Prices: TSM" }, { "auctionator", "Prices: Auctionator" } }) do
                 local key = opt[1]
                 local cb = Box(opt[2], function() return (db.ahSource or "tsm") == key end, function()
                     db.ahSource = key
@@ -4113,32 +4116,45 @@ local function BuildOptions()
             end
         end
     end
+    local col1Y = y
+
+    -- column 2: the timer bars, then how the window looks
+    x, y = COL2, -36
+    Section("Timer bars  |cff888888(under the Time row)|r")
+    Box("Flight", function() return db.flightTimer end, function(v)
+        db.flightTimer = v
+        if not v and spend.flightBar then spend.flightBar:Hide() end
+        Render()
+    end, "On a flight path: where you're going and the time left. Each route is learned the first time you fly it (for all your characters).")
+    Box("Sleeping bag", function() return db.campTimer end, function(v)
+        db.campTimer = v
+        if not v and spend.campBar and not spend.CampCur() then spend.campBar:Hide() end
+        Render()
+    end, "In a sleeping bag: counts down until your Well-Rested stacks are full. 3 minutes from nothing, 1 minute if you already have Well-Rested. Getting up just ends it.")
+    Box("Campfire", function() return db.fireTimer end, function(v)
+        db.fireTimer = v
+        if not v and spend.campBar and not spend.CampCur() then spend.campBar:Hide() end
+        Render()
+    end, "Sitting at a campfire: counts down the minute until your camp buffs start. Moving away just ends it.")
+    Box("Eating & drinking", function() return db.foodTimer end, function(v)
+        db.foodTimer = v
+        if not v and spend.mealBar then spend.mealBar:Hide() end
+        Render()
+    end, "While you eat or drink: time left on the Food / Drink buff and your health and mana. Turns green once you're full, so you can get up early. Standing up just ends it.")
+    Box("Also as separate bars", function() return db.flightBar end, function(v)
+        db.flightBar = v
+        if not v then
+            if spend.flightBar then spend.flightBar:Hide() end
+            if spend.campBar then spend.campBar:Hide() end
+            if spend.mealBar then spend.mealBar:Hide() end
+        end
+    end, "Also show the bars that are on as their own small bars you can drag anywhere, handy if you hide the main window. Starts with the next flight, sleep, campfire or meal.")
     y = y - 6
     Section("Window")
     Box("Show per-hour rates", function() return db.perHour end, function(v) db.perHour = v; Render() end,
         "Adds rates like 87.0k/hr next to XP, gold and net gold.")
     Box("Show time to level", function() return db.showETA end, function(v) db.showETA = v; Render() end,
         "Adds \"lvl 42m\" to the XP row: how long to your next level at your current XP per hour.")
-    Box("Flight timer", function() return db.flightTimer end, function(v)
-        db.flightTimer = v
-        if not v and spend.flightBar then spend.flightBar:Hide() end
-        Render()
-    end, "While you're on a flight path, a bar under the Time row shows where you're going and the time left. Each route is learned the first time you fly it (for all your characters).")
-    Box("Sleeping bag & campfire timer", function() return db.campTimer end, function(v)
-        db.campTimer = v
-        if not v and spend.campBar then spend.campBar:Hide() end
-        Render()
-    end, "While you're in a sleeping bag, a bar under the Time row counts down until your Well-Rested stacks are full: 3 minutes from nothing, 1 minute if you already have Well-Rested. At a campfire, it counts down the minute until your camp buffs start. Getting up or moving away just ends it.")
-    Box("Eating & drinking timer", function() return db.foodTimer end, function(v)
-        db.foodTimer = v
-        if not v and spend.mealBar then spend.mealBar:Hide() end
-        Render()
-    end, "While you eat or drink, a bar under the Time row counts down the Food / Drink buff and shows your health and mana. It turns green once you're full, so you can get up early. Standing up just ends it.")
-    Box("Timers: separate bar too", function() return db.flightBar end, function(v)
-        db.flightBar = v
-        if not v and spend.flightBar then spend.flightBar:Hide() end
-        if not v and spend.campBar then spend.campBar:Hide() end
-    end, "Also show the flight, sleeping bag and campfire countdowns as their own small bars you can drag anywhere, handy if you hide the main window. Starts with your next flight or sleep.")
     lockCheck = Box("Lock window position", function() return db.locked end, SetLocked,
         "Stops the windows being dragged by accident. Same as the padlock in the title bar.")
     Box("Show minimap button", function() return db.minimap.show end, function(v)
@@ -4146,21 +4162,21 @@ local function BuildOptions()
         if v then minimapBtn:Show() else minimapBtn:Hide() end
     end, "Left-click shows or hides the window, right-click opens settings, shift-click resets. /sst minimap brings it back.")
     y = y - 6
-    Slider(o, "Size", y, 0.5, 2, 0.05, function() return db.scale end, function(v) db.scale = v; Layout() end, "%.2f"); y = y - 44
+    Slider(o, "Size", y, 0.5, 2, 0.05, function() return db.scale end, function(v) db.scale = v; Layout() end, "%.2f", x); y = y - 44
     Slider(o, "Width", y, 180, 500, 5, function() return db.width or WIDTH end, function(v)
         db.width = v; if frame then frame:SetWidth(v) end
-    end, "%d"); y = y - 44
+    end, "%d", x); y = y - 44
     Slider(o, "Lines under an opened row", y, 5, SUB_ROWS, 1, function() return db.subRows or 10 end, function(v)
         db.subRows = v; Layout()
-    end, "%d"); y = y - 44
+    end, "%d", x); y = y - 44
     Slider(o, "Background opacity", y, 0, 1, 0.05, function() return db.alpha end, function(v)
         db.alpha = v; bg:SetColorTexture(0.05, 0.05, 0.06, v)
         if srcFrame then srcFrame.bg:SetColorTexture(0.05, 0.05, 0.06, v) end
-    end, "%.2f"); y = y - 46
-    local leftY = y
+    end, "%.2f", x); y = y - 46
+    local leftY = math.min(col1Y, y)
 
-    -- right column: what gets tracked
-    x, y = 284, -36
+    -- column 3: what gets tracked
+    x, y = COL3, -36
     Section("Tracking")
     Box("Record dungeon runs", function() return db.recordDungeons end, function(v)
         db.recordDungeons = v
@@ -4197,7 +4213,7 @@ local function BuildOptions()
     y = y - 6
     Section("Goals  |cff888888(0 = off)|r")
     NumberBox("Gold per hour (g)", function() return db.goals.gold end, function(v) db.goals.gold = v end,
-        "The Total row's per-hour rate turns green when you beat it, orange when you're under it.")
+        "The loot rows' per-hour rate turns green when you beat it, orange when you're under it.")
     NumberBox("XP per hour", function() return db.goals.xp end, function(v) db.goals.xp = v end,
         "The XP row's per-hour rate turns green when you beat it, orange when you're under it.")
     y = y - 6
@@ -4640,7 +4656,7 @@ function spend.FireCheck()
         local len, start = 60, now
         if b.fireDur and b.fireDur > 0 and b.fireExp and b.fireExp > now then len, start = b.fireDur, b.fireExp - b.fireDur end
         c.fire = { fire = true, start = start, len = len }
-        if db.campTimer and db.flightBar then spend.CampBar():Show() end
+        if db.fireTimer and db.flightBar then spend.CampBar():Show() end
     elseif b.fireT and f and b.fireDur and b.fireDur > 0 and b.fireExp and math.abs(f.start + f.len - b.fireExp) > 1 then
         f.start, f.len = b.fireExp - b.fireDur, b.fireDur -- the countdown restarted (sat down again)
     elseif not b.fireT and f then
@@ -4654,7 +4670,8 @@ function spend.FireCheck()
 end
 -- what the camp bar shows: the sleeping bag first, else the campfire
 function spend.CampCur()
-    return spend.camp.cur or spend.camp.fire
+    -- each bar has its own setting: sleeping bag (campTimer) and campfire (fireTimer)
+    return (db.campTimer and spend.camp.cur) or (db.fireTimer and spend.camp.fire) or nil
 end
 function spend.CampCheck()
     local c = spend.camp
@@ -4695,7 +4712,7 @@ end
 
 function spend.CampNow()
     local cur = spend.CampCur()
-    if not (cur and db.campTimer and IsLive()) then return nil end
+    if not (cur and IsLive()) then return nil end -- CampCur already leaves out bars that are turned off
     return cur, GetTime() - cur.start
 end
 function spend.CampText()
@@ -5109,6 +5126,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
     if event == "PLAYER_LOGIN" then
         SimpleSessionTrackerDB = SimpleSessionTrackerDB or {}
         db = SimpleSessionTrackerDB
+        -- the campfire bar used to share the sleeping bag setting: keep it off for anyone who had that off
+        if db.fireTimer == nil and db.campTimer == false then db.fireTimer = false end
         ApplyDefaults(db, DEFAULTS)
         if (db.defaultsVersion or 0) < 4 then -- Coin / Loot / Total became one Loot value row
             if db.rows and (db.rows.coin or db.rows.loot or db.rows.total) then db.rows.value = true end
