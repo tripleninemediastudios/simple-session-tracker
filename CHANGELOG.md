@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Time row: crafting time is split by profession (Cooking, Smelting, Tailoring...) instead of one "Crafting" line. Uses the time it already saved, so older sessions split too.
 - XP goal: new "Auto: a good pace for my level" switch under Goals (or /sst goal xp auto). It fills in a goal for your level and raises it as you level: about 13,000 XP/hr at 12, 27,500 at 31, 38,000 at 45 and 48,000 at 59, a steady experienced pace. Typing your own number turns it off.
 - Eating & drinking bar: when the food ends and the drink goes on, the bar keeps the whole meal instead of jumping back. Buff food turns it green on non-English clients too. No more one-frame flash of the meal row when switching to Today or Week.
 

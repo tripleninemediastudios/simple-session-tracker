@@ -1001,6 +1001,21 @@ function spend.CraftTick(dt, act)
         e.t = e.t + dt
     end)
 end
+-- Time row breakdown: crafting split by profession, from the per-profession time already saved
+-- (smelting opens as "Mining" in the game). Adds the lines to list, longest first; returns the crafting
+-- time not covered by them (older saves), which stays as one "Crafting" line.
+function spend.CraftTimeLines(crafts, total, list)
+    local rows = {}
+    for prof, e in pairs(crafts) do
+        if (e.t or 0) >= 1 then rows[#rows + 1] = { prof = prof, t = e.t } end
+    end
+    table.sort(rows, function(a, b) return a.t > b.t end)
+    for _, r in ipairs(rows) do
+        list[#list + 1] = { name = r.prof == "Mining" and "Smelting" or r.prof, v = r.t, time = true }
+        total = total - r.t
+    end
+    return total
+end
 
 -- weekly summary: last week (Monday to Sunday) once, the first time you log in on a new week
 function spend.WeekKeys(back)
@@ -1751,7 +1766,10 @@ local function SubList()
                 local name = key == "combat" and ("In combat" .. ((s.fights or 0) > 0 and ("  |cff999999(" .. s.fights .. (s.fights == 1 and " fight)" or " fights)") .. "|r") or ""))
                     or key == "dead" and ("Dead" .. ((s.deaths or 0) > 0 and ("  |cff999999(" .. s.deaths .. (s.deaths == 1 and " death)" or " deaths)") .. "|r") or ""))
                     or TIME_LABEL[key]
-                list[#list + 1] = { name = name, v = v, time = true, tkey = key }
+                if key == "craft" and s.crafts then
+                    v = spend.CraftTimeLines(s.crafts, v, list) -- one line per profession; what's left stays "Crafting"
+                end
+                if v >= 1 or key ~= "craft" then list[#list + 1] = { name = name, v = v, time = true } end
             end
         end
         return list
