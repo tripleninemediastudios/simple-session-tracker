@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Time row tooltip: estimated played time to level 60 at your own pace, with the XP still to go. It knows XP per hour rises as you level: your speed so far (lifetime, or all your saved days) is compared with a steady pace at the levels you earned it, and carried forward level by level.
+- Time row tooltip: estimated played time to level 60 with the XP still to go, how your pace compares with the auto XP goal (e.g. 55%), and how long it would take at the goal. It knows XP per hour rises as you level: your speed (last 7 days, or lifetime) is compared with the goal at the levels you earned it, then carried forward level by level.
 - /sst goal: 60k works (60,000), and anything that isn't a number shows the usage line instead of clearing your goal.
 - Professions: disenchanting counts (its time in the Time row, its dust and essences in the Professions row). Quick gathering casts are never missed, a Create with no materials adds no time, crafted items get their vendor price even right after login, and Herbalism, Smelting and Disenchanting show in your game's language.
 - Fix: crafting was never counted on the WoW Forever client (it uses the modern profession window). Crafting time, items made, mats cost and profit now record for every profession, including First Aid and Cooking. Only the recipe you clicked counts (casting something else with the window open does not), and a Create All keeps counting if you close the window.
