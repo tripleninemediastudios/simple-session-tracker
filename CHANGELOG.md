@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.1
 
 - Fixed an error ("cannot be indexed with secret keys") when targeting or mousing over units the game hides details for.
 
