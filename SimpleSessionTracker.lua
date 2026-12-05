@@ -1719,7 +1719,7 @@ local function RowTip(r)
     if k == "time" then
         if db.view == "session" then
             TipTitle("Time", "How long this session has run. It only counts while you're logged in and stops while paused. "
-                .. (db.resetOnLogin and "Starts over when you log in or press R." or "It keeps going until you press R."))
+                .. (db.resetOnLogin and "Starts over when you log in or click R." or "It keeps going until you click R."))
         elseif db.view == "run" then
             TipTitle("Time: " .. s.name, (s.waiting and "|cffffd100Waiting for the first kill: the timer starts then.|r " or "")
                 .. "Time spent inside this dungeon run, from the first kill. It's saved to the run history when you leave. If you leave dead, it stays open for 10 minutes for the corpse run.")
