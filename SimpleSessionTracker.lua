@@ -4484,7 +4484,9 @@ local function BuildOptions()
         if v < 35 or not db.goals.xpAuto then xpInfo:SetText("|cff999999Drag right to set a goal that rises as you level|r"); return "Off" end
         local now = spend.XpGoal()
         xpInfo:SetText("|cff999999" .. (now > 0 and (Comma(now) .. " XP/hr at your level (" .. (spend.MyLevel() or "?") .. "), ") or "") .. "about "
-            .. math.floor(spend.HoursToMax(v / 100) + 0.5) .. " h played from 1 to " .. MaxLevel() .. "|r")
+            .. math.floor(spend.HoursToMax(v / 100) + 0.5) .. " h played from 1 to " .. MaxLevel() .. "|r"
+            .. ((now > 0 and s) and ("\n|cff999999Your rate:|r  " .. (PerHour(s.xp) >= now and "|cff66ff66" or "|cffffaa44")
+                .. Comma(math.floor(PerHour(s.xp))) .. " XP/hr|r  |cff999999(" .. (PerHour(s.xp) >= now and "beating it" or "under it") .. ")|r") or ""))
         return v .. "%  " .. PaceName(v)
     end, x)
     xpSl:SetPoint("TOPLEFT", x + 4, y - 18)
@@ -4507,7 +4509,7 @@ local function BuildOptions()
     end)
     xpSl:SetScript("OnLeave", function() GameTooltip:Hide() end)
     spend.xpSlider = xpSl -- refreshed on level-up and by /sst goal
-    y = y - 76
+    y = y - 88 -- slider, its ends, and two info lines
     y = y - 6
     Section("Other windows")
     Box("Show sources window", function() return db.sources.show end, function(v) SetSourcesShown(v) end,
