@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.5.2
+
+- Dungeon runs: the run timer now starts on the first mob killed after you enter (by you, your pet or your group), not when you zone in. Buffing up and waiting for the group no longer count. The Time tooltip says when it is still waiting. Battlegrounds still start right away.
 
 - Fixed an error ("boolean test on a secret boolean value") from the AFK check when the game hides whether you are AFK. The timer keeps its last AFK state until the game shows it again.
 - Hidden-value checks now run before anything else touches the value, also for targets and loot sources.

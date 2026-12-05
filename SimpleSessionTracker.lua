@@ -995,7 +995,7 @@ end
 function spend.AddAfk(ses, dt)
     local off = ses.paused and dt or 0
     spend.AfkAdd(ses, dt, off)
-    if db.run and not db.run.outsideSince then spend.AfkAdd(db.run, dt, off) end
+    if db.run and not db.run.outsideSince and not db.run.waiting then spend.AfkAdd(db.run, dt, off) end
     spend.AfkAdd(Today(), dt, off)
     for _, seg in ipairs(spend.lifeList) do spend.AfkAdd(seg, dt, off) end
 end
@@ -1464,7 +1464,8 @@ local function RowTip(r)
             TipTitle("Time", "How long this session has run. It only counts while you're logged in and stops while paused. "
                 .. (db.resetOnLogin and "Starts over when you log in or press R." or "It keeps going until you press R."))
         elseif db.view == "run" then
-            TipTitle("Time: " .. s.name, "Time spent inside this dungeon run. It's saved to the run history when you leave. If you leave dead, it stays open for 10 minutes for the corpse run.")
+            TipTitle("Time: " .. s.name, (s.waiting and "|cffffd100Waiting for the first kill: the timer starts then.|r " or "")
+                .. "Time spent inside this dungeon run, from the first kill. It's saved to the run history when you leave. If you leave dead, it stays open for 10 minutes for the corpse run.")
         elseif db.view == "life" or db.view == "acct" then
             TipTitle("Time: " .. SegmentName(db.view), "All your playing time since lifetime tracking started. It counts only while logged in and not paused.")
         elseif db.view:sub(1, 2) == "p:" then
@@ -2667,7 +2668,32 @@ end -- sources window
 ------------------------------------------------------------------------
 -- dungeon runs: recorded alongside the session while you're inside a dungeon or raid
 ------------------------------------------------------------------------
+-- A new dungeon run waits (clock stopped) until the first mob dies: you, a pet or the group killing it.
+-- Kills come from the combat log (PARTY_KILL), and from the kill XP message as a backup.
+spend.killWatch = CreateFrame("Frame")
+spend.killWatch:SetScript("OnEvent", function()
+    if not CombatLogGetCurrentEventInfo then return end
+    local _, sub = CombatLogGetCurrentEventInfo()
+    if issecretvalue and issecretvalue(sub) then return end
+    if sub == "PARTY_KILL" then spend.RunStart() end
+end)
+function spend.RunWait(on)
+    spend.killWatch:UnregisterAllEvents()
+    if on then pcall(spend.killWatch.RegisterEvent, spend.killWatch, "COMBAT_LOG_EVENT_UNFILTERED") end
+end
+function spend.RunStart()
+    local run = db and db.run
+    if run and run.waiting and not run.outsideSince then
+        run.waiting = nil
+        run.started = time()
+        print(TAG .. "first kill: " .. run.name .. " timer started.")
+        spend.RunWait(false)
+        if Render then Render() end
+    end
+end
+
 FinishRun = function()
+    spend.RunWait(false)
     local run = db.run
     if not run then return end
     db.run = nil
@@ -2695,12 +2721,16 @@ local function CheckZone()
         local name, _, _, _, _, _, _, id = GetInstanceInfo()
         if run and run.id == id then
             run.outsideSince = nil -- back from a corpse run, or logged back in inside
+            spend.RunWait(run.waiting)
         else
             if run then FinishRun() end
             db.run = NewSegment(name or "Dungeon")
             db.run.id = id
             db.run.pvp = pvpZone or nil
-            print(TAG .. "recording " .. (pvpZone and "battleground: " or "dungeon run: ") .. db.run.name .. ". Your whole session keeps counting too.")
+            db.run.waiting = not pvpZone or nil -- dungeon clock starts on the first kill
+            spend.RunWait(db.run.waiting)
+            print(TAG .. "recording " .. (pvpZone and "battleground: " or "dungeon run: ") .. db.run.name
+                .. (pvpZone and "" or " (timer starts on the first kill)") .. ". Your whole session keeps counting too.")
             if db.view == "session" then db.view = "run" end -- show the run while you're in it
         end
     elseif run and not run.outsideSince then
@@ -4642,7 +4672,7 @@ ev:SetScript("OnUpdate", function(_, dt)
     if ses and not ses.paused then
         AddTime(ses, dt)
         local run = db.run
-        if run and not run.outsideSince then AddTime(run, dt) end
+        if run and not run.outsideSince and not run.waiting then AddTime(run, dt) end
         AddTime(Today(), dt)
         for _, seg in ipairs(spend.lifeList) do AddTime(seg, dt) end
     end
@@ -4854,6 +4884,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         local mob, amount = (...):match(KILL_P)
         amount = tonumber(amount)
         if mob and amount then
+            spend.RunStart()
             Each(function(t)
                 t.kills = t.kills + 1
                 t.killXP = t.killXP + amount
