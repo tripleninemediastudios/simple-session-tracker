@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Eating & drinking bar: when the food ends and the drink goes on, the bar keeps the whole meal instead of jumping back. Buff food turns it green on non-English clients too. No more one-frame flash of the meal row when switching to Today or Week.
+
 ## 1.5.9
 
 - Lighter on performance, nothing changes in what it shows: it only listens to your own buffs and casts (not every player and mob around you, which adds up in groups and dungeons), works out only the rows you have turned on, and does less work on every frame and event.

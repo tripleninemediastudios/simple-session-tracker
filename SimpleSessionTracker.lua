@@ -398,6 +398,7 @@ function aura.Scan()
         end
         aura.foodNames = foodNames
         aura.drinkName = (SpellName(430) or "drink"):lower()
+        aura.fedName = (SpellName(19705) or "well fed"):lower() -- Well Fed (from buff food), in the game's language
     end
     local st = {}
     -- buffs seen by name are remembered by spell ID (account-wide), so they're still known where the game
@@ -441,7 +442,7 @@ function aura.Scan()
             if n == "resting" then st.resting, st.restDur, st.restExp = true, dur, expires; canon = "resting" end
             if n == "frequent flier" or n == "frequent flyer" then st.flier = true end -- Legacy perk: flights 20% faster
             -- Well Fed (any buff food): only its end time is kept, so the eating bar can see it land or refresh
-            if n == "well fed" then
+            if n == "well fed" or n == aura.fedName then -- the game's own name too, for other languages
                 canon = "well fed"
                 if expires and not (issecretvalue and issecretvalue(expires)) and (not st.fedExp or expires > st.fedExp) then st.fedExp = expires end
                 st.fed = true
@@ -4891,6 +4892,7 @@ function spend.MealCheck()
             m[k .. "T"] = nil
         elseif not p or (exp and p.exp and math.abs(exp - p.exp) > 1)
             or (not p.exp and (spend.mealCast[k] or 0) > p.start + 1) then -- no end time: a new cast of this kind (ate or drank again)
+            if p then m.fresh = true end -- ate or drank again: the whole bar starts over
             p = { start = now }
             if dur and dur > 0 and exp and exp > now then p.start, p.len, p.exp = exp - dur, dur, exp end
             m[k .. "T"] = p
@@ -4913,10 +4915,14 @@ function spend.MealCheck()
             if p.exp and (not e or p.exp > e) then e = p.exp end
         end
     end
+    -- the bar never shrinks back: when the food ends and the drink goes on, it keeps the whole meal's span
+    if not m.fresh and m.start and m.start < s then s = m.start end
+    if not m.fresh and m.len and m.start and (not e or m.start + m.len > e) then e = m.start + m.len end
+    m.fresh = nil
     m.start = s
     m.len = e and e > s and (e - s) or nil
     -- the separate bar follows you whatever the main window shows (Today, Week, Lifetime) or if it's hidden
-    if db.foodTimer and db.flightBar and not (spend.mealBar and spend.mealBar:IsShown()) then spend.MealBar():Show() end
+    if db.foodTimer and db.flightBar and not spend.mealBarBroken and not (spend.mealBar and spend.mealBar:IsShown()) then spend.MealBar():Show() end
 end
 -- a timer setting switched on in the middle of a flight, sleep, campfire or meal: show its separate bar now,
 -- not only from the next one
@@ -4929,7 +4935,7 @@ function spend.BarsNow()
         b:Show()
     end
     if spend.CampCur() and not (spend.campBar and spend.campBar:IsShown()) then spend.CampBar():Show() end
-    if spend.meal and db.foodTimer and not (spend.mealBar and spend.mealBar:IsShown()) then spend.MealBar():Show() end
+    if spend.meal and db.foodTimer and not spend.mealBarBroken and not (spend.mealBar and spend.mealBar:IsShown()) then spend.MealBar():Show() end
 end
 -- health and mana as 0-1 (nil if unknown or not a mana user)
 function spend.MealPools()
@@ -4946,9 +4952,9 @@ spend.noLines = {}
 function spend.MealLines(anyView) -- anyView: for the separate bar, which shows whatever the window is on
     if not spend.meal then return spend.noLines end
     local now, c = GetTime(), spend.mealMemo
-    if c and c.at == now and c.any == (anyView or false) and c.on == db.foodTimer then return c.lines end
+    if c and c.at == now and c.any == (anyView or false) and c.on == db.foodTimer and c.view == db.view then return c.lines end
     local lines = spend.MealLinesCalc(anyView)
-    spend.mealMemo = { at = now, any = anyView or false, on = db.foodTimer, lines = lines }
+    spend.mealMemo = { at = now, any = anyView or false, on = db.foodTimer, view = db.view, lines = lines }
     return lines
 end
 function spend.MealLinesCalc(anyView)
@@ -5083,7 +5089,7 @@ function spend.MealBar()
         if self.acc < 0.2 then return end
         self.acc = 0
         local ok, err = pcall(Paint, self)
-        if not ok then self:Hide(); spend.Oops("eating bar", err) end -- hidden, so a bad redraw can't repeat 5 times a second
+        if not ok then self:Hide(); spend.mealBarBroken = true; spend.Oops("eating bar", err) end -- stays hidden until /reload, so a bad redraw never retries
     end)
     -- painted the moment it appears, so it never flashes empty first
     b:SetScript("OnShow", function(self)
