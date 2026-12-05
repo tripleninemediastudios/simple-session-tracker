@@ -413,7 +413,7 @@ function aura.Scan()
                     st.food = true
                     -- eating or drinking (mage Refreshment is both); and the buff's timer and spell, for the bar
                     local drink = n:find("drink", 1, true) or n == (aura.drinkName or "drink")
-                    local both = n:find("refreshment", 1, true)
+                    local both = n:find("refreshment", 1, true) or (n:find("food", 1, true) and n:find("drink", 1, true)) -- "Food & Drink"
                     if both then st.eat, st.drink = true, true; canon = "refreshment"
                     elseif drink then st.drink = true; canon = "drink"
                     else st.eat = true; canon = "food" end
@@ -4293,7 +4293,12 @@ for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "
     "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "UNIT_AURA" }) do
     -- some events only exist on some clients (CRAFT_SHOW is gone on newer ones). Unit events are only wanted
     -- for you: registered for "player" alone, so other players' and mobs' buffs and casts (lots in groups) never reach us
-    if not (e:sub(1, 5) == "UNIT_" and ev.RegisterUnitEvent and pcall(ev.RegisterUnitEvent, ev, e, "player")) then
+    local unitOk = false
+    if e:sub(1, 5) == "UNIT_" and ev.RegisterUnitEvent then
+        local ok, res = pcall(ev.RegisterUnitEvent, ev, e, "player")
+        unitOk = ok and res ~= false -- an error or a "no" both fall back to the plain registration
+    end
+    if not unitOk then
         pcall(ev.RegisterEvent, ev, e)
     end
 end
@@ -4658,7 +4663,8 @@ function spend.CampTick()
         spend.camp.cur, spend.camp.fire = nil, nil
         if spend.campBar then spend.campBar:Hide() end
     end
-    if not pcall(spend.MealCheck) then spend.meal = nil end
+    local ok, err = pcall(spend.MealCheck)
+    if not ok then spend.meal = nil; spend.Oops("eating bar", err) end
 end
 -- Campfire timer: sitting at a fire gives "Welcoming Campfire", a 60-second countdown (its own timer is used);
 -- when it runs out you have the camp buffs for an hour. Moving cancels it: the bar just goes away.
@@ -4848,10 +4854,13 @@ function spend.MealCheck()
         local p = m[k .. "T"]
         if not on then
             m[k .. "T"] = nil
-        elseif not p or (exp and p.exp and math.abs(exp - p.exp) > 1) then
+        elseif not p or (exp and p.exp and math.abs(exp - p.exp) > 1)
+            or (not p.exp and spend.mealCast and spend.mealCast > p.start + 1) then -- no end time: a new cast means you ate again
             p = { start = now }
             if dur and dur > 0 and exp and exp > now then p.start, p.len, p.exp = exp - dur, dur, exp end
             m[k .. "T"] = p
+            -- a new food starts the Well Fed watch over (the first food's Well Fed must not count for this one)
+            if k == "eat" then m.fed0, m.hadFed, m.fedAt = nil, nil, nil end
         end
     end
     m.eat, m.drink = b.eat, b.drink
@@ -4869,12 +4878,13 @@ function spend.MealCheck()
     end
     m.start = s
     m.len = e and e > s and (e - s) or nil
-    if db.foodTimer and db.flightBar and IsLive() and not (spend.mealBar and spend.mealBar:IsShown()) then spend.MealBar():Show() end
+    -- the separate bar follows you whatever the main window shows (Today, Week, Lifetime) or if it's hidden
+    if db.foodTimer and db.flightBar and not (spend.mealBar and spend.mealBar:IsShown()) then spend.MealBar():Show() end
 end
 -- a timer setting switched on in the middle of a flight, sleep, campfire or meal: show its separate bar now,
 -- not only from the next one
 function spend.BarsNow()
-    if not (db and db.flightBar and IsLive()) then return end
+    if not (db and db.flightBar) then return end -- separate bars don't depend on what the main window shows
     local f = spend.flight.cur
     if f and not f.unknown and db.flightTimer and not (spend.flightBar and spend.flightBar:IsShown()) then
         local b = spend.FlightBar()
@@ -4893,9 +4903,9 @@ function spend.MealPools()
 end
 spend.WELL_FED_WAIT = 11 -- buff food gives Well Fed after 10 seconds of eating (plus a second to be safe)
 -- the bars to show right now: { label, value, pct, r, g, b, tip }
-function spend.MealLines()
+function spend.MealLines(anyView) -- anyView: for the separate bar, which shows whatever the window is on
     local m = spend.meal
-    if not (m and m.start and db.foodTimer and IsLive()) then return {} end
+    if not (m and m.start and db.foodTimer and (anyView or IsLive())) then return {} end
     local now = GetTime()
     local t = now - m.start
     local hp, mp = spend.MealPools()
@@ -4970,10 +4980,11 @@ function spend.MealRows()
     local lines = spend.MealLines()
     for i = 1, spend.mealLaid do
         local fr, ln = spend.mealRows[i], lines[i]
-        if fr and ln then spend.MealPaint(fr, ln, 0.35, fr:GetWidth() or 200) end
+        local w = fr and fr:GetWidth() or 0
+        if fr and ln then spend.MealPaint(fr, ln, 0.35, w > 0 and w or 200) end -- 0 before its first layout
     end
 end
--- the separate, draggable bar ("Timers: separate bar too"): one line per meal bar
+-- the separate, draggable bar ("Also as separate bars"): one line per meal bar
 function spend.MealBar()
     local b = spend.mealBar
     if b then return b end
@@ -5005,7 +5016,7 @@ function spend.MealBar()
         b.lines[i] = l
     end
     local function Paint(self)
-        local lines = spend.MealLines()
+        local lines = spend.MealLines(true)
         if #lines == 0 or not db.flightBar then self:Hide(); return end
         for i, l in ipairs(self.lines) do
             local ln = lines[i]
@@ -5026,7 +5037,6 @@ function spend.MealBar()
         if not ok then spend.Oops("eating bar", err) end
     end)
     b:SetScript("OnEnter", function(self)
-        local lines = spend.MealLines()
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); spend.MealTip()
         GameTooltip:AddLine("Drag to move the bar.", 0.6, 0.6, 0.6); GameTooltip:Show()
     end)
@@ -5330,7 +5340,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
         RememberUnit("mouseover")
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
         local unit, _, spellID = ...
-        if unit == "player" then NoteGatherCast(spellID); spend.CraftDone(spellID) end
+        if unit == "player" then
+            NoteGatherCast(spellID); spend.CraftDone(spellID)
+            spend.mealCast = GetTime() -- eating again: lets the eating bar restart even if the buff has no end time
+        end
     elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_UPDATE" then
         spend.CraftOpen("trade")
     elseif event == "CRAFT_SHOW" then
