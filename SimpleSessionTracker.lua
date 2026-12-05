@@ -1728,6 +1728,10 @@ end
 local NO_EXPAND = { quests = true, combat = true, pvp = true }
 
 -- Time row tooltip: a "Time to level 60" section (numbers from spend.ToMax)
+-- green when beating the goal, orange when under it (same colors as the main window's rate)
+function spend.GoalColor(value, goal)
+    return (value >= goal) and "|cff66ff66" or "|cffffaa44"
+end
 function spend.ToMaxTip()
     local left, sugg, mine, rate, speed, src = spend.ToMax()
     if not left then return end
@@ -1736,7 +1740,8 @@ function spend.ToMaxTip()
     GameTooltip:AddLine("Time to level " .. MaxLevel() .. "  |cff999999(played time)|r", 1, 0.82, 0)
     TipLine("At your pace", mine and ("~" .. L(mine)) or "|cff999999after an hour of play|r")
     TipLine("At suggested pace", "~" .. L(sugg))
-    if mine then TipLine("Your pace", Comma(rate) .. " XP/hr  |cff999999" .. string.format("%d%%", speed * 100) .. " of suggested (" .. src .. ")|r") end
+    -- colored against your goal pace (the slider), or the suggested pace with no pace goal
+    if mine then TipLine("Your pace", spend.GoalColor(speed, db.goals.xpAuto and db.goals.xpPace or 1) .. Comma(rate) .. " XP/hr  " .. string.format("%d%%", speed * 100) .. "|r|cff999999 of suggested (" .. src .. ")|r") end
     TipLine("XP left", Comma(left))
 end
 
@@ -1773,9 +1778,9 @@ local function RowTip(r)
         GameTooltip:AddLine("Double-click the title to shrink the window to one line.", 0.6, 0.6, 0.6, true)
     elseif k == "xp" then
         TipTitle("XP", "All XP gained: kills, quests, exploring and anything else.")
-        TipLine("Per hour", Comma(PerHour(s.xp)))
         local xg = spend.XpGoal()
-        if xg > 0 then TipLine("Goal", Comma(xg) .. "/hr" .. (db.goals.xpAuto and ("  |cff999999" .. math.floor((db.goals.xpPace or 1) * 100 + 0.5) .. "% pace|r") or "") .. string.format("  |cff999999%d%%|r", PerHour(s.xp) / xg * 100)) end
+        TipLine("Per hour", (xg > 0 and spend.GoalColor(PerHour(s.xp), xg) or "") .. Comma(PerHour(s.xp)) .. (xg > 0 and "|r" or ""))
+        if xg > 0 then TipLine("Goal", Comma(xg) .. "/hr" .. (db.goals.xpAuto and ("  |cff999999" .. math.floor((db.goals.xpPace or 1) * 100 + 0.5) .. "% pace|r") or "") .. "  " .. spend.GoalColor(PerHour(s.xp), xg) .. string.format("%d%%", PerHour(s.xp) / xg * 100) .. "|r") end
         TipLine("From kills", Comma(s.killXP))
         TipLine("From quests", Comma(s.questXP or 0))
         TipLine("Exploring and other", Comma(math.max(0, s.xp - s.killXP - QuestXPInSources(s))))
@@ -1817,7 +1822,7 @@ local function RowTip(r)
     elseif k == "value" then
         TipTitle("Loot (vendor)", "Gold you looted plus what your looted items sell for at a vendor, plus quest rewards (gold and items, shown on their own). Sales and mail aren't included (see Net gold). Auction prices aren't used here: turn on the Loot (auction) row for those.")
         TipLine("Per hour", Money(PerHour(s.coin + s.loot)))
-        if db.goals.gold > 0 then TipLine("Goal", db.goals.gold .. "g/hr" .. string.format("  |cff999999%d%%|r", PerHour(s.coin + s.loot) / (db.goals.gold * 10000) * 100)) end
+        if db.goals.gold > 0 then TipLine("Goal", db.goals.gold .. "g/hr  " .. spend.GoalColor(PerHour(s.coin + s.loot), db.goals.gold * 10000) .. string.format("%d%%", PerHour(s.coin + s.loot) / (db.goals.gold * 10000) * 100) .. "|r") end
         GameTooltip:AddLine(" ")
         local qGold, qLoot = s.src.coin[SRC_QUEST] or 0, s.src.loot[SRC_QUEST] or 0
         local qN = SumTbl(s.qItemN or {})
