@@ -344,7 +344,7 @@ local function SpellName(id)
 end
 
 -- what you're doing right now, for the Time breakdown (combat is timed from its own events)
-local TIME_LABEL = { dead = "Dead", flight = "Flight paths", craft = "Crafting", mount = "Mounted", sleep = "Sleeping bag", camp = "At a campfire", food = "Eating & drinking", town = "In town / inn", other = "Out and about" }
+local TIME_LABEL = { dead = "Dead", flight = "Flight paths", craft = "Professions", mount = "Mounted", sleep = "Sleeping bag", camp = "At a campfire", food = "Eating & drinking", town = "In town / inn", other = "Out and about" }
 local TIME_ORDER = { "combat", "dead", "flight", "craft", "mount", "sleep", "camp", "food", "town", "other" }
 -- your buff number i: name and spell ID (newer clients dropped UnitBuff for C_UnitAuras)
 local function BuffAt(i)
@@ -983,17 +983,39 @@ function spend.CraftDone(spellID)
         if ah then e.ah = true end
     end)
 end
--- what you're doing now: crafting wins over everything but dead, flying and combat
+-- what you're doing now: crafting or gathering wins over everything but dead, flying and combat.
+-- Runs once a second. Gathering = casting Mining / Herb Gathering / Skinning, or fishing, plus a few
+-- seconds between casts (looting, recasting); walking between nodes stays "Out and about".
+spend.gath = {}
 function spend.CraftAct(act)
+    local g = spend.gath
+    if act == "dead" or act == "flight" or act == "combat" then g.on = nil; return act end
     local c = spend.craft
-    if not (c.prof and c.want) or act == "dead" or act == "flight" or act == "combat" then return act end
     local casting = (UnitCastingInfo and UnitCastingInfo("player")) or (CastingInfo and CastingInfo())
-    if casting or GetTime() - (c.last or 0) < 4 then return "craft" end
-    return act
+    if issecretvalue and issecretvalue(casting) then casting = nil end
+    if c.prof and c.want and (casting or GetTime() - (c.last or 0) < 4) then g.on = nil; return "craft" end
+    local name = casting or (UnitChannelInfo and UnitChannelInfo("player")) or (ChannelInfo and ChannelInfo())
+    if issecretvalue and issecretvalue(name) then name = nil end
+    if name then
+        if not gatherNames then GatherName(GATHER_SPELLS[1]) end -- fills the list of gathering spell names
+        if gatherNames[name] then g.prof, g.last = name, GetTime() end
+    end
+    g.on = g.prof and GetTime() - (g.last or 0) < 5
+    return g.on and "craft" or act
 end
 function spend.CraftTick(dt, act)
-    local ses, prof = db.session, spend.craft.prof
-    if not (ses and not ses.paused and act == "craft" and prof) then return end
+    local ses = db.session
+    if not (ses and not ses.paused and act == "craft") then return end
+    local g = spend.gath
+    if g.on then
+        Each(function(t)
+            t.gtime = t.gtime or {} -- gathering time per spell name
+            t.gtime[g.prof] = (t.gtime[g.prof] or 0) + dt
+        end)
+        return
+    end
+    local prof = spend.craft.prof
+    if not prof then return end
     Each(function(t)
         t.crafts = t.crafts or {}
         local e = t.crafts[prof]
@@ -1001,23 +1023,27 @@ function spend.CraftTick(dt, act)
         e.t = e.t + dt
     end)
 end
--- Time row: a "Professions" section with all crafting time; click it to open one line per profession,
--- longest first, from the per-profession time already saved (smelting opens as "Mining" in the game).
--- Crafting time saved before the split stays as "Other crafting".
-function spend.CraftTimeLines(crafts, total, list)
+-- Time row: a "Professions" section with all crafting and gathering time; click it to open one line per
+-- profession, longest first. The game names smelting "Mining" and herbalism "Herb Gathering": renamed here.
+-- Time saved before the split stays as "Other".
+spend.GATHER_LABEL = { ["Herb Gathering"] = "Herbalism" }
+function spend.CraftTimeLines(s, total, list)
     local open = db.lootOpen.craftTime
     list[#list + 1] = { name = (open and "- " or "+ ") .. "|cff7fd6c8Professions|r", v = total, time = true, header = "craftTime" }
     if not open then return end
     local rows = {}
-    for prof, e in pairs(crafts or {}) do
-        if (e.t or 0) >= 1 then rows[#rows + 1] = { prof = prof, t = e.t } end
+    for prof, e in pairs(s.crafts or {}) do
+        if (e.t or 0) >= 1 then rows[#rows + 1] = { name = prof == "Mining" and "Smelting" or prof, t = e.t } end
+    end
+    for spell, t in pairs(s.gtime or {}) do
+        if t >= 1 then rows[#rows + 1] = { name = spend.GATHER_LABEL[spell] or spell, t = t } end
     end
     table.sort(rows, function(a, b) return a.t > b.t end)
     for _, r in ipairs(rows) do
-        list[#list + 1] = { name = "     " .. (r.prof == "Mining" and "Smelting" or r.prof), v = r.t, time = true, child = true }
+        list[#list + 1] = { name = "     " .. r.name, v = r.t, time = true, child = true }
         total = total - r.t
     end
-    if total >= 1 then list[#list + 1] = { name = "     Other crafting", v = total, time = true, child = true } end
+    if total >= 1 then list[#list + 1] = { name = "     Other", v = total, time = true, child = true } end
 end
 
 -- weekly summary: last week (Monday to Sunday) once, the first time you log in on a new week
@@ -1770,7 +1796,7 @@ local function SubList()
                     or key == "dead" and ("Dead" .. ((s.deaths or 0) > 0 and ("  |cff999999(" .. s.deaths .. (s.deaths == 1 and " death)" or " deaths)") .. "|r") or ""))
                     or TIME_LABEL[key]
                 if key == "craft" then
-                    spend.CraftTimeLines(s.crafts, v, list) -- a "Professions" section: click it for each profession
+                    spend.CraftTimeLines(s, v, list) -- a "Professions" section: click it for each profession
                 else
                     list[#list + 1] = { name = name, v = v, time = true }
                 end
