@@ -330,7 +330,7 @@ local function SourceFromGUID(guid)
 end
 
 -- gathering: a Mining / Herb Gathering / Skinning / Fishing cast just before the loot window
-local GATHER_SPELLS = { 2575, 2366, 8613, 7620 } -- names are read from the game, so any language works
+local GATHER_SPELLS = { 2575, 2366, 8613, 7620, 13262 } -- Mining, Herb Gathering, Skinning, Fishing, Disenchant; names are read from the game, so any language works
 local gatherNames, gatherProf, gatherTime = nil, nil, 0
 
 -- newer clients moved GetSpellInfo into C_Spell
@@ -942,7 +942,7 @@ end
 function spend.CraftStart(name, kind, index)
     if not name then return end
     local c = spend.craft
-    c.want, c.last, c.recipe = name, GetTime(), nil
+    c.want, c.recipe = name, nil -- time starts when the craft cast is seen, so a Create with no mats adds nothing
     if not index then return end
     pcall(function()
         local r = { mats = {} }
@@ -955,9 +955,13 @@ function spend.CraftStart(name, kind, index)
                 local id = slot.reagents and slot.reagents[1] and slot.reagents[1].itemID
                 if id and slot.quantityRequired and slot.required ~= false then
                     r.mats[#r.mats + 1] = { link = "item:" .. id, n = slot.quantityRequired }
+                    if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
                 end
             end
-            if s and s.outputItemID then r.out = "item:" .. s.outputItemID end
+            if s and s.outputItemID then
+                r.out = "item:" .. s.outputItemID
+                if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(s.outputItemID) end
+            end
             r.made = s and ((s.quantityMin or 1) + (s.quantityMax or s.quantityMin or 1)) / 2 or 1
         elseif kind == "trade" then
             num, matInfo, matLink = GetTradeSkillNumReagents, GetTradeSkillReagentInfo, GetTradeSkillReagentItemLink
@@ -1049,19 +1053,40 @@ function spend.CraftTick(dt, act)
     end)
 end
 -- Time row: a "Professions" section with all crafting and gathering time; click it to open one line per
--- profession, longest first. The game names smelting "Mining" and herbalism "Herb Gathering": renamed here.
+-- profession, longest first (names from spend.ProfLabel).
 -- Time saved before the split stays as "Other".
-spend.GATHER_LABEL = { ["Herb Gathering"] = "Herbalism" }
+-- display names in the game's language: the Herb Gathering spell shows as the Herbalism profession,
+-- Mining's crafting window as Smelting, Disenchant as Disenchanting (English) or the spell's own name
+function spend.ProfLabel(name, crafting)
+    local L = spend.profLabels
+    if not L then
+        L = { craft = {}, gather = {} }
+        local herb, mine, smelt, de = SpellName(2366), SpellName(2575), SpellName(2656), SpellName(13262)
+        local ui = C_TradeSkillUI
+        local ok, h = pcall(function() return ui and ui.GetTradeSkillDisplayName and ui.GetTradeSkillDisplayName(182) end)
+        if herb then L.gather[herb] = (ok and type(h) == "string" and h ~= "" and h) or (herb == "Herb Gathering" and "Herbalism") or herb end
+        if de == "Disenchant" then L.gather[de] = "Disenchanting" end
+        L.craft[mine or "Mining"] = smelt or "Smelting"
+        L.craft["Mining"] = smelt or "Smelting"
+        spend.profLabels = L
+    end
+    return (crafting and L.craft or L.gather)[name] or name
+end
+-- a gathering cast that just finished: counts even if it was too quick for the once-a-second check
+function spend.GatherSeen(spellID)
+    local n = GatherName(spellID)
+    if n then spend.gath.prof, spend.gath.last = n, GetTime() end
+end
 function spend.CraftTimeLines(s, total, list)
     local open = db.lootOpen.craftTime
     list[#list + 1] = { name = (open and "- " or "+ ") .. "|cff7fd6c8Professions|r", v = total, time = true, header = "craftTime" }
     if not open then return end
     local rows = {}
     for prof, e in pairs(s.crafts or {}) do
-        if (e.t or 0) >= 1 then rows[#rows + 1] = { name = prof == "Mining" and "Smelting" or prof, t = e.t } end
+        if (e.t or 0) >= 1 then rows[#rows + 1] = { name = spend.ProfLabel(prof, true), t = e.t } end
     end
     for spell, t in pairs(s.gtime or {}) do
-        if t >= 1 then rows[#rows + 1] = { name = spend.GATHER_LABEL[spell] or spell, t = t } end
+        if t >= 1 then rows[#rows + 1] = { name = spend.ProfLabel(spell), t = t } end
     end
     table.sort(rows, function(a, b) return a.t > b.t end)
     for _, r in ipairs(rows) do
@@ -5508,7 +5533,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
         local unit, _, spellID = ...
         if unit == "player" then
-            NoteGatherCast(spellID); spend.CraftDone(spellID)
+            NoteGatherCast(spellID); spend.GatherSeen(spellID); spend.CraftDone(spellID)
             pcall(spend.MealCastSeen, spellID) -- eating or drinking again: restarts that timer even with no end time
         end
     elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_UPDATE" then

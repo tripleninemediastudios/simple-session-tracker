@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Professions: disenchanting counts (its time in the Time row, its dust and essences in the Professions row). Quick gathering casts are never missed, a Create with no materials adds no time, crafted items get their vendor price even right after login, and Herbalism, Smelting and Disenchanting show in your game's language.
 - Fix: crafting was never counted on the WoW Forever client (it uses the modern profession window). Crafting time, items made, mats cost and profit now record for every profession, including First Aid and Cooking. Only the recipe you clicked counts (casting something else with the window open does not), and a Create All keeps counting if you close the window.
 - Time row: a "Professions" section with your crafting and gathering time; click it for each profession (Cooking, First Aid, Smelting, Tailoring, Fishing, Mining, Herbalism, Skinning...). Gathering counts while you cast or fish, plus a few seconds to loot and recast; walking between nodes stays "Out and about". Crafting time already saved splits too.
 - XP goal: new "Auto: a good pace for my level" switch under Goals (or /sst goal xp auto). It fills in a goal for your level and raises it as you level: about 13,000 XP/hr at 12, 27,500 at 31, 38,000 at 45 and 48,000 at 59, a steady experienced pace. Typing your own number turns it off.
