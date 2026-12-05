@@ -4488,13 +4488,15 @@ local function BuildOptions()
         if v < 35 or not db.goals.xpAuto then xpInfo:SetText("|cff999999Drag right to set a goal that rises as you level|r"); return "Off" end
         if math.abs(v - 100) <= 5 then v = 100 end -- snapped: show what is saved
         local now = spend.XpGoal()
-        xpInfo:SetText("|cff999999" .. (now > 0 and (Comma(now) .. " XP/hr at your level (" .. (spend.MyLevel() or "?") .. "), ") or "") .. "about "
-            .. math.floor(spend.HoursToMax(v / 100) + 0.5) .. " h played from 1 to " .. MaxLevel() .. "|r"
-            .. ((now > 0 and s) and ("\n|cff999999Your rate:|r  " .. (PerHour(s.xp) >= now and "|cff66ff66" or "|cffffaa44")
-                .. Comma(math.floor(PerHour(s.xp))) .. " XP/hr|r  |cff999999(" .. (PerHour(s.xp) >= now and "beating it" or "under it") .. ")|r") or ""))
+        -- three short lines, so they fit the settings column
+        xpInfo:SetText("|cff999999" .. (now > 0 and ("Goal at level " .. (spend.MyLevel() or "?") .. ": " .. Comma(now) .. " XP/hr\n") or "")
+            .. "About " .. math.floor(spend.HoursToMax(v / 100) + 0.5) .. " h played from 1 to " .. MaxLevel() .. "|r"
+            .. ((now > 0 and s) and ("\n|cff999999Your rate:|r " .. (PerHour(s.xp) >= now and "|cff66ff66" or "|cffffaa44")
+                .. Comma(math.floor(PerHour(s.xp))) .. " XP/hr|r |cff999999(" .. (PerHour(s.xp) >= now and "beating it" or "under") .. ")|r") or ""))
         return v .. "%  " .. PaceName(v)
     end, x)
     xpInfo:SetPoint("TOPLEFT", x + 4, y - 50)
+    xpInfo:SetWidth(230); xpInfo:SetJustifyH("LEFT") -- wraps inside the column instead of running past the window
     -- the suggested pace, marked on the track; the two ends named under it
     local tick = xpSl:CreateTexture(nil, "ARTWORK")
     tick:SetColorTexture(1, 0.82, 0, 0.9); tick:SetSize(2, 12)
@@ -4522,7 +4524,7 @@ local function BuildOptions()
         since = 0
         local ok, err = pcall(xpSl.Refresh); if not ok then spend.Oops("settings", err) end
     end)
-    y = y - 88 -- slider, its ends, and two info lines
+    y = y - 100 -- slider, its ends, and up to three info lines
     y = y - 6
     Section("Other windows")
     Box("Show sources window", function() return db.sources.show end, function(v) SetSourcesShown(v) end,
