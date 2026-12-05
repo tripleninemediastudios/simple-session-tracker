@@ -626,7 +626,7 @@ end
 function spend.XpGoalLevelUp(newLvl)
     if not (db and db.goals and db.goals.xpAuto) then return end
     if (issecretvalue and issecretvalue(newLvl)) or type(newLvl) ~= "number" or newLvl >= MaxLevel() then return end
-    print(TAG .. "|cff999999XP goal now " .. Comma(spend.XpGoalFor(newLvl)) .. "/hr (auto)|r")
+    print(TAG .. "|cff999999XP goal now " .. Comma(spend.XpGoalFor(newLvl)) .. "/hr (suggested)|r")
     if spend.xpBox and not spend.xpBox:HasFocus() then spend.xpBox:SetText(tostring(spend.XpGoalFor(newLvl))) end
 end
 function spend.Tag(label, amount, onTake)
@@ -1774,7 +1774,7 @@ local function RowTip(r)
         TipTitle("XP", "All XP gained: kills, quests, exploring and anything else.")
         TipLine("Per hour", Comma(PerHour(s.xp)))
         local xg = spend.XpGoal()
-        if xg > 0 then TipLine("Goal", Comma(xg) .. "/hr" .. (db.goals.xpAuto and "  |cff999999auto|r" or "") .. string.format("  |cff999999%d%%|r", PerHour(s.xp) / xg * 100)) end
+        if xg > 0 then TipLine("Goal", Comma(xg) .. "/hr" .. (db.goals.xpAuto and "  |cff999999suggested|r" or "") .. string.format("  |cff999999%d%%|r", PerHour(s.xp) / xg * 100)) end
         TipLine("From kills", Comma(s.killXP))
         TipLine("From quests", Comma(s.questXP or 0))
         TipLine("Exploring and other", Comma(math.max(0, s.xp - s.killXP - QuestXPInSources(s))))
@@ -4450,9 +4450,9 @@ local function BuildOptions()
         if db.goals.xpAuto and v == spend.XpGoal() then return end -- left untouched: keep auto
         db.goals.xpAuto = false; db.goals.xp = v
         if xpAutoBox then xpAutoBox:SetChecked(false) end
-    end, "The XP row's per-hour rate turns green when you beat it, orange when you're under it. Typing your own number turns Auto off.")
+    end, "The XP row's per-hour rate turns green when you beat it, orange when you're under it. Typing your own number turns "Use Suggested Goal Pace" off.")
     spend.xpBox = xpBox -- the level-up line refreshes it, so a box left open keeps the new level's number
-    xpAutoBox = Box("Auto: a good pace for my level", function() return db.goals.xpAuto end, function(v)
+    xpAutoBox = Box("Use Suggested Goal Pace", function() return db.goals.xpAuto end, function(v)
         db.goals.xpAuto = v
         xpBox:SetText(spend.XpGoal() > 0 and tostring(spend.XpGoal()) or "")
         Render()
@@ -5815,12 +5815,12 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         if what == "gold" then db.goals.gold = amount
         elseif what == "xp" then db.goals.xpAuto = auto; if not auto then db.goals.xp = amount end
         elseif what == "off" then db.goals.gold, db.goals.xp, db.goals.xpAuto = 0, 0, false
-        else print(TAG .. "/sst goal gold 10  (10g per hour)  |  /sst goal xp 60000  |  /sst goal xp auto  (a good pace for your level)  |  /sst goal off") end
+        else print(TAG .. "/sst goal gold 10  (10g per hour)  |  /sst goal xp 60000  |  /sst goal xp auto  (the suggested pace for your level)  |  /sst goal off") end
         if spend.xpAutoBox then spend.xpAutoBox:SetChecked(db.goals.xpAuto and true or false) end -- settings open: show it now
         if spend.xpBox and not spend.xpBox:HasFocus() then spend.xpBox:SetText(spend.XpGoal() > 0 and tostring(spend.XpGoal()) or "") end
         local xg = spend.XpGoal()
         print(TAG .. "goals: " .. (db.goals.gold > 0 and (db.goals.gold .. "g/hr") or "no gold goal") .. ", "
-            .. (xg > 0 and (Comma(xg) .. " XP/hr" .. (db.goals.xpAuto and " (auto, rises as you level)" or "")) or (db.goals.xpAuto and "XP goal auto (none at max level)" or "no XP goal")))
+            .. (xg > 0 and (Comma(xg) .. " XP/hr" .. (db.goals.xpAuto and " (suggested, rises as you level)" or "")) or (db.goals.xpAuto and "suggested XP goal (none at max level)" or "no XP goal")))
     elseif cmd == "report" then
         Report(arg)
     elseif cmd == "minimap" then
