@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.9
 
 - Lighter on performance, nothing changes in what it shows: it only listens to your own buffs and casts (not every player and mob around you, which adds up in groups and dungeons), works out only the rows you have turned on, and does less work on every frame and event.
 - Settings: every timer bar now has its own switch (Flight, Sleeping bag, Campfire, Eating & drinking; all on by default), plus "Also as separate bars". The settings window is reorganized into three columns: rows, timer bars & window, and tracking.
