@@ -4450,7 +4450,7 @@ local function BuildOptions()
         if db.goals.xpAuto and v == spend.XpGoal() then return end -- left untouched: keep auto
         db.goals.xpAuto = false; db.goals.xp = v
         if xpAutoBox then xpAutoBox:SetChecked(false) end
-    end, "The XP row's per-hour rate turns green when you beat it, orange when you're under it. Typing your own number turns "Use Suggested Goal Pace" off.")
+    end, "The XP row's per-hour rate turns green when you beat it, orange when you're under it. Typing your own number turns Use Suggested Goal Pace off.")
     spend.xpBox = xpBox -- the level-up line refreshes it, so a box left open keeps the new level's number
     xpAutoBox = Box("Use Suggested Goal Pace", function() return db.goals.xpAuto end, function(v)
         db.goals.xpAuto = v
