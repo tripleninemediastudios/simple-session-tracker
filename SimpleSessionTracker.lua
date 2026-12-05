@@ -416,7 +416,7 @@ function aura.Scan()
                     break
                 end
             end
-            if n == "well fed" then st.wellFed = true; canon = "well fed" end
+            if n == "well fed" then st.wellFed, st.wfExp = true, expires; canon = "well fed" end
             if n == "resting" then st.resting, st.restDur, st.restExp = true, dur, expires; canon = "resting" end
             if n == "frequent flier" or n == "frequent flyer" then st.flier = true end -- Legacy perk: flights 20% faster
             if n:find("campfire") then
@@ -4776,18 +4776,47 @@ function spend.MealCheck()
         if b.foodDur and b.foodDur > 0 and b.foodExp and b.foodExp > now then
             m.start, m.len, m.exp = b.foodExp - b.foodDur, b.foodDur, b.foodExp
         end
+        -- the spell you cast to start eating (the food item's own spell) can say more than the Food buff
+        local lc = spend.lastCast
+        if lc and now - lc.t < 3 then m.castId = lc.id end
+        m.wf0, m.wfExp0 = b.wellFed, b.wfExp
         spend.meal = m
         if db.foodTimer and db.flightBar then spend.MealBar():Show() end
     end
     m.eat, m.drink = b.eat, b.drink
     if b.eatId then m.eatId = b.eatId end
-    -- buff food: its spell text says you become well fed after 10 seconds of eating
-    if m.eat and m.buffFood == nil and m.eatId then
-        local d = spend.SpellDesc(m.eatId)
-        if d then m.buffFood = d:lower():find("well fed", 1, true) ~= nil end
+    -- buff food: the food's spell text mentions becoming well fed, or this food gave Well Fed before
+    -- (remembered by the food item's spell). Checked until the text has loaded.
+    local acct = SimpleSessionTrackerAccountDB
+    local known = acct and acct.buffFoodIds
+    if m.eat and not m.buffFood then
+        for _, id in ipairs({ m.castId or 0, m.eatId or 0 }) do
+            local d = id > 0 and spend.SpellDesc(id)
+            if d and d:lower():find("well fed", 1, true) then m.buffFood = true end
+            if known and id > 0 and id ~= m.eatId and known[id] then m.buffFood = true end
+        end
+    end
+    -- Well Fed showing up (new, or renewed) while eating: it was buff food after all
+    local fresh = b.wellFed and (not m.wf0 or (b.wfExp and m.wfExp0 and b.wfExp > m.wfExp0 + 2))
+    if m.eat and fresh and not m.fedAt then
+        m.buffFood, m.fedAt = true, now
+        -- remember it by the food item's spell (not the shared Food buff), so next time the countdown shows
+        if acct and m.castId and m.castId ~= m.eatId then
+            acct.buffFoodIds = acct.buffFoodIds or {}
+            acct.buffFoodIds[m.castId] = true
+        end
     end
     if m.buffFood and not m.fedAt and now - m.start >= spend.WELL_FED_AFTER then
         m.fedAt = now
+    end
+    -- a short log of recent meals in the saved data, to check what the game reports (read after a /reload)
+    if m.eat and not m.logged and now - m.start >= spend.WELL_FED_AFTER + 2 then
+        m.logged = true
+        db.mealLog = db.mealLog or {}
+        local function D(id) local d = id and spend.SpellDesc(id); return d and d:sub(1, 160) end
+        table.insert(db.mealLog, 1, { when = date("%H:%M:%S"), eatId = m.eatId, castId = m.castId, len = m.len,
+            eatDesc = D(m.eatId), castDesc = D(m.castId), buffFood = m.buffFood or false, fedSeen = fresh or false, wf0 = m.wf0 or false })
+        for i = #db.mealLog, 6, -1 do db.mealLog[i] = nil end
     end
 end
 -- health and mana as 0-1 (nil if unknown or not a mana user)
@@ -5232,7 +5261,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         RememberUnit("mouseover")
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
         local unit, _, spellID = ...
-        if unit == "player" then NoteGatherCast(spellID); spend.CraftDone(spellID) end
+        if unit == "player" then NoteGatherCast(spellID); spend.CraftDone(spellID); spend.lastCast = { id = spellID, t = GetTime() } end
     elseif event == "TRADE_SKILL_SHOW" or event == "TRADE_SKILL_UPDATE" then
         spend.CraftOpen("trade")
     elseif event == "CRAFT_SHOW" then
