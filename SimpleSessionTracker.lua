@@ -865,7 +865,8 @@ spend.LEVEL_XP = { 400, 900, 1400, 2100, 2800, 3600, 4500, 5400, 6500, 7600, 880
 -- (2 hours or more), else lifetime or all saved days. Your time = the suggested time at your speed.
 -- Returns nil at max level or when hidden; else left, suggested secs, and (after an hour of play) your secs,
 -- your XP per hour, your speed (1 = the suggested pace) and where the pace came from.
-function spend.ToMax()
+-- With xpIn/secIn/srcIn (and minSec) it uses that pace instead (this session, lifetime).
+function spend.ToMax(xpIn, secIn, srcIn, minSec)
     local lvl, cur, max, top = UnitLevel("player"), UnitXP("player"), UnitXPMax("player"), MaxLevel()
     local S = issecretvalue
     if S and (S(lvl) or S(cur) or S(max)) then return end
@@ -878,6 +879,7 @@ function spend.ToMax()
     local left, benchLeft = max - cur, (max - cur) / Bench(lvl)
     for l = lvl + 1, top - 1 do left, benchLeft = left + Need(l), benchLeft + Need(l) / Bench(l) end
     local xp, sec, src = 0, 0, "last 7 days"
+    if xpIn then xp, sec, src = xpIn, secIn or 0, srcIn else
     for i = 0, 6 do
         local d = db.days and db.days[date("%Y-%m-%d", time() - i * 86400)]
         if d then xp, sec = xp + (d.xp or 0), sec + (d.elapsed or 0) end
@@ -891,7 +893,8 @@ function spend.ToMax()
             for _, d in pairs(db.days or {}) do xp, sec = xp + (d.xp or 0), sec + (d.elapsed or 0) end
         end
     end
-    if sec < 3600 or xp <= 0 then return left, benchLeft * 3600 end
+    end
+    if sec < (minSec or 3600) or xp <= 0 then return left, benchLeft * 3600 end
     -- the suggested time for the XP you earned, counted back from now through the levels you earned it at
     local benchPast, rest, l = 0, xp, lvl
     local take = math.min(rest, cur)
@@ -1738,7 +1741,18 @@ function spend.ToMaxTip()
     local L = Dur
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine("Time to level " .. MaxLevel() .. "  |cff999999(played time)|r", 1, 0.82, 0)
-    TipLine("At your pace", mine and ("~" .. L(mine)) or "|cff999999after an hour of play|r")
+    TipLine("At your pace" .. (mine and ("  |cff999999(" .. src .. ")|r") or ""), mine and ("~" .. L(mine)) or "|cff999999after an hour of play|r")
+    -- two more paces to compare: this session (after 10 minutes) and lifetime (or all saved days)
+    local ses = db.session
+    local _, _, sesT = spend.ToMax(ses and ses.xp or 0, ses and ses.elapsed or 0, "session", 600)
+    TipLine("  This session's pace", sesT and ("~" .. L(sesT)) or "|cff999999after 10 minutes with XP|r")
+    local acct, lx, ls, lsrc = SimpleSessionTrackerAccountDB, 0, 0, "Lifetime pace"
+    if acct and acct.lifetime == true and db.life and (db.life.elapsed or 0) > 0 then lx, ls = db.life.xp or 0, db.life.elapsed
+    else lsrc = "All saved days"; for _, d in pairs(db.days or {}) do lx, ls = lx + (d.xp or 0), ls + (d.elapsed or 0) end end
+    if src ~= "lifetime" and src ~= "all saved days" then -- the main line is already lifetime otherwise
+        local _, _, lifeT = spend.ToMax(lx, ls, "lifetime")
+        TipLine("  " .. lsrc, lifeT and ("~" .. L(lifeT)) or "|cff999999after an hour of play|r")
+    end
     TipLine("At suggested pace", "~" .. L(sugg))
     -- colored against your goal pace (the slider), or the suggested pace with no pace goal
     if mine then TipLine("Your pace", spend.GoalColor(speed, db.goals.xpAuto and db.goals.xpPace or 1) .. Comma(rate) .. " XP/hr  " .. string.format("%d%%", speed * 100) .. "|r|cff999999 of suggested (" .. src .. ")|r") end
