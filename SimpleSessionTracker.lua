@@ -301,7 +301,7 @@ local lootSource, lootSourceTime = nil, 0
 local function RememberUnit(unit)
     local guid = UnitGUID(unit)
     -- the game can hand out hidden ("secret") GUIDs/names: they can't be table keys or parsed, so skip them
-    if guid == nil or (issecretvalue and issecretvalue(guid)) then return end
+    if (issecretvalue and issecretvalue(guid)) or guid == nil then return end
     if not guidNames[guid] then
         local name = UnitName(unit)
         if issecretvalue and issecretvalue(name) then return end
@@ -312,7 +312,7 @@ local function RememberUnit(unit)
 end
 
 local function SourceFromGUID(guid)
-    if not guid or (issecretvalue and issecretvalue(guid)) then return nil end
+    if (issecretvalue and issecretvalue(guid)) or not guid then return nil end
     local kind = guid:match("^(%a+)")
     if kind == "GameObject" then return SRC_OBJECT end
     if kind == "Item" then return SRC_ITEM end
@@ -451,7 +451,8 @@ local function FindLootSource()
             if src then break end
         end
     end
-    if not src and UnitExists("target") and UnitIsDead("target") then
+    local dead = not src and UnitExists("target") and UnitIsDead("target")
+    if not (issecretvalue and issecretvalue(dead)) and dead then
         local name = UnitName("target")
         if not (issecretvalue and issecretvalue(name)) then src = name end
     end
@@ -1001,9 +1002,12 @@ end
 
 function spend.AfkCheck()
     local ses = db and db.session
-    spend.isAfk = ses and UnitIsAFK("player") or nil
+    local afk = UnitIsAFK("player")
+    -- the game can hide this as a "secret" value that can't even be tested: keep the last known state then
+    if issecretvalue and issecretvalue(afk) then return end
+    spend.isAfk = ses and afk or nil
     if not ses then return end
-    if UnitIsAFK("player") then
+    if afk then
         if db.afkPause and not ses.paused then
             ses.paused, ses.afkPaused = true, true
             print(TAG .. "paused while you're AFK.")

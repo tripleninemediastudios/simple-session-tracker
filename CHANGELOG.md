@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed an error ("boolean test on a secret boolean value") from the AFK check when the game hides whether you are AFK. The timer keeps its last AFK state until the game shows it again.
+- Hidden-value checks now run before anything else touches the value, also for targets and loot sources.
+
 ## 1.5.1
 
 - Fixed an error ("cannot be indexed with secret keys") when targeting or mousing over units the game hides details for.
