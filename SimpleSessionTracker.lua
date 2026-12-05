@@ -5413,7 +5413,9 @@ ev:SetScript("OnUpdate", function(_, dt)
         acc = 0 -- reset first, and wrapped: an error in CraftTick must not stop the once-a-second work
         local ok, err = pcall(spend.CraftTick, sec, activity)
         if not ok then spend.Oops("professions time", err) end
-        activity = spend.CraftAct(Activity())
+        activity = Activity()
+        ok, err = pcall(spend.CraftAct, activity)
+        if ok then activity = err else spend.Oops("professions time", err) end -- on an error: the plain activity
         local run = db.run
         if run and run.outsideSince and time() - run.outsideSince > RUN_GRACE then FinishRun() end
         if ses and not ses.paused then spend.Sample(ses) end -- one timeline point a minute for the session graph
