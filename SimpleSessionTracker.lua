@@ -1628,8 +1628,8 @@ function spend.AfkTip(s)
     local afk = s.afk or 0
     if afk < 60 then return end
     local total = (s.elapsed or 0) + (s.afkOff or 0)
-    TipLine("AFK", Dur(afk) .. (total > 0 and string.format("  |cff999999(%d%% of logged-in time)|r", afk / total * 100) or ""))
-    if (s.afkOff or 0) >= 60 then TipLine("Logged in", Dur(total) .. "  |cff999999(time + AFK pauses)|r") end
+    TipLine("AFK", Dur(afk) .. (total > 0 and string.format("  |cff999999(%d%%)|r", afk / total * 100) or ""))
+    if (s.afkOff or 0) >= 60 then TipLine("Logged in  |cff999999(time + AFK)|r", Dur(total)) end
 end
 
 function spend.ProfTip(seg)
@@ -1763,7 +1763,7 @@ function spend.ToMaxTip()
         TipLine("At suggested pace", "~" .. L(sugg))
     end
     -- colored against your goal pace (the slider), or the suggested pace with no pace goal
-    if mine then TipLine("Your pace", spend.GoalColor(speed, db.goals.xpAuto and db.goals.xpPace or 1) .. Comma(rate) .. " XP/hr  " .. string.format("%d%%", speed * 100) .. "|r|cff999999 of suggested (" .. src .. ")|r") end
+    if mine then TipLine("Your pace  |cff999999(% of suggested)|r", spend.GoalColor(speed, db.goals.xpAuto and db.goals.xpPace or 1) .. Comma(rate) .. "/hr  " .. string.format("%d%%", speed * 100) .. "|r") end
     TipLine("XP left", Comma(left))
 end
 
@@ -1813,7 +1813,7 @@ local function RowTip(r)
             TipLine("To next level", Comma(need))
             local lt = db.lvlTime
             if lt and lt.level == UnitLevel("player") then
-                TipLine("Time on this level", Dur(lt.t) .. (lt.exact and "" or "  |cff999999(counted since install; /played makes it exact)|r"))
+                TipLine("Time on this level", (lt.exact and "" or "~") .. Dur(lt.t)) -- ~ = counted since install; /played makes it exact
             end
             local rate = PerHour(s.xp)
             if rate > 0 then TipLine("Time to level", "~" .. Dur(need / rate * 3600)) end
@@ -1821,7 +1821,7 @@ local function RowTip(r)
             local left, sugg, mine = spend.ToMax() -- same numbers as the Time row's "Time to level 60"
             if left then
                 TipLine("XP to " .. MaxLevel(), Comma(left))
-                TipLine("Time to " .. MaxLevel(), "~" .. Dur(mine or sugg) .. " played  |cff999999(" .. (mine and "your pace" or "suggested pace") .. "; hover Time for more)|r")
+                TipLine("Time to " .. MaxLevel() .. "  |cff999999(" .. (mine and "your pace" or "suggested") .. ", played)|r", "~" .. Dur(mine or sugg))
             end
             local rested = GetXPExhaustion and GetXPExhaustion()
             if issecretvalue and issecretvalue(rested) then rested = nil end
