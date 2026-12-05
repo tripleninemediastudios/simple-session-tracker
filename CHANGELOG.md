@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.5.6
+
+- Sleeping bag and campfire timer bars now also show while the window shows a dungeon run, not only the session.
+- They also work inside dungeons, where the game hides buff names from addons: the addon remembers each buff by its spell ID when it sees it outside and recognizes it inside too.
+
 ## 1.5.5
 
 - Fewer errors when the game hides values from addons: your status (dead, combat, taxi, mounted, resting), the zone name, XP, rested XP and money are now checked before use, like the AFK fix in 1.5.2.

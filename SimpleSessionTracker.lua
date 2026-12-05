@@ -344,8 +344,17 @@ local function BuffAt(i)
         local ok, a = pcall(C_UnitAuras.GetBuffDataByIndex, "player", i)
         if not ok then return false end -- hidden: skip it
         if a then
-            if issecretvalue and issecretvalue(a.name) then return false end
-            return a.name, a.spellId, a.applications, a.duration, a.expirationTime
+            local sec = issecretvalue
+            local id, n, d, e = a.spellId, a.applications, a.duration, a.expirationTime
+            if sec then -- any hidden part counts as unknown
+                if sec(id) then id = nil end
+                if sec(n) then n = nil end
+                if sec(d) then d = nil end
+                if sec(e) then e = nil end
+                -- hidden name (e.g. in dungeons): "" so the scan can still tell the buff by its spell ID
+                if sec(a.name) then return id and "" or false, id, n, d, e end
+            end
+            return a.name, id, n, d, e
         end
         return nil -- end of the list
     end
@@ -371,28 +380,58 @@ function aura.Scan()
             if n then foodNames[#foodNames + 1] = n:lower() end
         end
         aura.foodNames = foodNames
+        aura.drinkName = (SpellName(430) or "drink"):lower()
     end
     local st = {}
+    -- buffs seen by name are remembered by spell ID (account-wide), so they're still known where the game
+    -- hides buff names from addons (dungeons): there the name comes back as "" and the ID finds it
+    local acct = SimpleSessionTrackerAccountDB
+    local ids = acct and acct.auraIds
+    if acct and not ids then ids = {}; acct.auraIds = ids end
     for i = 1, 40 do
         local name, id, count, dur, expires = BuffAt(i)
         if name == nil then break end
+        local learned = false
+        if name == "" then
+            name = id and ids and ids[id] or false
+            learned = name and true
+        end
         if name then
             local n = name:lower()
+            local canon -- what to remember this buff's ID as
             for _, f in ipairs(foodNames) do
-                if n == f or n:find(f, 1, true) then st.food = true end
+                if n == f or n:find(f, 1, true) then
+                    st.food = true
+                    -- eating or drinking (mage Refreshment is both); and the buff's timer and spell, for the bar
+                    local drink = n:find("drink", 1, true) or n == (aura.drinkName or "drink")
+                    local both = n:find("refreshment", 1, true)
+                    if both then st.eat, st.drink = true, true; canon = "refreshment"
+                    elseif drink then st.drink = true; canon = "drink"
+                    else st.eat = true; canon = "food" end
+                    if not st.foodExp or (expires and expires > st.foodExp) then
+                        st.foodDur, st.foodExp, st.foodId = dur, expires, id
+                    end
+                    break
+                end
             end
-            if n == "resting" then st.resting, st.restDur, st.restExp = true, dur, expires end
+            if n == "resting" then st.resting, st.restDur, st.restExp = true, dur, expires; canon = "resting" end
             if n == "frequent flier" or n == "frequent flyer" then st.flier = true end -- Legacy perk: flights 20% faster
             if n:find("campfire") then
                 st.fire = true
+                canon = canon or "campfire"
                 -- "Welcoming Campfire": a one-minute countdown while you sit at a fire; stay put and you get
                 -- the camp buffs for an hour (a longer campfire buff is the result, not the countdown)
-                if n == "welcoming campfire" or (dur and dur > 0 and dur <= 120) then st.fireT, st.fireDur, st.fireExp = true, dur, expires end
+                if n == "welcoming campfire" or (dur and dur > 0 and dur <= 120) then
+                    st.fireT, st.fireDur, st.fireExp = true, dur, expires
+                    canon = "welcoming campfire"
+                end
             end
             -- a Legacy perk shares the Well-Rested name; the sleeping bag's buff is the one on a timer
-            if id == aura.WELL_RESTED_ID or ((n == "well-rested" or n == "well rested") and dur and dur > 0) then
+            if id == aura.WELL_RESTED_ID or ((n == "well-rested" or n == "well rested") and (learned or (dur and dur > 0))) then
                 st.wrStacks, st.wrExp = math.max(1, count or 1), expires
+                canon = "well-rested"
             end
+            if canon and id and ids and not learned and ids[id] ~= canon then ids[id] = canon end
         end
     end
     return st
@@ -4269,7 +4308,7 @@ end
 -- in the main window: the countdown on the Time row and a thin progress line along its bottom
 function spend.FlightNow()
     local f = spend.flight.cur
-    if not (f and not f.unknown and db.flightTimer and db.view == "session") then return nil end
+    if not (f and not f.unknown and db.flightTimer and IsLive()) then return nil end
     return f, GetTime() - f.start
 end
 function spend.FlightRowFrame()
@@ -4560,7 +4599,7 @@ end
 
 function spend.CampNow()
     local cur = spend.CampCur()
-    if not (cur and db.campTimer and db.view == "session") then return nil end
+    if not (cur and db.campTimer and IsLive()) then return nil end
     return cur, GetTime() - cur.start
 end
 function spend.CampText()
