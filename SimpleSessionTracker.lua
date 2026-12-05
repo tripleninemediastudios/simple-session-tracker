@@ -623,7 +623,7 @@ end
 function spend.MyLevel()
     local lvl = UnitLevel("player")
     if (issecretvalue and issecretvalue(lvl)) or type(lvl) ~= "number" or lvl < 1 then return nil end
-    return lvl
+    return math.max(lvl, spend.newLvl or 0) -- right after a level-up the game can still say the old level
 end
 function spend.XpGoal()
     if not (db and db.goals) then return 0 end
@@ -641,8 +641,9 @@ end
 -- PLAYER_LEVEL_UP: the goal follows your level by itself; an open settings window shows the new number now (no chat line:
 -- the goal is on for everyone by default, so a line every level would be noise)
 function spend.XpGoalLevelUp(newLvl)
-    if not (db and db.goals and db.goals.xpAuto) then return end
-    if (issecretvalue and issecretvalue(newLvl)) or type(newLvl) ~= "number" or newLvl >= MaxLevel() then return end
+    if (issecretvalue and issecretvalue(newLvl)) or type(newLvl) ~= "number" then return end
+    spend.newLvl = newLvl
+    if not (db and db.goals and db.goals.xpAuto) or newLvl >= MaxLevel() then return end
     if spend.xpSlider and spend.xpSlider:IsVisible() then spend.xpSlider.Refresh() end -- settings open: new number now
 end
 function spend.Tag(label, amount, onTake)
@@ -1053,7 +1054,9 @@ function spend.CraftDone(spellID)
             ah = ah or isAH
         end
     end
+    local skip = db.run and db.run.waiting and db.run -- a run waiting for its first kill: same as its time
     Each(function(t)
+        if t == skip then return end
         t.crafts = t.crafts or {}
         local e = t.crafts[prof]
         if not e then e = { t = 0, n = 0, items = {} }; t.crafts[prof] = e end
@@ -1080,7 +1083,7 @@ function spend.CraftAct(act)
     if act == "dead" or act == "flight" or act == "combat" then g.on = nil; return act end
     local casting = (UnitCastingInfo and UnitCastingInfo("player")) or (CastingInfo and CastingInfo())
     if issecretvalue and issecretvalue(casting) then casting = nil end
-    if c.prof and c.want and (casting == c.want or GetTime() - (c.last or 0) < 4) then g.on = nil; return "craft" end
+    if (c.wantProf or c.prof) and c.want and (casting == c.want or GetTime() - (c.last or 0) < 4) then g.on = nil; return "craft" end
     local name = casting or (UnitChannelInfo and UnitChannelInfo("player")) or (ChannelInfo and ChannelInfo())
     if issecretvalue and issecretvalue(name) then name = nil end
     if name then
@@ -5867,7 +5870,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         if what == "gold" then db.goals.gold = amount
         elseif what == "xp" then db.goals.xpAuto = auto; if not auto then db.goals.xp = amount end
         elseif what == "off" then db.goals.gold, db.goals.xp, db.goals.xpAuto = 0, 0, false
-        else print(TAG .. "/sst goal gold 10  (10g per hour)  |  /sst goal xp 60000  |  /sst goal xp auto  (a goal that rises as you level)  |  /sst goal xp 120%  (its pace)  |  /sst goal off") end
+        else print(TAG .. "/sst goal gold 10  (10g per hour)  |  /sst goal xp 60000  |  /sst goal xp auto  (a goal that rises as you level, at your last pace)  |  /sst goal xp 120%  (its pace)  |  /sst goal off") end
         if spend.xpSlider and spend.xpSlider:IsVisible() then spend.xpSlider.Refresh() end -- settings open: show it now
         local xg = spend.XpGoal()
         print(TAG .. "goals: " .. (db.goals.gold > 0 and (db.goals.gold .. "g/hr") or "no gold goal") .. ", "
