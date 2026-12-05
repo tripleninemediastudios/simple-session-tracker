@@ -4539,13 +4539,14 @@ local function BuildOptions()
         fs:SetPoint(point, xpSl, point == "TOPLEFT" and "BOTTOMLEFT" or "BOTTOMRIGHT", 0, -1); fs:SetText(text)
     end
     End("Off", "TOPLEFT"); End("|cffff5555Power farming|r", "TOPRIGHT")
-    xpSl:SetScript("OnEnter", function(self)
+    local function XpTip(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         TipTitle("XP per hour goal", "Your XP rate turns green when you beat it, orange when you're under it. The goal rises as you level. "
             .. "100% (the gold mark) is the suggested pace, a steady experienced leveler: about 13,000 XP/hr at level 12, 38,000 at 45 and 48,500 at 59, "
             .. "about 118 hours played from 1 to 60. Relaxed is about half that; top levelers are about 1.5 times it. The red end (up to 2 times) is power farming: AoE farms and boosts. Far left turns it off.")
         GameTooltip:Show()
-    end)
+    end
+    xpSl:SetScript("OnEnter", function(self) local ok, err = pcall(XpTip, self); if not ok then spend.Oops("settings", err) end end)
     xpSl:SetScript("OnLeave", function() GameTooltip:Hide() end)
     spend.xpSlider = xpSl -- refreshed on level-up and by /sst goal
     -- let go near 100%: the thumb lands on the snap. While settings stay open, "Your rate" updates every 2 s (not mid-drag)
