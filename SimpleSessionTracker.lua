@@ -760,6 +760,13 @@ function spend.Install()
     spend.Hook("TakeTaxiNode", function(index) spend.FlightTaken(index) end)
     spend.Hook("DoTradeSkill", function(index) spend.CraftStart(GetTradeSkillInfo and (GetTradeSkillInfo(index)), "trade", index) end)
     spend.Hook("DoCraft", function(index) spend.CraftStart(GetCraftInfo and (GetCraftInfo(index)), "craft", index) end)
+    -- the WoW Forever client crafts through C_TradeSkillUI (Create / Create All, enchanting an item)
+    local function Recipe(recipeID)
+        local ok, err = pcall(function() spend.CraftStart(recipeID and SpellName(recipeID), "recipe", recipeID) end)
+        if not ok then spend.Oops("crafting", err) end
+    end
+    spend.HookIn(C_TradeSkillUI, "CraftRecipe", Recipe)
+    spend.HookIn(C_TradeSkillUI, "CraftEnchant", Recipe)
     spend.Hook("ClickAuctionSellItemButton", function()
         local name = GetAuctionSellItemInfo and GetAuctionSellItemInfo()
         if name then ah.sellName = name end
@@ -894,7 +901,13 @@ end
 spend.craft = {}
 function spend.CraftOpen(kind)
     local c = spend.craft
-    if kind == "trade" then c.prof = GetTradeSkillLine and GetTradeSkillLine() or nil
+    if kind == "trade" then
+        -- the WoW Forever client uses the modern profession window (C_TradeSkillUI); older clients GetTradeSkillLine
+        local ui = C_TradeSkillUI
+        local ok, info = pcall(function() return ui and ui.GetBaseProfessionInfo and ui.GetBaseProfessionInfo() end)
+        local n = ok and info and (info.parentProfessionName or info.professionName)
+        if issecretvalue and issecretvalue(n) then n = nil end
+        c.prof = (n ~= "" and n) or (GetTradeSkillLine and GetTradeSkillLine()) or nil
     elseif kind == "craft" then c.prof = (GetCraftDisplaySkillLine and GetCraftDisplaySkillLine()) or (GetCraftName and GetCraftName()) or nil
     else c.prof, c.want = nil, nil end
     if c.prof == "UNKNOWN" or c.prof == "" then c.prof = nil end
@@ -934,7 +947,19 @@ function spend.CraftStart(name, kind, index)
     pcall(function()
         local r = { mats = {} }
         local num, matInfo, matLink
-        if kind == "trade" then
+        if kind == "recipe" then
+            -- modern profession window (WoW Forever): index is the recipe's spell ID
+            if not c.prof then spend.CraftOpen("trade") end
+            local s = C_TradeSkillUI.GetRecipeSchematic(index, false)
+            for _, slot in ipairs(s and s.reagentSlotSchematics or {}) do
+                local id = slot.reagents and slot.reagents[1] and slot.reagents[1].itemID
+                if id and slot.quantityRequired and slot.required ~= false then
+                    r.mats[#r.mats + 1] = { link = "item:" .. id, n = slot.quantityRequired }
+                end
+            end
+            if s and s.outputItemID then r.out = "item:" .. s.outputItemID end
+            r.made = s and ((s.quantityMin or 1) + (s.quantityMax or s.quantityMin or 1)) / 2 or 1
+        elseif kind == "trade" then
             num, matInfo, matLink = GetTradeSkillNumReagents, GetTradeSkillReagentInfo, GetTradeSkillReagentItemLink
             r.out = GetTradeSkillItemLink and GetTradeSkillItemLink(index)
             local lo, hi = 1, 1
