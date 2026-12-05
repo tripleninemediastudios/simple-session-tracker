@@ -5914,7 +5914,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         local what, amount = arg:match("^(%a+)%s*(%S*)")
         local pct = amount and tonumber(amount:match("^(%d+)%%$") or "") -- 120% = the goal pace slider
         if pct and what == "xp" then -- under 35% is off, same as the slider's far left
-            if pct < 35 then amount = "0" else db.goals.xpPace = math.min(200, math.floor(pct / 5 + 0.5) * 5) / 100; amount = "auto" end -- slider steps of 5
+            if pct < 35 then amount = "0" else local p = math.min(200, math.floor(pct / 5 + 0.5) * 5); if math.abs(p - 100) <= 5 then p = 100 end; db.goals.xpPace = p / 100; amount = "auto" end -- slider steps and its snap
         end
         local auto = amount == "auto"
         local k = amount and amount:match("^(%d+%.?%d*)k$") -- 60k = 60,000
