@@ -905,7 +905,6 @@ function spend.ToMax()
     local speed = math.max(benchPast / sec * 3600, 0.01)
     return left, benchLeft * 3600, benchLeft / speed * 3600, xp / sec * 3600, speed, src
 end
-function spend.Long(t) return Dur(t) end -- 1d 11h, or 19h 30m under a day (Dur does days itself)
 
 -- stats by zone: once a second, whatever the session gained goes to the zone you're in
 function spend.ZoneTick(dt)
@@ -1732,7 +1731,7 @@ local NO_EXPAND = { quests = true, combat = true, pvp = true }
 function spend.ToMaxTip()
     local left, sugg, mine, rate, speed, src = spend.ToMax()
     if not left then return end
-    local L = spend.Long
+    local L = Dur
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine("Time to level " .. MaxLevel() .. "  |cff999999(played time)|r", 1, 0.82, 0)
     TipLine("At your pace", mine and ("~" .. L(mine)) or "|cff999999after an hour of play|r")
@@ -1795,7 +1794,7 @@ local function RowTip(r)
             local left, sugg, mine = spend.ToMax() -- same numbers as the Time row's "Time to level 60"
             if left then
                 TipLine("XP to " .. MaxLevel(), Comma(left))
-                TipLine("Time to " .. MaxLevel(), "~" .. spend.Long(mine or sugg) .. " played  |cff999999(" .. (mine and "your pace" or "suggested pace") .. "; hover Time for more)|r")
+                TipLine("Time to " .. MaxLevel(), "~" .. Dur(mine or sugg) .. " played  |cff999999(" .. (mine and "your pace" or "suggested pace") .. "; hover Time for more)|r")
             end
             local rested = GetXPExhaustion and GetXPExhaustion()
             if issecretvalue and issecretvalue(rested) then rested = nil end
@@ -4474,7 +4473,7 @@ local function BuildOptions()
         return lvl and math.max(35, math.min(150, math.floor(xp / spend.XpGoalFor(lvl) * 20 + 0.5) * 5)) or 100 -- custom: about there
     end, function(v)
         if v < 35 then db.goals.xpAuto = false; db.goals.xp = 0; Render(); return end
-        if math.abs(v - 100) <= 5 and v ~= 100 then return 100 end -- a slight snap onto the suggested pace
+        if math.abs(v - 100) <= 5 then v = 100 end -- a slight snap onto the suggested pace (the thumb moves there on release)
         db.goals.xpAuto, db.goals.xpPace = true, v / 100
         Render()
     end, function(v)
@@ -4483,6 +4482,7 @@ local function BuildOptions()
             return "Custom " .. Comma(db.goals.xp) .. "/hr"
         end
         if v < 35 or not db.goals.xpAuto then xpInfo:SetText("|cff999999Drag right to set a goal that rises as you level|r"); return "Off" end
+        if math.abs(v - 100) <= 5 then v = 100 end -- snapped: show what is saved
         local now = spend.XpGoal()
         xpInfo:SetText("|cff999999" .. (now > 0 and (Comma(now) .. " XP/hr at your level (" .. (spend.MyLevel() or "?") .. "), ") or "") .. "about "
             .. math.floor(spend.HoursToMax(v / 100) + 0.5) .. " h played from 1 to " .. MaxLevel() .. "|r"
@@ -4509,6 +4509,15 @@ local function BuildOptions()
     end)
     xpSl:SetScript("OnLeave", function() GameTooltip:Hide() end)
     spend.xpSlider = xpSl -- refreshed on level-up and by /sst goal
+    -- let go near 100%: the thumb lands on the snap. While settings stay open, "Your rate" updates every 2 s (not mid-drag)
+    local since = 0
+    xpSl:HookScript("OnMouseUp", function() local ok, err = pcall(xpSl.Refresh); if not ok then spend.Oops("settings", err) end end)
+    xpSl:HookScript("OnUpdate", function(_, dt)
+        since = since + dt
+        if since < 2 or IsMouseButtonDown("LeftButton") then return end
+        since = 0
+        local ok, err = pcall(xpSl.Refresh); if not ok then spend.Oops("settings", err) end
+    end)
     y = y - 88 -- slider, its ends, and two info lines
     y = y - 6
     Section("Other windows")
