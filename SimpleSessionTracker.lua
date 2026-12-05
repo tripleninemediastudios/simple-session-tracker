@@ -644,7 +644,7 @@ function spend.XpGoalLevelUp(newLvl)
     if (issecretvalue and issecretvalue(newLvl)) or type(newLvl) ~= "number" then return end
     spend.newLvl = newLvl
     if not (db and db.goals and db.goals.xpAuto) or newLvl >= MaxLevel() then return end
-    if spend.xpSlider and spend.xpSlider:IsVisible() then spend.xpSlider.Refresh() end -- settings open: new number now
+    if spend.xpSlider and spend.xpSlider:IsVisible() then pcall(spend.xpSlider.Refresh) end -- settings open: new number now
 end
 function spend.Tag(label, amount, onTake)
     spend.tags[#spend.tags + 1] = { label = label, amount = amount, untilT = GetTime() + 5, onTake = onTake }
@@ -1769,7 +1769,7 @@ local function RowTip(r)
         end
         if s.fights > 0 then TipLine("In combat", string.format("%d%%  |cff999999(%d fights)|r", CombatPct(s), s.fights)) end
         spend.AfkTip(s)
-        if IsLive() then spend.ToMaxTip() end -- time to max level at your pace (your own character only)
+        if IsLive() then local ok, err = pcall(spend.ToMaxTip); if not ok then spend.Oops("tooltip", err) end end -- time to 60 (own character only)
         GameTooltip:AddLine("Double-click the title to shrink the window to one line.", 0.6, 0.6, 0.6, true)
     elseif k == "xp" then
         TipTitle("XP", "All XP gained: kills, quests, exploring and anything else.")
@@ -4230,12 +4230,16 @@ local function Slider(parent, label, y, minV, maxV, step, get, set, fmt, x)
     -- shown or refreshed: the thumb moves to the saved value without saving anything
     function sl.Refresh() sl.quiet = true; sl:SetValue(get()); sl.quiet = nil; Label(get()) end
     sl:SetScript("OnShow", sl.Refresh)
-    sl:SetScript("OnValueChanged", function(self, v)
-        if self.quiet then return end
+    local function Changed(self, v)
         v = math.floor(v / step + 0.5) * step
         local snapped = set(v) -- a setter can snap the value (e.g. to a marked default)
         if snapped and snapped ~= v then self:SetValue(snapped); return end
         Label(v)
+    end
+    sl:SetScript("OnValueChanged", function(self, v)
+        if self.quiet then return end
+        local ok, err = pcall(Changed, self, v) -- quiet errors: a setting that fails never pops up
+        if not ok then spend.Oops("settings", err) end
     end)
     return sl, t
 end
@@ -5886,7 +5890,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         elseif what == "xp" then db.goals.xpAuto = auto; if not auto then db.goals.xp = amount end
         elseif what == "off" then db.goals.gold, db.goals.xp, db.goals.xpAuto = 0, 0, false
         else print(TAG .. "/sst goal gold 10  (10g per hour)  |  /sst goal xp 60000  |  /sst goal xp auto  (a goal that rises as you level, at your last pace)  |  /sst goal xp 120%  (its pace)  |  /sst goal off") end
-        if spend.xpSlider and spend.xpSlider:IsVisible() then spend.xpSlider.Refresh() end -- settings open: show it now
+        if spend.xpSlider and spend.xpSlider:IsVisible() then pcall(spend.xpSlider.Refresh) end -- settings open: show it now
         local xg = spend.XpGoal()
         print(TAG .. "goals: " .. (db.goals.gold > 0 and (db.goals.gold .. "g/hr") or "no gold goal") .. ", "
             .. (xg > 0 and (Comma(xg) .. " XP/hr" .. (db.goals.xpAuto and (" (" .. math.floor((db.goals.xpPace or 1) * 100 + 0.5) .. "% pace, rises as you level)") or "")) or (db.goals.xpAuto and "XP goal by pace (none at max level)" or "no XP goal")))
