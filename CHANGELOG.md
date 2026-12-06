@@ -3,9 +3,8 @@
 ## Unreleased
 
 - Net gold: "Mail & auction sales" is now two lines, Auction sales and Mail from players. Click Mail from players to see gold by sender, items received with their value (for reference, never counted as loot), COD paid per item, gold sent per person and postage.
-
 - Any screen size or UI scale: the settings window shrinks to fit when it would run off screen, the graph is cut down to the screen, and section lines stay crisp.
-
+- Settings: section headers are clearer (a larger title with a thin line under it).
 - Settings: "Also as separate bars" is now "Also show independently (movable)", with a clearer tooltip: the timers always show in the main window, and this adds a bar for each one that you can drag anywhere.
 
 ## 1.5.10
