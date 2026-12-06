@@ -4135,7 +4135,7 @@ SetGraphShown = function(show)
     if show then
         if not graphFrame then G.Build() end
         db.graph.show = true
-        graphFrame:Show(); graphFrame:Raise(); RenderGraph(true)
+        graphFrame:Show(); graphFrame:Raise(); pcall(spend.FitSize, graphFrame); RenderGraph(true)
     elseif graphFrame then
         graphFrame:Hide()
     end
@@ -4307,6 +4307,7 @@ local function BuildOptions()
         h:SetPoint("TOPLEFT", x, y); h:SetText(text)
         local line = o:CreateTexture(nil, "ARTWORK")
         line:SetColorTexture(1, 0.82, 0, 0.30); line:SetSize(250, 1)
+        if PixelUtil then PixelUtil.SetHeight(line, 1) end -- a crisp 1-pixel line at any UI scale
         line:SetPoint("TOPLEFT", x, y - 16)
         y = y - 24
     end
@@ -4604,6 +4605,38 @@ local function BuildOptions()
     defaults:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     o:SetHeight(-y + 34)
+    o:HookScript("OnShow", function(self) spend.FitScreen(self) end)
+end
+
+-- Any screen size or UI scale: a window taller or wider than the screen shrinks to fit
+-- (never grows past its normal size), and a resizable one is cut down to the screen.
+function spend.FitScreen(f, base)
+    if not f then return end
+    local w, h = f:GetWidth(), f:GetHeight()
+    if not (w and h and w > 0 and h > 0) then return end
+    base = base or 1
+    local sw, sh = UIParent:GetWidth() - 20, UIParent:GetHeight() - 20
+    local s = math.min(1, sw / (w * base), sh / (h * base))
+    f:SetScale(base * s)
+end
+function spend.FitSize(f)
+    if not f then return end
+    local s = f:GetScale()
+    local maxW, maxH = (UIParent:GetWidth() - 20) / s, (UIParent:GetHeight() - 20) / s
+    if f:GetWidth() > maxW or f:GetHeight() > maxH then
+        f:SetSize(math.min(f:GetWidth(), maxW), math.min(f:GetHeight(), maxH))
+    end
+end
+do -- screen size or UI scale changed: fit what's open again
+    local w = CreateFrame("Frame")
+    w:RegisterEvent("DISPLAY_SIZE_CHANGED")
+    w:RegisterEvent("UI_SCALE_CHANGED")
+    w:SetScript("OnEvent", function()
+        C_Timer.After(0.2, function()
+            if options and options:IsShown() then pcall(spend.FitScreen, options) end
+            if graphFrame and graphFrame:IsShown() then pcall(spend.FitSize, graphFrame) end
+        end)
+    end)
 end
 
 ToggleOptions = function()

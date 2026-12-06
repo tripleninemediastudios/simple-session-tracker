@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Any screen size or UI scale: the settings window shrinks to fit when it would run off screen, the graph is cut down to the screen, and section lines stay crisp.
+
 - Settings: "Also as separate bars" is now "Also show independently (movable)", with a clearer tooltip: the timers always show in the main window, and this adds a bar for each one that you can drag anywhere.
 
 ## 1.5.10
