@@ -804,18 +804,24 @@ function spend.Install()
     end)
     spend.HookIn(C_AuctionHouse, "CancelAuction", function(id) ah.Cancelled(ah.IDName(id)) end)
     -- mail: postage, gold sent to someone, and paying for COD items
-    spend.Hook("SendMail", function()
+    spend.Hook("SendMail", function(to)
         local sent = GetSendMailMoney and GetSendMailMoney() or 0
-        if sent > 0 then spend.Tag("Gold mailed", sent) end
+        if sent > 0 then
+            spend.Tag("Gold mailed", sent)
+            pcall(spend.MailSent, to, sent)
+        end
         spend.Tag("Mail postage")
     end)
     local function COD(i)
         local cod = GetInboxHeaderInfo and select(6, GetInboxHeaderInfo(i)) or 0
-        if (cod or 0) > 0 then spend.Tag("COD payments", cod) end
+        if (cod or 0) > 0 then
+            spend.Tag("COD payments", cod)
+            pcall(spend.MailCOD, i, cod)
+        end
     end
-    spend.Hook("TakeInboxItem", function(i) COD(i); ah.Mail(i) end)
-    spend.Hook("AutoLootMailItem", function(i) COD(i); ah.Mail(i) end)
-    spend.Hook("TakeInboxMoney", function(i) ah.Mail(i) end)
+    spend.Hook("TakeInboxItem", function(i, a) COD(i); ah.Mail(i); pcall(spend.MailIn, i, a, false) end)
+    spend.Hook("AutoLootMailItem", function(i) COD(i); ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
+    spend.Hook("TakeInboxMoney", function(i) ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
     -- flights, bank and stable slots
     spend.Hook("TakeTaxiNode", function() spend.Tag("Flight paths") end)
     spend.Hook("PurchaseSlot", function() spend.Tag("Bank slots") end)
@@ -824,7 +830,75 @@ function spend.Install()
     spend.Hook("BuyGuildCharter", function() spend.Tag("Guild charter") end)
     spend.Hook("BuyPetition", function() spend.Tag("Guild charter") end)
 end
-local INC_LABEL = { merchant = "Vendor sales", mail = "Mail & auction sales", auction = "Auction house" }
+-- Mail from players (and anything that isn't auction house mail), kept apart from auction
+-- sales: gold by sender, items with count and value (for reference, never added to loot),
+-- COD paid per item and gold sent per person. Shown by clicking it under Net gold > Gained.
+spend.mail = { seen = {}, kind = nil, kindAt = 0 }
+do
+    local m = spend.mail
+    local function Visible(v) return v ~= nil and not (issecretvalue and issecretvalue(v)) end
+    local function Tbl(t, key) t[key] = t[key] or {}; return t[key] end
+    -- auction house mail: an invoice, or a subject the auction house uses
+    local function IsAH(i, subject)
+        if GetInboxInvoiceInfo and GetInboxInvoiceInfo(i) then return true end
+        if type(subject) ~= "string" then return false end
+        local ah = spend.ah
+        for _, p in ipairs({ ah.SOLD, ah.EXPIRED, ah.OUTBID, ah.WON }) do
+            if p and subject:match(p) then return true end
+        end
+        return false
+    end
+    -- takeMoney: this call also takes the gold (TakeInboxMoney, or AutoLootMailItem taking everything)
+    function spend.MailIn(i, attach, takeMoney)
+        if not GetInboxHeaderInfo or not db then return end
+        local _, _, sender, subject, money, _, daysLeft, itemCount = GetInboxHeaderInfo(i)
+        if not Visible(subject) or not Visible(money) then return end
+        local ahMail = IsAH(i, subject)
+        m.kind, m.kindAt = ahMail and "ah" or "player", GetTime() -- names the gold that lands next
+        if ahMail then return end
+        sender = Visible(sender) and sender or "Unknown"
+        local key = tostring(sender) .. "|" .. subject .. "|" .. tostring(daysLeft) .. "|" .. tostring(attach)
+        if m.seen[key] and GetTime() - m.seen[key] < 5 then return end
+        m.seen[key] = GetTime()
+        money = tonumber(money) or 0
+        local items = {}
+        if GetInboxItem and (itemCount or 0) > 0 then
+            local first, last = attach or 1, attach or (ATTACHMENTS_MAX_RECEIVE or 16)
+            for a = first, last do
+                local name, _, _, count = GetInboxItem(i, a)
+                if Visible(name) and name then
+                    local link = GetInboxItemLink and GetInboxItemLink(i, a)
+                    local p = link and spend.ItemValue(link) or 0
+                    count = tonumber(count) or 1
+                    items[#items + 1] = { name, count, (p or 0) * count }
+                end
+            end
+        end
+        Each(function(t)
+            if takeMoney and money > 0 then AddTo(Tbl(t, "mailGold"), sender, money) end
+            for _, it in ipairs(items) do
+                AddTo(Tbl(t, "mailItemN"), it[1], it[2])
+                AddTo(Tbl(t, "mailItemV"), it[1], it[3])
+            end
+        end)
+    end
+    function spend.MailCOD(i, cod)
+        local _, _, _, subject = GetInboxHeaderInfo(i)
+        local name = GetInboxItem and GetInboxItem(i, 1)
+        local what = (Visible(name) and name) or (Visible(subject) and subject) or "COD item"
+        Each(function(t) AddTo(Tbl(t, "mailCOD"), what, cod) end)
+    end
+    function spend.MailSent(to, sent)
+        to = (Visible(to) and type(to) == "string" and to ~= "") and to or "Someone"
+        Each(function(t) AddTo(Tbl(t, "mailSent"), to, sent) end)
+    end
+    -- gold taken from the mailbox: auction sales unless the last mail touched was from a player
+    function spend.MailIncomeLabel()
+        if m.kind == "player" and GetTime() - m.kindAt < 5 then return "Mail from players" end
+        return "Auction sales"
+    end
+end
+local INC_LABEL = { merchant = "Vendor sales", auction = "Auction house" }
 local lastMoney, lastRepairCost, questPending = nil, nil, 0
 local moneyCtx, ctxOpen, ctxUntil = nil, false, 0
 local combatStart
@@ -1457,7 +1531,7 @@ local function OnMoneyChanged()
         local q = math.min(delta, questPending)
         questPending = questPending - q
         local rest = delta - q
-        local label = INC_LABEL[ctx] or "Looted coin & other"
+        local label = (ctx == "mail" and spend.MailIncomeLabel()) or INC_LABEL[ctx] or "Looted coin & other"
         Each(function(t)
             if q > 0 then AddTo(t.inc, "Quest rewards", q) end
             if rest > 0 then AddTo(t.inc, label, rest) end
@@ -2015,7 +2089,32 @@ local function SubList()
         local list = { { name = (open.gain and "- " or "+ ") .. "|cff66ff66Gained|r", v = gain, sv = gain, signed = true, header = "gain" } }
         if open.gain then
             for _, e in ipairs(Top(s.inc, SUB_MAX)) do
-                list[#list + 1] = { name = "     " .. e.name, v = e.v, sv = e.v, signed = true, child = true }
+                if e.name == "Mail from players" then
+                    -- opens on click: who sent what (items for reference only), COD paid, gold sent
+                    list[#list + 1] = { name = "     " .. (open.mail and "- " or "+ ") .. e.name, v = e.v, sv = e.v,
+                        signed = true, child = true, header = "mail" }
+                    if open.mail then
+                        local function Lines(title, tbl, sign, nTbl)
+                            if not tbl or not next(tbl) then return end
+                            list[#list + 1] = { name = "          |cff999999" .. title .. "|r", v = 0, vtext = "", child = true }
+                            for _, x in ipairs(Top(tbl, SUB_MAX)) do
+                                local n = nTbl and nTbl[x.name]
+                                list[#list + 1] = { name = "            " .. x.name .. (n and ("  |cff999999x" .. n .. "|r") or ""),
+                                    v = x.v, sv = sign and sign * x.v or nil, signed = sign ~= nil, child = true }
+                            end
+                        end
+                        Lines("Gold from", s.mailGold, 1)
+                        Lines("Items (value, not counted in loot)", s.mailItemV, nil, s.mailItemN)
+                        Lines("COD paid", s.mailCOD, -1)
+                        Lines("Gold sent to", s.mailSent, -1)
+                        local post = s.exp and s.exp["Mail postage"]
+                        if post and post > 0 then
+                            list[#list + 1] = { name = "          |cff999999Postage|r", v = post, sv = -post, signed = true, child = true }
+                        end
+                    end
+                else
+                    list[#list + 1] = { name = "     " .. e.name, v = e.v, sv = e.v, signed = true, child = true }
+                end
             end
         end
         list[#list + 1] = { name = (open.spent and "- " or "+ ") .. "|cffff6666Spent|r", v = spent, sv = -spent, signed = true, header = "spent" }
