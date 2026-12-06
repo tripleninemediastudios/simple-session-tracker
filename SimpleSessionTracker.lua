@@ -4300,10 +4300,15 @@ local function BuildOptions()
         function() o:Hide() end, -4)
 
     local y, x = -36, 14
+    -- a section header: gold title with a thin line under it
     local function Section(text)
-        local h = o:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        y = y - 2
+        local h = o:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         h:SetPoint("TOPLEFT", x, y); h:SetText(text)
-        y = y - 16
+        local line = o:CreateTexture(nil, "ARTWORK")
+        line:SetColorTexture(1, 0.82, 0, 0.30); line:SetSize(250, 1)
+        line:SetPoint("TOPLEFT", x, y - 16)
+        y = y - 24
     end
     local function Box(label, get, set, tip, indent)
         local cb = Checkbox(o, label, y, get, set, tip, x + (indent or 0))
