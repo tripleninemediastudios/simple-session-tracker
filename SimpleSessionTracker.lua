@@ -6040,6 +6040,7 @@ do
             local f = minimapBtn:GetScript("OnEnter"); if f then f(minimapBtn) end
         end, msg = "keep the mouse still" },
         { fn = function() spend.shotAfk = GetTime() - 95; Layout() end }, -- 16 AFK bar (shown as if AFK 1:35)
+        { defaults = true, auto = true }, -- 17 the default window: Time, XP, Loot, Net gold
     }
     function spend.Shot(arg)
         if arg == "all" then return spend.ShotsAuto() end
@@ -6065,6 +6066,7 @@ do
         spend.shotAfk = nil
         CloseAll()
         for k in pairs(db.rows) do db.rows[k] = true end
+        if d.defaults then for k in pairs(db.rows) do db.rows[k] = DEFAULTS.rows[k] and true or false end end
         db.view = "session"
         SetShown(true)
         s = Sample()
@@ -6073,6 +6075,11 @@ do
         Layout()
         if d.tip then Tip(d.tip) end
         if d.fn then d.fn() end
+        if d.auto and not spend.shotQuiet then -- takes its own screenshot, then puts everything back
+            print(TAG .. "taking the screenshot, don't touch the mouse.")
+            C_Timer.After(0.8, function() Screenshot(); C_Timer.After(1.5, function() spend.Shot("off") end) end)
+            return
+        end
         if not spend.shotQuiet then
             print(TAG .. "shot " .. n .. ": " .. (d.msg or "press Print Screen") .. ". Next: /sst shot " .. (n < #SHOTS and (n + 1) or "off"))
         end
