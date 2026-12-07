@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New logo: the addon icon (AddOns list, minimap button, data broker) is now a golden pocket watch.
+
 ## 1.5.12
 
 - Lifetime totals keep counting time while the session is paused (also while paused for AFK). Pausing stops only the current session, today and the dungeon run. AFK time is still tracked and shown in the Time tooltip.
