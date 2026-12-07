@@ -1949,14 +1949,18 @@ local function SubList()
         for _, key in pairs(TIME_ORDER) do
             if key ~= "combat" and key ~= "other" then known = known + (tm[key] or 0) end
         end
+        -- AFK: all of it, also the part a paused timer didn't count (afkOff); shown the moment you go AFK
+        local afkNow = spend.isAfk and (IsLive() or db.view == "life" or db.view == "acct" or s == Today())
         for _, key in ipairs(TIME_ORDER) do
             local v
             if key == "combat" then v = s.combat or 0
             elseif key == "other" then v = math.max(0, s.elapsed - known)
+            elseif key == "afk" then v = (tm.afk or 0) + (s.afkOff or 0)
             else v = tm[key] or 0 end
-            if v >= 1 or (key == "dead" and (s.deaths or 0) > 0) then
+            if v >= 1 or (key == "dead" and (s.deaths or 0) > 0) or (key == "afk" and afkNow) then
                 local name = key == "combat" and ("In combat" .. ((s.fights or 0) > 0 and ("  |cff999999(" .. s.fights .. (s.fights == 1 and " fight)" or " fights)") .. "|r") or ""))
                     or key == "dead" and ("Dead" .. ((s.deaths or 0) > 0 and ("  |cff999999(" .. s.deaths .. (s.deaths == 1 and " death)" or " deaths)") .. "|r") or ""))
+                    or key == "afk" and ("AFK" .. (afkNow and "  |cffffaa33(now)|r" or ""))
                     or TIME_LABEL[key]
                 if key == "craft" then
                     spend.CraftTimeLines(s, v, list) -- a "Professions" section: click it for each profession
@@ -5507,6 +5511,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         acc = 0 -- reset first, and wrapped: an error in CraftTick must not stop the once-a-second work
         local ok, err = pcall(spend.CraftTick, sec, activity)
         if not ok then spend.Oops("professions time", err) end
+        spend.AfkCheck() -- first, so the AFK line starts the second you go AFK
         activity = Activity()
         -- AFK gets its own line under Time (dead, flying and combat still win)
         if spend.isAfk and activity ~= "dead" and activity ~= "flight" and activity ~= "combat" then activity = "afk" end
@@ -5515,7 +5520,6 @@ ev:SetScript("OnUpdate", function(_, dt)
         local run = db.run
         if run and run.outsideSince and time() - run.outsideSince > RUN_GRACE then FinishRun() end
         if ses and not ses.paused then spend.Sample(ses) end -- one timeline point a minute for the session graph
-        spend.AfkCheck()
         spend.LevelTick()
         spend.FlightTick()
         spend.CampTick()
