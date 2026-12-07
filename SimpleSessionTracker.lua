@@ -43,6 +43,7 @@ local DEFAULTS = {
     campTimer = true, -- sleeping bag bar
     fireTimer = true, -- campfire bar
     foodTimer = true,
+    afkTimer = true, -- AFK bar under the Time row
     collapsed = false,
     sources = { show = false, mode = "xp" },
     days = {},
@@ -345,8 +346,8 @@ local function SpellName(id)
 end
 
 -- what you're doing right now, for the Time breakdown (combat is timed from its own events)
-local TIME_LABEL = { dead = "Dead", flight = "Flight paths", craft = "Professions", mount = "Mounted", sleep = "Sleeping bag", camp = "At a campfire", food = "Eating & drinking", town = "In town / inn", other = "Out and about" }
-local TIME_ORDER = { "combat", "dead", "flight", "craft", "mount", "sleep", "camp", "food", "town", "other" }
+local TIME_LABEL = { dead = "Dead", flight = "Flight paths", craft = "Professions", mount = "Mounted", sleep = "Sleeping bag", camp = "At a campfire", food = "Eating & drinking", afk = "AFK", town = "In town / inn", other = "Out and about" }
+local TIME_ORDER = { "combat", "dead", "flight", "craft", "mount", "sleep", "camp", "food", "afk", "town", "other" }
 -- your buff number i: name and spell ID (newer clients dropped UnitBuff for C_UnitAuras)
 local function BuffAt(i)
     if C_UnitAuras and C_UnitAuras.GetBuffDataByIndex then
@@ -922,12 +923,12 @@ function spend.ZoneTick(dt)
     if not last or last.ses ~= ses then return end
     local dxp, dgold, dkills = math.max(0, cur.xp - last.xp), math.max(0, cur.gold - last.gold), math.max(0, cur.kills - last.kills)
     local counting = not ses.paused
-    if not counting and dxp + dgold + dkills == 0 then return end
+    if not counting and dxp + dgold + dkills == 0 and #spend.lifeList == 0 then return end
     Each(function(t)
         t.zones = t.zones or {}
         local e = t.zones[z]
         if not e then e = { t = 0, xp = 0, gold = 0, kills = 0 }; t.zones[z] = e end
-        if counting then e.t = e.t + dt end
+        if counting or spend.IsLife(t) then e.t = e.t + dt end
         e.xp, e.gold, e.kills = e.xp + dxp, e.gold + dgold, e.kills + dkills
     end)
 end
@@ -1097,13 +1098,15 @@ function spend.CraftAct(act)
 end
 function spend.CraftTick(dt, act)
     local ses = db.session
-    if not (ses and not ses.paused and act == "craft") then return end
+    if not (ses and act == "craft") then return end
+    if ses.paused and #spend.lifeList == 0 then return end
     local g = spend.gath
     -- a dungeon run waiting for its first kill doesn't count time yet (same as the Time row), so skip it here too
     local skip = db.run and db.run.waiting and db.run
+    local paused = ses.paused -- paused: only lifetime totals count the time
     if g.on then
         Each(function(t)
-            if t == skip then return end
+            if t == skip or (paused and not spend.IsLife(t)) then return end
             t.gtime = t.gtime or {} -- gathering time per spell name
             t.gtime[g.prof] = (t.gtime[g.prof] or 0) + dt
         end)
@@ -1112,7 +1115,7 @@ function spend.CraftTick(dt, act)
     local prof = spend.craft.wantProf or spend.craft.prof
     if not prof then return end
     Each(function(t)
-        if t == skip then return end
+        if t == skip or (paused and not spend.IsLife(t)) then return end
         t.crafts = t.crafts or {}
         local e = t.crafts[prof]
         if not e then e = { t = 0, n = 0, items = {} }; t.crafts[prof] = e end
@@ -1264,7 +1267,7 @@ function spend.AddAfk(ses, dt)
     spend.AfkAdd(ses, dt, off)
     if db.run and not db.run.outsideSince and not db.run.waiting then spend.AfkAdd(db.run, dt, off) end
     spend.AfkAdd(Today(), dt, off)
-    for _, seg in ipairs(spend.lifeList) do spend.AfkAdd(seg, dt, off) end
+    for _, seg in ipairs(spend.lifeList) do spend.AfkAdd(seg, dt, 0) end -- lifetime's timer never pauses
 end
 
 function spend.AfkCheck()
@@ -1273,6 +1276,7 @@ function spend.AfkCheck()
     -- the game can hide this as a "secret" value that can't even be tested: keep the last known state then
     if issecretvalue and issecretvalue(afk) then return end
     spend.isAfk = ses and afk or nil
+    if spend.isAfk then spend.afkSince = spend.afkSince or GetTime() else spend.afkSince = nil end
     if not ses then return end
     if afk then
         if db.afkPause and not ses.paused then
@@ -1290,6 +1294,10 @@ end
 -- Lifetime totals: one never-reset segment for this character (db.life) and one for the whole account
 -- (SimpleSessionTrackerAccountDB.life). Opt-in, asked once per account; the setting is account-wide.
 spend.lifeList = {}
+function spend.IsLife(t)
+    for _, seg in ipairs(spend.lifeList) do if seg == t then return true end end
+    return false
+end
 function spend.LifeOn()
     local a = SimpleSessionTrackerAccountDB
     return a and a.lifetime == true
@@ -1778,7 +1786,7 @@ local function RowTip(r)
             TipTitle("Time: " .. s.name, (s.waiting and "|cffffd100Waiting for the first kill: the timer starts then.|r " or "")
                 .. "Time spent inside this dungeon run, from the first kill. It's saved to the run history when you leave. If you leave dead, it stays open for 10 minutes for the corpse run.")
         elseif db.view == "life" or db.view == "acct" then
-            TipTitle("Time: " .. SegmentName(db.view), "All your playing time since lifetime tracking started. It counts only while logged in and not paused.")
+            TipTitle("Time: " .. SegmentName(db.view), "All your playing time since lifetime tracking started, while logged in. Pausing the session doesn't stop it.")
         elseif db.view:sub(1, 2) == "p:" then
             TipTitle("Time: past session", "A session from before your last reset.")
         else
@@ -1943,14 +1951,18 @@ local function SubList()
         for _, key in pairs(TIME_ORDER) do
             if key ~= "combat" and key ~= "other" then known = known + (tm[key] or 0) end
         end
+        -- AFK: all of it, also the part a paused timer didn't count (afkOff); shown the moment you go AFK
+        local afkNow = spend.isAfk and (IsLive() or db.view == "life" or db.view == "acct" or s == Today())
         for _, key in ipairs(TIME_ORDER) do
             local v
             if key == "combat" then v = s.combat or 0
             elseif key == "other" then v = math.max(0, s.elapsed - known)
+            elseif key == "afk" then v = (tm.afk or 0) + (s.afkOff or 0)
             else v = tm[key] or 0 end
-            if v >= 1 or (key == "dead" and (s.deaths or 0) > 0) then
+            if v >= 1 or (key == "dead" and (s.deaths or 0) > 0) or (key == "afk" and afkNow) then
                 local name = key == "combat" and ("In combat" .. ((s.fights or 0) > 0 and ("  |cff999999(" .. s.fights .. (s.fights == 1 and " fight)" or " fights)") .. "|r") or ""))
                     or key == "dead" and ("Dead" .. ((s.deaths or 0) > 0 and ("  |cff999999(" .. s.deaths .. (s.deaths == 1 and " death)" or " deaths)") .. "|r") or ""))
+                    or key == "afk" and ("AFK" .. (afkNow and "  |cffffaa33(now)|r" or ""))
                     or TIME_LABEL[key]
                 if key == "craft" then
                     spend.CraftTimeLines(s, v, list) -- a "Professions" section: click it for each profession
@@ -2499,7 +2511,7 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -4421,6 +4433,10 @@ local function BuildOptions()
         if not v and spend.mealBar then spend.mealBar:Hide() end
         Render()
     end, "While you eat or drink: time left on the Food / Drink buff and your health and mana. Turns green once you're full, so you can get up early. Standing up just ends it.")
+    Box("AFK", function() return db.afkTimer end, function(v)
+        db.afkTimer = v
+        Render()
+    end, "While you're AFK: shows right away and counts up how long you've been away. Main window only.")
     Box("Also show independently (movable)", function() return db.flightBar end, function(v)
         db.flightBar = v
         if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
@@ -4429,7 +4445,7 @@ local function BuildOptions()
             if spend.campBar then spend.campBar:Hide() end
             if spend.mealBar then spend.mealBar:Hide() end
         end
-    end, "The timers above always show inside the main window, under the Time row. Tick this to also give each one its own small bar on your screen, which you can drag anywhere (for example the middle of the screen). Handy if you keep the main window small or hidden. They only show while that timer is running.")
+    end, "The timers above always show inside the main window, under the Time row. Tick this to also give each one (except AFK) its own small bar on your screen, which you can drag anywhere (for example the middle of the screen). Handy if you keep the main window small or hidden. They only show while that timer is running.")
     y = y - 6
     Section("Window")
     Box("Show per-hour rates", function() return db.perHour end, function(v) db.perHour = v; Render() end,
@@ -4828,6 +4844,10 @@ function spend.FlightRowFrame()
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.CampTip(); GameTooltip:Show()
             return
         end
+        if not spend.FlightNow() and spend.AfkNow() then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.AfkTipNow(); GameTooltip:Show()
+            return
+        end
         local f = spend.flight.cur
         if not f then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -5178,17 +5198,45 @@ function spend.CampBar()
     return b
 end
 
--- the bar under the Time row: a flight comes first, otherwise the sleeping bag
+-- the bar under the Time row: a flight comes first, then the sleeping bag or campfire, then AFK
 function spend.SubTimerNow()
-    return spend.FlightNow() or spend.CampNow()
+    return spend.FlightNow() or spend.CampNow() or spend.AfkNow()
 end
 function spend.SubTimerRow()
     if spend.FlightNow() then
         if spend.flightRow then spend.flightRow.fill:SetColorTexture(0.30, 0.65, 1.00, 0.35) end
         spend.FlightRow()
-    else
+    elseif spend.CampNow() then
         spend.CampRow()
+    else
+        spend.AfkRow()
     end
+end
+
+-- AFK bar: shows the second you go AFK and counts up how long you've been away
+function spend.AfkNow()
+    local since = spend.afkSince
+    if not (since and db.afkTimer and IsLive()) then return nil end
+    return since, GetTime() - since
+end
+function spend.AfkRow()
+    local fr = spend.flightRow
+    local since, t = spend.AfkNow()
+    if not (fr and since and spend.flightLaid) then return end
+    local paused = db.session.paused and not db.session.manual
+    fr.label:SetText("|cffffaa33AFK|r" .. (paused and "  |cff999999timer paused|r" or ""))
+    local h, m, sec = math.floor(t / 3600), math.floor(t / 60) % 60, math.floor(t % 60)
+    spend.SetApprox(fr.value, h > 0 and string.format("|cffffc066%d:%02d:%02d|r", h, m, sec) or string.format("|cffffc066%d:%02d|r", m, sec), false)
+    fr.fill:SetColorTexture(1.00, 0.67, 0.20, 0.35)
+    fr.fill:SetWidth(math.max(1, fr:GetWidth() or 200))
+    fr.fill:Show()
+end
+function spend.AfkTipNow()
+    local _, t = spend.AfkNow()
+    if not t then return end
+    TipTitle("AFK", "You've been away " .. Dur(t) .. ". " .. (db.session.paused and not db.session.manual
+        and "The session timer is paused until you're back; lifetime totals keep counting."
+        or "The time goes to the AFK line in the Time split."))
 end
 
 -- Eating & drinking timer: while the Food / Drink buff is on, a bar counts down the buff and shows your
@@ -5489,8 +5537,9 @@ ev:SetScript("OnUpdate", function(_, dt)
         local run = db.run
         if run and not run.outsideSince and not run.waiting then AddTime(run, dt) end
         AddTime(Today(), dt)
-        for _, seg in ipairs(spend.lifeList) do AddTime(seg, dt) end
     end
+    -- lifetime totals never pause: pausing stops only the session (and today / the run with it)
+    for _, seg in ipairs(spend.lifeList) do AddTime(seg, dt) end
     if ses and spend.isAfk then spend.AddAfk(ses, dt) end
     acc = acc + dt
     if acc >= 1 then
@@ -5500,13 +5549,15 @@ ev:SetScript("OnUpdate", function(_, dt)
         acc = 0 -- reset first, and wrapped: an error in CraftTick must not stop the once-a-second work
         local ok, err = pcall(spend.CraftTick, sec, activity)
         if not ok then spend.Oops("professions time", err) end
+        spend.AfkCheck() -- first, so the AFK line starts the second you go AFK
         activity = Activity()
+        -- AFK gets its own line under Time (dead, flying and combat still win)
+        if spend.isAfk and activity ~= "dead" and activity ~= "flight" and activity ~= "combat" then activity = "afk" end
         ok, err = pcall(spend.CraftAct, activity)
         if ok then activity = err else spend.Oops("professions time", err) end -- on an error: the plain activity
         local run = db.run
         if run and run.outsideSince and time() - run.outsideSince > RUN_GRACE then FinishRun() end
         if ses and not ses.paused then spend.Sample(ses) end -- one timeline point a minute for the session graph
-        spend.AfkCheck()
         spend.LevelTick()
         spend.FlightTick()
         spend.CampTick()
