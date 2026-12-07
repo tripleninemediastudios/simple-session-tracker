@@ -4135,7 +4135,7 @@ SetGraphShown = function(show)
     if show then
         if not graphFrame then G.Build() end
         db.graph.show = true
-        graphFrame:Show(); graphFrame:Raise(); RenderGraph(true)
+        graphFrame:Show(); graphFrame:Raise(); pcall(spend.FitSize, graphFrame); RenderGraph(true)
     elseif graphFrame then
         graphFrame:Hide()
     end
@@ -4300,10 +4300,16 @@ local function BuildOptions()
         function() o:Hide() end, -4)
 
     local y, x = -36, 14
+    -- a section header: gold title with a thin line under it
     local function Section(text)
-        local h = o:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        y = y - 2
+        local h = o:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         h:SetPoint("TOPLEFT", x, y); h:SetText(text)
-        y = y - 16
+        local line = o:CreateTexture(nil, "ARTWORK")
+        line:SetColorTexture(1, 0.82, 0, 0.30); line:SetSize(250, 1)
+        if PixelUtil then PixelUtil.SetHeight(line, 1) end -- a crisp 1-pixel line at any UI scale
+        line:SetPoint("TOPLEFT", x, y - 16)
+        y = y - 24
     end
     local function Box(label, get, set, tip, indent)
         local cb = Checkbox(o, label, y, get, set, tip, x + (indent or 0))
@@ -4415,7 +4421,7 @@ local function BuildOptions()
         if not v and spend.mealBar then spend.mealBar:Hide() end
         Render()
     end, "While you eat or drink: time left on the Food / Drink buff and your health and mana. Turns green once you're full, so you can get up early. Standing up just ends it.")
-    Box("Also as separate bars", function() return db.flightBar end, function(v)
+    Box("Also show independently (movable)", function() return db.flightBar end, function(v)
         db.flightBar = v
         if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
         if not v then
@@ -4423,7 +4429,7 @@ local function BuildOptions()
             if spend.campBar then spend.campBar:Hide() end
             if spend.mealBar then spend.mealBar:Hide() end
         end
-    end, "Also show the bars that are on as their own small bars you can drag anywhere, handy if you hide the main window. Shows right away if one is running.")
+    end, "The timers above always show inside the main window, under the Time row. Tick this to also give each one its own small bar on your screen, which you can drag anywhere (for example the middle of the screen). Handy if you keep the main window small or hidden. They only show while that timer is running.")
     y = y - 6
     Section("Window")
     Box("Show per-hour rates", function() return db.perHour end, function(v) db.perHour = v; Render() end,
@@ -4599,6 +4605,38 @@ local function BuildOptions()
     defaults:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     o:SetHeight(-y + 34)
+    o:HookScript("OnShow", function(self) spend.FitScreen(self) end)
+end
+
+-- Any screen size or UI scale: a window taller or wider than the screen shrinks to fit
+-- (never grows past its normal size), and a resizable one is cut down to the screen.
+function spend.FitScreen(f, base)
+    if not f then return end
+    local w, h = f:GetWidth(), f:GetHeight()
+    if not (w and h and w > 0 and h > 0) then return end
+    base = base or 1
+    local sw, sh = UIParent:GetWidth() - 20, UIParent:GetHeight() - 20
+    local s = math.min(1, sw / (w * base), sh / (h * base))
+    f:SetScale(base * s)
+end
+function spend.FitSize(f)
+    if not f then return end
+    local s = f:GetScale()
+    local maxW, maxH = (UIParent:GetWidth() - 20) / s, (UIParent:GetHeight() - 20) / s
+    if f:GetWidth() > maxW or f:GetHeight() > maxH then
+        f:SetSize(math.min(f:GetWidth(), maxW), math.min(f:GetHeight(), maxH))
+    end
+end
+do -- screen size or UI scale changed: fit what's open again
+    local w = CreateFrame("Frame")
+    w:RegisterEvent("DISPLAY_SIZE_CHANGED")
+    w:RegisterEvent("UI_SCALE_CHANGED")
+    w:SetScript("OnEvent", function()
+        C_Timer.After(0.2, function()
+            if options and options:IsShown() then pcall(spend.FitScreen, options) end
+            if graphFrame and graphFrame:IsShown() then pcall(spend.FitSize, graphFrame) end
+        end)
+    end)
 end
 
 ToggleOptions = function()
@@ -5359,7 +5397,7 @@ function spend.MealRows()
         if fr and ln then spend.MealPaint(fr, ln, 0.35, w > 0 and w or 200) end -- 0 before its first layout
     end
 end
--- the separate, draggable bar ("Also as separate bars"): one line per meal bar
+-- the separate, draggable bar ("Also show independently (movable)"): one line per meal bar
 function spend.MealBar()
     local b = spend.mealBar
     if b then return b end

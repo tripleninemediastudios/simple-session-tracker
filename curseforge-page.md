@@ -18,7 +18,7 @@ Four rows are on by default. Turn the others on in settings.
 
 | Row | Shows |
 |---|---|
-| **Time** | How long the session has run. Click it to see the split: in combat, dead, flight paths, professions (click it for the time per profession: crafting, gathering, fishing, disenchanting), mounted, sleeping bag, campfire, eating and drinking, in town, out and about |
+| **Time** | How long the session has run. Click it to see the split: in combat, dead, flight paths, professions (click it for the time per profession, crafting and gathering, like fishing and disenchanting), mounted, sleeping bag, campfire, eating and drinking, in town, out and about. Hover it for the time to level 60 at your recent, session, lifetime and goal pace |
 | **XP** | XP gained, XP per hour, time to next level (and to 60 when you hover) and a "rested" tag. Click it for XP by mob (with kill counts) and quest XP |
 | **Loot (vendor)** | Gold looted (from mobs, chests, group shares and quest rewards) plus the vendor value of looted items. Click it for gold by source and items with counts |
 | **Net gold** | Your real gold change: everything gained minus everything spent. Click it for Gained and Spent by type |
@@ -46,7 +46,7 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 - **Timer bars anywhere:** the flight, sleeping bag, campfire and eating bars show under the Time row, also in dungeon runs. Each can be turned off, and they can also be shown as their own small bars you drag anywhere.
 - **Lifetime totals (optional):** a running total for this character and one for your whole account that never resets. You're asked once; change it any time in settings.
 - **Weekly summary:** the first time you log in on a new week, a one-line recap of last week in your chat (only you see it).
-- **Sources window:** Bars showing which mobs give you the most XP or gold.
+- **Sources window:** bars showing which mobs give you the most XP or gold.
 
 ### Buttons
 **Title bar** (left to right)
@@ -62,7 +62,7 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 **Minimap button:** left-click to show or hide, right-click for settings, shift-click to reset, drag to move.
 
 ### Settings
-Choose rows, what the PvP row shows, and where auction prices come from (TSM or Auctionator). Turn each timer bar on or off (flight, sleeping bag, campfire, eating & drinking) and show them as separate bars. Also: per-hour rates, time to level, lock, minimap button, size, width and background opacity, recording dungeon runs and battlegrounds, pausing while AFK (the Time tooltip shows your AFK time either way), resetting on login, and gold and XP per hour goals (the rate turns green when you beat them; the XP goal is a pace slider from Relaxed to Top levelers (plus a red Power farming end) that rises as you level, on by default at the suggested pace). **Restore defaults** puts everything back to the recommended set and keeps your data.
+Choose rows, what the PvP row shows, and where auction prices come from (TSM or Auctionator). Turn each timer bar on or off (flight, sleeping bag, campfire, eating & drinking) and also show them as movable bars you can drag anywhere on screen. Also: per-hour rates, time to level, lock, minimap button, size, width and background opacity, recording dungeon runs and battlegrounds, pausing while AFK (the Time tooltip shows your AFK time either way), resetting on login, and gold and XP per hour goals: your rate turns green when you beat the goal and orange when you're under it. The XP goal is a pace slider, from Relaxed to Top levelers plus a red Power farming end, that rises as you level. It's on by default at the suggested pace. **Restore defaults** puts everything back to the recommended set and keeps your data.
 
 ### Commands
 | Command | Does |

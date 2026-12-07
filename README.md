@@ -25,7 +25,14 @@ Download from CurseForge, or copy `SimpleSessionTracker.toc`, `SimpleSessionTrac
 - The Lua file is close to Lua's limit of 200 local variables in one scope. Put new helpers inside a table or a `do ... end` block, not as new top-level locals.
 
 ## Releasing
-Rename `## Unreleased` in `CHANGELOG.md` to the new version, merge to `main`, then tag and push the tag:
+First, with WoW closed or after a `/reload`, merge your own timed flights into `FlightTimes.lua` (every release):
+
+```
+py -3 tools\merge-flights.py            (shows what would change)
+py -3 tools\merge-flights.py --write    (updates FlightTimes.lua)
+```
+
+Then rename `## Unreleased` in `CHANGELOG.md` to the new version, merge to `main`, then tag and push the tag:
 
 ```
 git checkout main && git pull

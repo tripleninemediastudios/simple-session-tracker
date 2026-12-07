@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.11
+
+- Flight times: 2 routes updated from real timed flights (Lakeshire > Stormwind, Talonbranch Glade > Auberdine).
+- Any screen size or UI scale: the settings window shrinks to fit when it would run off screen, the graph is cut down to the screen, and section lines stay crisp.
+- Settings: section headers are clearer (a larger title with a thin line under it).
+- Settings: "Also as separate bars" is now "Also show independently (movable)", with a clearer tooltip: the timers always show in the main window, and this adds a bar for each one that you can drag anywhere.
+
 ## 1.5.10
 
 - Fix: the data broker icon (Titan Panel, ChocolateBar and similar) now shows the addon's icon.
