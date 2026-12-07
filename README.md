@@ -28,8 +28,8 @@ Download from CurseForge, or copy `SimpleSessionTracker.toc`, `SimpleSessionTrac
 First, with WoW closed or after a `/reload`, merge your own timed flights into `FlightTimes.lua` (every release):
 
 ```
-py -3 toolsmerge-flights.py            (shows what would change)
-py -3 toolsmerge-flights.py --write    (updates FlightTimes.lua)
+py -3 tools\merge-flights.py            (shows what would change)
+py -3 tools\merge-flights.py --write    (updates FlightTimes.lua)
 ```
 
 Then rename `## Unreleased` in `CHANGELOG.md` to the new version, merge to `main`, then tag and push the tag:
