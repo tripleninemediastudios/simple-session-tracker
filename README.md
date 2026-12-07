@@ -1,5 +1,6 @@
 # Simple Session Tracker
-n<img src="art/logo.png" alt="Simple Session Tracker logo" width="256">
+
+<img src="art/logo.png" alt="Simple Session Tracker logo" width="256">
 
 A small World of Warcraft addon (Classic / WoW Forever) that tracks your play session in one window.
 
