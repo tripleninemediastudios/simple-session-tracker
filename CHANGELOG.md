@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- New logo: the addon icon (AddOns list, minimap button, data broker) is now a golden pocket watch.
+- New logo: a golden pocket watch over four row bars, now also the addon icon (AddOns list, minimap button, data broker).
 
 ## 1.5.12
 
