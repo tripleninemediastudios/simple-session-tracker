@@ -5215,7 +5215,7 @@ end
 
 -- AFK bar: shows the second you go AFK and counts up how long you've been away
 function spend.AfkNow()
-    local since = spend.afkSince
+    local since = spend.shotAfk or spend.afkSince -- shotAfk: screenshot demo
     if not (since and db.afkTimer and IsLive()) then return nil end
     return since, GetTime() - since
 end
@@ -5973,107 +5973,138 @@ end
 ------------------------------------------------------------------------
 -- slash commands
 ------------------------------------------------------------------------
--- SCREENSHOT DEMO (branch demo/screenshots only, never released): /sst shot 1-16 sets up each screenshot,
--- /sst shot off puts your settings and windows back. The window shows a copy of your lifetime totals
--- (real numbers, every row filled); nothing is saved into your data and the real session keeps counting.
-do
-    local SAVE = { "rows", "expanded", "lootOpen", "view", "graph", "hidden" }
-    local function Put(dst, src) -- restore a settings table in place (other code may hold it)
-        for k in pairs(dst) do if src[k] == nil then dst[k] = nil end end
-        for k, v in pairs(src) do dst[k] = v end
-    end
-    local function Save()
-        if db.shotSaved then return end
-        local t = {}
-        for _, k in ipairs(SAVE) do t[k] = type(db[k]) == "table" and CopyTable(db[k]) or db[k] end
-        t.sources, t.minimap = db.sources.show, db.minimap.show
-        db.shotSaved = t
-    end
-    function spend.ShotRestore()
-        local t = db.shotSaved
-        if not t then return end
-        db.shotSaved = nil
-        for _, k in ipairs(SAVE) do
-            if type(t[k]) == "table" and type(db[k]) == "table" then Put(db[k], t[k]) else db[k] = t[k] end
-        end
-        db.sources.show, db.minimap.show = t.sources, t.minimap
-        return t
-    end
-    local function CloseAll()
-        GameTooltip:Hide()
-        if menu and menu:IsShown() then menu:Hide() end
-        if options and options:IsShown() then options:Hide() end
-        if db.graph.show then SetGraphShown(false) end
-        if db.sources.show then SetSourcesShown(false) end
-    end
-    local function Sample()
-        local life = spend.LifeOn() and db.life
-        if not (life and (life.elapsed or 0) > 0) then return db.session end
-        local c = CopyTable(life)
-        c.name = "Session"
-        return c
-    end
-    local function Tip(key)
-        for _, r in ipairs(rows) do if r.key == key and r:IsShown() then RowTip(r); return end end
-    end
-    local SHOTS = {
-        {}, -- 1 main window
-        { expand = "time" }, -- 2
-        { tip = "time" }, -- 3
-        { tip = "xp" }, -- 4
-        { expand = "value", open = { "coin", "items", "quest" } }, -- 5 loot
-        { expand = "net", open = { "gain", "spent" } }, -- 6
-        { expand = "ah", open = { "ahSold", "ahBought", "ahFees", "ahFail" } }, -- 7
-        { expand = "gather" }, -- 8 professions
-        { expand = "zones" }, -- 9
-        { fn = function() ToggleMenu() end }, -- 10 history list
-        { fn = function() -- 11 graph: all characters, 30 days of gold
-            local g = db.graph
-            g.view, g.char, g.range, g.group, g.metric, g.offset = "history", "all", 30, "day", "gold", 0
-            SetGraphShown(true)
-        end },
-        { fn = function() db.graph.view = "session"; SetGraphShown(true) end }, -- 12 this session
-        { fn = function() SetSourcesShown(true) end }, -- 13
-        { fn = function() ToggleOptions() end }, -- 14
-        { fn = function() -- 15 minimap tooltip
-            db.minimap.show = true; minimapBtn:Show(); minimapBtn:SetAlpha(1)
-            local f = minimapBtn:GetScript("OnEnter"); if f then f(minimapBtn) end
-        end, msg = "keep the mouse still" },
-        { msg = "type /afk, wait 5 seconds, take the shot, then /afk again" }, -- 16
-    }
-    function spend.Shot(arg)
-        if arg == "off" or arg == "" then
-            CloseAll()
-            local t = spend.ShotRestore()
-            if t then
-                if t.sources then SetSourcesShown(true) end
-                if db.graph.show then db.graph.show = false; SetGraphShown(true) end
-                if minimapBtn then minimapBtn:SetShown(db.minimap.show and true or false) end
-            end
-            SetShown(not db.hidden)
-            SetView(db.view or "session")
-            Layout()
-            print(TAG .. "screenshots: off, your settings and windows are back.")
-            return
-        end
-        local n = tonumber(arg)
-        local d = n and SHOTS[n]
-        if not d then print(TAG .. "/sst shot 1-16 sets up each screenshot; /sst shot off puts everything back."); return end
-        Save()
-        CloseAll()
-        for k in pairs(db.rows) do db.rows[k] = true end
-        db.view = "session"
-        SetShown(true)
-        s = Sample()
-        db.expanded = d.expand
-        for _, k in ipairs(d.open or {}) do db.lootOpen[k] = true end
-        Layout()
-        if d.tip then Tip(d.tip) end
-        if d.fn then d.fn() end
-        print(TAG .. "shot " .. n .. ": " .. (d.msg or "press Print Screen") .. ". Next: /sst shot " .. (n < #SHOTS and (n + 1) or "off"))
-    end
-end
-
+-- SCREENSHOT DEMO (branch demo/screenshots only, never released): /sst shot 1-16 sets up each screenshot,
+-- /sst shot off puts your settings and windows back. The window shows a copy of your lifetime totals
+-- (real numbers, every row filled); nothing is saved into your data and the real session keeps counting.
+do
+    local SAVE = { "rows", "expanded", "lootOpen", "view", "graph", "hidden" }
+    local function Put(dst, src) -- restore a settings table in place (other code may hold it)
+        for k in pairs(dst) do if src[k] == nil then dst[k] = nil end end
+        for k, v in pairs(src) do dst[k] = v end
+    end
+    local function Save()
+        if db.shotSaved then return end
+        local t = {}
+        for _, k in ipairs(SAVE) do t[k] = type(db[k]) == "table" and CopyTable(db[k]) or db[k] end
+        t.sources, t.minimap = db.sources.show, db.minimap.show
+        db.shotSaved = t
+    end
+    function spend.ShotRestore()
+        local t = db.shotSaved
+        if not t then return end
+        db.shotSaved = nil
+        for _, k in ipairs(SAVE) do
+            if type(t[k]) == "table" and type(db[k]) == "table" then Put(db[k], t[k]) else db[k] = t[k] end
+        end
+        db.sources.show, db.minimap.show = t.sources, t.minimap
+        return t
+    end
+    local function CloseAll()
+        GameTooltip:Hide()
+        if menu and menu:IsShown() then menu:Hide() end
+        if options and options:IsShown() then options:Hide() end
+        if db.graph.show then SetGraphShown(false) end
+        if db.sources.show then SetSourcesShown(false) end
+    end
+    local function Sample()
+        local life = spend.LifeOn() and db.life
+        if not (life and (life.elapsed or 0) > 0) then return db.session end
+        local c = CopyTable(life)
+        c.name = "Session"
+        return c
+    end
+    local function Tip(key)
+        for _, r in ipairs(rows) do if r.key == key and r:IsShown() then RowTip(r); return end end
+    end
+    local SHOTS = {
+        {}, -- 1 main window
+        { expand = "time" }, -- 2
+        { tip = "time" }, -- 3
+        { tip = "xp" }, -- 4
+        { expand = "value", open = { "coin", "items", "quest" } }, -- 5 loot
+        { expand = "net", open = { "gain", "spent" } }, -- 6
+        { expand = "ah", open = { "ahSold", "ahBought", "ahFees", "ahFail" } }, -- 7
+        { expand = "gather" }, -- 8 professions
+        { expand = "zones" }, -- 9
+        { fn = function() ToggleMenu() end }, -- 10 history list
+        { fn = function() -- 11 graph: all characters, 30 days of gold
+            local g = db.graph
+            g.view, g.char, g.range, g.group, g.metric, g.offset = "history", "all", 30, "day", "gold", 0
+            SetGraphShown(true)
+        end },
+        { fn = function() db.graph.view = "session"; SetGraphShown(true) end }, -- 12 this session
+        { fn = function() SetSourcesShown(true) end }, -- 13
+        { fn = function() ToggleOptions() end }, -- 14
+        { fn = function() -- 15 minimap tooltip
+            db.minimap.show = true; minimapBtn:Show(); minimapBtn:SetAlpha(1)
+            local f = minimapBtn:GetScript("OnEnter"); if f then f(minimapBtn) end
+        end, msg = "keep the mouse still" },
+        { fn = function() spend.shotAfk = GetTime() - 95; Layout() end }, -- 16 AFK bar (shown as if AFK 1:35)
+    }
+    function spend.Shot(arg)
+        if arg == "all" then return spend.ShotsAuto() end
+        if arg == "off" or arg == "" then
+            spend.shotAfk = nil
+            CloseAll()
+            local t = spend.ShotRestore()
+            if t then
+                if t.sources then SetSourcesShown(true) end
+                if db.graph.show then db.graph.show = false; SetGraphShown(true) end
+                if minimapBtn then minimapBtn:SetShown(db.minimap.show and true or false) end
+            end
+            SetShown(not db.hidden)
+            SetView(db.view or "session")
+            Layout()
+            if not spend.shotQuiet then print(TAG .. "screenshots: off, your settings and windows are back.") end
+            return
+        end
+        local n = tonumber(arg)
+        local d = n and SHOTS[n]
+        if not d then print(TAG .. "/sst shot 1-16 sets up each screenshot; /sst shot off puts everything back."); return end
+        Save()
+        spend.shotAfk = nil
+        CloseAll()
+        for k in pairs(db.rows) do db.rows[k] = true end
+        db.view = "session"
+        SetShown(true)
+        s = Sample()
+        db.expanded = d.expand
+        for _, k in ipairs(d.open or {}) do db.lootOpen[k] = true end
+        Layout()
+        if d.tip then Tip(d.tip) end
+        if d.fn then d.fn() end
+        if not spend.shotQuiet then
+            print(TAG .. "shot " .. n .. ": " .. (d.msg or "press Print Screen") .. ". Next: /sst shot " .. (n < #SHOTS and (n + 1) or "off"))
+        end
+    end
+    -- /sst shots: every shot by itself (sets it up, takes the screenshot, moves on), then everything back
+    function spend.ShotsAuto()
+        if spend.shotQuiet then return end
+        print(TAG .. "taking " .. #SHOTS .. " screenshots, about 40 seconds. Don't touch the mouse.")
+        spend.shotQuiet = true
+        local i = 0
+        local function Finish()
+            spend.Shot("off")
+            spend.shotQuiet = nil
+            print(TAG .. "screenshots done: " .. #SHOTS .. " taken. Your settings and windows are back.")
+        end
+        local function Step()
+            i = i + 1
+            if i > #SHOTS then return Finish() end
+            local ok, err = pcall(spend.Shot, tostring(i))
+            if not ok then spend.Oops("screenshots", err) end
+            C_Timer.After(0.8, function()
+                Screenshot()
+                C_Timer.After(1.5, function()
+                    local ok2, err2 = pcall(Step)
+                    if not ok2 then spend.Oops("screenshots", err2); pcall(Finish) end
+                end)
+            end)
+        end
+        Step()
+    end
+end
+
 SLASH_SIMPLESESSIONTRACKER1 = "/sst"
 SLASH_SIMPLESESSIONTRACKER2 = "/simplesessiontracker"
 SlashCmdList.SIMPLESESSIONTRACKER = function(input)
@@ -6126,6 +6157,8 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         Report(arg)
     elseif cmd == "shot" then
         spend.Shot(arg)
+    elseif cmd == "shots" then
+        spend.ShotsAuto()
     elseif cmd == "minimap" then
         db.minimap.show = not db.minimap.show
         if db.minimap.show then minimapBtn:Show() else minimapBtn:Hide() end
