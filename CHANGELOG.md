@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.11
 
 - Flight times: 2 routes updated from real timed flights (Lakeshire > Stormwind, Talonbranch Glade > Auberdine).
 - Any screen size or UI scale: the settings window shrinks to fit when it would run off screen, the graph is cut down to the screen, and section lines stay crisp.
