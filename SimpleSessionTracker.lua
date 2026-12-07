@@ -43,6 +43,7 @@ local DEFAULTS = {
     campTimer = true, -- sleeping bag bar
     fireTimer = true, -- campfire bar
     foodTimer = true,
+    afkTimer = true, -- AFK bar under the Time row
     collapsed = false,
     sources = { show = false, mode = "xp" },
     days = {},
@@ -1275,6 +1276,7 @@ function spend.AfkCheck()
     -- the game can hide this as a "secret" value that can't even be tested: keep the last known state then
     if issecretvalue and issecretvalue(afk) then return end
     spend.isAfk = ses and afk or nil
+    if spend.isAfk then spend.afkSince = spend.afkSince or GetTime() else spend.afkSince = nil end
     if not ses then return end
     if afk then
         if db.afkPause and not ses.paused then
@@ -2509,7 +2511,7 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -4431,6 +4433,10 @@ local function BuildOptions()
         if not v and spend.mealBar then spend.mealBar:Hide() end
         Render()
     end, "While you eat or drink: time left on the Food / Drink buff and your health and mana. Turns green once you're full, so you can get up early. Standing up just ends it.")
+    Box("AFK", function() return db.afkTimer end, function(v)
+        db.afkTimer = v
+        Render()
+    end, "While you're AFK: shows right away and counts up how long you've been away. Main window only.")
     Box("Also show independently (movable)", function() return db.flightBar end, function(v)
         db.flightBar = v
         if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
@@ -4439,7 +4445,7 @@ local function BuildOptions()
             if spend.campBar then spend.campBar:Hide() end
             if spend.mealBar then spend.mealBar:Hide() end
         end
-    end, "The timers above always show inside the main window, under the Time row. Tick this to also give each one its own small bar on your screen, which you can drag anywhere (for example the middle of the screen). Handy if you keep the main window small or hidden. They only show while that timer is running.")
+    end, "The timers above always show inside the main window, under the Time row. Tick this to also give each one (except AFK) its own small bar on your screen, which you can drag anywhere (for example the middle of the screen). Handy if you keep the main window small or hidden. They only show while that timer is running.")
     y = y - 6
     Section("Window")
     Box("Show per-hour rates", function() return db.perHour end, function(v) db.perHour = v; Render() end,
@@ -4838,6 +4844,10 @@ function spend.FlightRowFrame()
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.CampTip(); GameTooltip:Show()
             return
         end
+        if not spend.FlightNow() and spend.AfkNow() then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.AfkTipNow(); GameTooltip:Show()
+            return
+        end
         local f = spend.flight.cur
         if not f then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -5188,17 +5198,45 @@ function spend.CampBar()
     return b
 end
 
--- the bar under the Time row: a flight comes first, otherwise the sleeping bag
+-- the bar under the Time row: a flight comes first, then the sleeping bag or campfire, then AFK
 function spend.SubTimerNow()
-    return spend.FlightNow() or spend.CampNow()
+    return spend.FlightNow() or spend.CampNow() or spend.AfkNow()
 end
 function spend.SubTimerRow()
     if spend.FlightNow() then
         if spend.flightRow then spend.flightRow.fill:SetColorTexture(0.30, 0.65, 1.00, 0.35) end
         spend.FlightRow()
-    else
+    elseif spend.CampNow() then
         spend.CampRow()
+    else
+        spend.AfkRow()
     end
+end
+
+-- AFK bar: shows the second you go AFK and counts up how long you've been away
+function spend.AfkNow()
+    local since = spend.afkSince
+    if not (since and db.afkTimer and IsLive()) then return nil end
+    return since, GetTime() - since
+end
+function spend.AfkRow()
+    local fr = spend.flightRow
+    local since, t = spend.AfkNow()
+    if not (fr and since and spend.flightLaid) then return end
+    local paused = db.session.paused and not db.session.manual
+    fr.label:SetText("|cffffaa33AFK|r" .. (paused and "  |cff999999timer paused|r" or ""))
+    local h, m, sec = math.floor(t / 3600), math.floor(t / 60) % 60, math.floor(t % 60)
+    spend.SetApprox(fr.value, h > 0 and string.format("|cffffc066%d:%02d:%02d|r", h, m, sec) or string.format("|cffffc066%d:%02d|r", m, sec), false)
+    fr.fill:SetColorTexture(1.00, 0.67, 0.20, 0.35)
+    fr.fill:SetWidth(math.max(1, fr:GetWidth() or 200))
+    fr.fill:Show()
+end
+function spend.AfkTipNow()
+    local _, t = spend.AfkNow()
+    if not t then return end
+    TipTitle("AFK", "You've been away " .. Dur(t) .. ". " .. (db.session.paused and not db.session.manual
+        and "The session timer is paused until you're back; lifetime totals keep counting."
+        or "The time goes to the AFK line in the Time split."))
 end
 
 -- Eating & drinking timer: while the Food / Drink buff is on, a bar counts down the buff and shows your
