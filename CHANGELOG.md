@@ -4,7 +4,7 @@
 
 - Flight times: 2 routes updated from real timed flights (Lakeshire > Stormwind, Talonbranch Glade > Auberdine).
 
-- Net gold: "Mail & auction sales" is now two lines, Auction sales and Mail from players. Click Mail from players to see gold by sender, items received with their value (for reference, never counted as loot), COD paid per item, gold sent per person and postage.
+- Net gold: "Mail & auction sales" is now two lines, Auction sales and Mail from players. Gold mailed between players (often your own alts) is a transfer, so it no longer counts in Net gold or gold per hour; turn on "Count gold mailed between players" under Net gold in settings to count it. Click Mail from players to see gold by sender, items received with their value (for reference, never counted as loot), COD paid per item, gold sent per person and postage. Auction sales, COD and postage always count.
 - Any screen size or UI scale: the settings window shrinks to fit when it would run off screen, the graph is cut down to the screen, and section lines stay crisp.
 - Settings: section headers are clearer (a larger title with a thin line under it).
 - Settings: "Also as separate bars" is now "Also show independently (movable)", with a clearer tooltip: the timers always show in the main window, and this adds a bar for each one that you can drag anywhere.
