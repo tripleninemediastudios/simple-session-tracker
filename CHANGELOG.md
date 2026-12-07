@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Lifetime totals keep counting time while the session is paused (also while paused for AFK). Pausing stops only the current session, today and the dungeon run. AFK time is still tracked and shown in the Time tooltip.
+- Time row: AFK is its own line in the split, instead of being counted as "In town" or "Out and about".
+
 ## 1.5.11
 
 - Flight times: 2 routes updated from real timed flights (Lakeshire > Stormwind, Talonbranch Glade > Auberdine).
