@@ -464,6 +464,8 @@ function aura.Scan()
             if id == aura.WELL_RESTED_ID or ((n == "well-rested" or n == "well rested") and (learned or (dur and dur > 0))) then
                 st.wrStacks, st.wrExp = math.max(1, count or 1), expires
                 canon = "well-rested"
+            elseif (n == "well-rested" or n == "well rested") and not learned then
+                st.wrPerkId, st.wrPerkIdx = id, i -- the Legacy perk (no timer): bigger rested cap, see spend.RestedCap
             end
             if canon and id and ids and not learned and ids[id] ~= canon then ids[id] = canon end
         end
@@ -935,6 +937,59 @@ spend.LEVEL_XP = { 400, 900, 1400, 2100, 2800, 3600, 4500, 5400, 6500, 7600, 880
     17700, 19400, 21300, 23200, 25200, 27300, 29400, 31700, 34000, 36400, 38900, 41400, 44300, 47400, 50800, 54500, 58600,
     62800, 67100, 71600, 76100, 80800, 85700, 90700, 95800, 101000, 106300, 111800, 117500, 123200, 129100, 135100, 141200,
     147500, 153900, 160400, 167100, 173900, 180800, 187900, 195000, 202300, 209800 } -- XP from level i to i + 1
+-- Well Rested (Legacy perk, 5 ranks): +4% rested cap per rank. Its bonus is read from the perk's own text (the
+-- largest % it names, 20 at most) and remembered per character for when buffs can't be read; 0 without the perk.
+function spend.RestedBonus()
+    local ok, st = pcall(aura.Get)
+    if ok and st and st.wrPerkIdx then
+        local text
+        local desc = (C_Spell and C_Spell.GetSpellDescription) or GetSpellDescription
+        if desc and st.wrPerkId then
+            local good, t = pcall(desc, st.wrPerkId)
+            if good and type(t) == "string" and not (issecretvalue and issecretvalue(t)) then text = t end
+        end
+        if not (text and text:find("%d+%%")) then -- else the buff's tooltip
+            local tip = spend.scanTip or CreateFrame("GameTooltip", "SimpleSessionTrackerScanTip", nil, "GameTooltipTemplate")
+            spend.scanTip = tip
+            tip:SetOwner(WorldFrame, "ANCHOR_NONE")
+            tip:ClearLines()
+            pcall(tip.SetUnitBuff, tip, "player", st.wrPerkIdx)
+            text = ""
+            for l = 1, tip:NumLines() do
+                local fs = _G["SimpleSessionTrackerScanTipTextLeft" .. l]
+                local t = fs and fs:GetText()
+                if t and not (issecretvalue and issecretvalue(t)) then text = text .. " " .. t end
+            end
+            tip:Hide()
+        end
+        local best
+        for p in text:gmatch("(%d+)%%") do
+            p = tonumber(p)
+            if p and p <= 20 and (not best or p > best) then best = p end
+        end
+        if best then db.restedBonus = best end
+    elseif ok and st and not IsInInstance() and not UnitAffectingCombat("player") then
+        db.restedBonus = 0 -- buffs readable here and no perk
+    end
+    return db.restedBonus or 0
+end
+-- Rested XP: where it runs out (the level and how far into it, even past this level, as the XP bar's blue marker
+-- would show), how full the pool is (cap 1.5 levels, plus Well Rested) and the Well Rested bonus in %.
+function spend.RestedInfo(rested)
+    local lvl, cur, max = UnitLevel("player"), UnitXP("player"), UnitXPMax("player")
+    if not (lvl and cur and max and max > 0) then return end
+    if issecretvalue and (issecretvalue(cur) or issecretvalue(max)) then return end
+    local bonus = spend.RestedBonus()
+    local full = math.min(100, math.floor(rested / (max * 1.5 * (1 + bonus / 100)) * 100 + 0.5))
+    local scale = spend.LEVEL_XP[lvl] and max / spend.LEVEL_XP[lvl] or 1 -- the game's level size vs the table
+    local pos, size, top = cur + rested, max, MaxLevel()
+    while pos >= size and lvl + 1 < top do
+        pos, lvl = pos - size, lvl + 1
+        size = (spend.LEVEL_XP[lvl] or size / scale) * scale
+    end
+    if pos >= size then return "level " .. top, full, bonus end
+    return "level " .. lvl .. ", " .. math.floor(pos / size * 100) .. "% in", full, bonus
+end
 -- Time to max level, shared by the XP and Time tooltips. XP left = the rest of this level plus every level after
 -- it (spend.LEVEL_XP, scaled if the game's number for your level differs). The suggested pace (spend.XpGoalFor)
 -- rises with level; your speed = your XP vs the suggested pace at the levels you earned it, from the last 7 days
@@ -1912,7 +1967,14 @@ local function RowTip(r)
             end
             local rested = GetXPExhaustion and GetXPExhaustion()
             if issecretvalue and issecretvalue(rested) then rested = nil end
-            if rested and rested > 0 then TipLine("Rested XP", Comma(rested)) end
+            if rested and rested > 0 then
+                TipLine("Rested XP", Comma(rested))
+                local ok, upto, full, bonus = pcall(spend.RestedInfo, rested)
+                if ok and upto then
+                    TipLine("  Lasts until", upto)
+                    TipLine("  Rested pool", full .. "% full" .. (bonus > 0 and ("  |cff999999Well Rested " .. math.floor(bonus / 4 + 0.5) .. "/5|r") or ""))
+                end
+            end
         end
         if (s.levels or 0) > 0 then TipLine("Levels gained", s.levels) end
     elseif k == "lootah" then
