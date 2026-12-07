@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.13
 
 - New logo: a golden pocket watch over four row bars, now also the addon icon (AddOns list, minimap button, data broker).
 
