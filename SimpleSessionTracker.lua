@@ -1356,7 +1356,7 @@ function spend.AfkCheck()
     if afk then
         if db.afkPause and not ses.paused then
             ses.paused, ses.afkPaused = true, true
-            print(TAG .. "paused while you're AFK.")
+            print(TAG .. "timer paused while you're AFK.")
             Render()
         end
     elseif ses.paused and not ses.manual then
