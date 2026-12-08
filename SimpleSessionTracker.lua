@@ -823,7 +823,8 @@ function spend.Install()
     end
     spend.Hook("TakeInboxItem", function(i, a) COD(i); ah.Mail(i); pcall(spend.MailIn, i, a, false) end)
     spend.Hook("AutoLootMailItem", function(i) COD(i); ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
-    spend.Hook("TakeInboxMoney", function(i) ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
+    -- gold only: items still attached are counted when they are taken
+    spend.Hook("TakeInboxMoney", function(i) ah.Mail(i); pcall(spend.MailIn, i, nil, true, true) end)
     -- flights, bank and stable slots
     spend.Hook("TakeTaxiNode", function() spend.Tag("Flight paths") end)
     spend.Hook("PurchaseSlot", function() spend.Tag("Bank slots") end)
@@ -835,7 +836,7 @@ end
 -- Mail from players (and anything that isn't auction house mail), kept apart from auction
 -- sales: gold by sender, items with count and value (for reference, never added to loot),
 -- COD paid per item and gold sent per person. Shown by clicking it under Net gold > Gained.
-spend.mail = { seen = {}, kind = nil, kindAt = 0 }
+spend.mail = { seen = {}, kind = nil, kindAt = 0, pending = {} }
 do
     local m = spend.mail
     local function Visible(v) return v ~= nil and not (issecretvalue and issecretvalue(v)) end
@@ -850,13 +851,22 @@ do
         end
         return false
     end
-    -- takeMoney: this call also takes the gold (TakeInboxMoney, or AutoLootMailItem taking everything)
-    function spend.MailIn(i, attach, takeMoney)
+    -- takeMoney: this call also takes the gold (TakeInboxMoney, or AutoLootMailItem taking everything).
+    -- noItems: gold only (TakeInboxMoney), so items still attached aren't counted twice.
+    function spend.MailIn(i, attach, takeMoney, noItems)
         if not GetInboxHeaderInfo or not db then return end
         local _, _, sender, subject, money, _, daysLeft, itemCount = GetInboxHeaderInfo(i)
         if not Visible(subject) or not Visible(money) then return end
         local ahMail = IsAH(i, subject)
         m.kind, m.kindAt = ahMail and "ah" or "player", GetTime() -- names the gold that lands next
+        -- remember each mail's gold and kind: with Open All the next mail is taken before this gold
+        -- lands, so the gold is matched by its amount, not by whichever mail was touched last
+        local amount = tonumber(money) or 0
+        if takeMoney and amount > 0 then
+            local now = GetTime()
+            for n = #m.pending, 1, -1 do if now - m.pending[n].t > 30 then table.remove(m.pending, n) end end
+            m.pending[#m.pending + 1] = { v = amount, kind = m.kind, t = now }
+        end
         if ahMail then return end
         sender = Visible(sender) and sender or "Unknown"
         local key = tostring(sender) .. "|" .. subject .. "|" .. tostring(daysLeft) .. "|" .. tostring(attach)
@@ -864,7 +874,7 @@ do
         m.seen[key] = GetTime()
         money = tonumber(money) or 0
         local items = {}
-        if GetInboxItem and (itemCount or 0) > 0 then
+        if GetInboxItem and not noItems and (tonumber(itemCount) or 0) > 0 then
             local first, last = attach or 1, attach or (ATTACHMENTS_MAX_RECEIVE or 16)
             for a = first, last do
                 local name, _, _, count = GetInboxItem(i, a)
@@ -894,9 +904,17 @@ do
         to = (Visible(to) and type(to) == "string" and to ~= "") and to or "Someone"
         Each(function(t) AddTo(Tbl(t, "mailSent"), to, sent) end)
     end
-    -- gold taken from the mailbox: auction sales unless the last mail touched was from a player
-    function spend.MailIncomeLabel()
-        if m.kind == "player" and GetTime() - m.kindAt < 5 then return "Mail from players" end
+    -- gold taken from the mailbox: the mail whose gold matches this amount, else the last mail
+    -- touched (a player's within 5 seconds), else auction sales
+    function spend.MailIncomeLabel(delta)
+        local now = GetTime()
+        for n, p in ipairs(m.pending) do
+            if p.v == delta and now - p.t <= 30 then
+                table.remove(m.pending, n)
+                return p.kind == "player" and "Mail from players" or "Auction sales"
+            end
+        end
+        if m.kind == "player" and now - m.kindAt < 5 then return "Mail from players" end
         return "Auction sales"
     end
 end
@@ -1551,7 +1569,7 @@ local function OnMoneyChanged()
         local q = math.min(delta, questPending)
         questPending = questPending - q
         local rest = delta - q
-        local label = (ctx == "mail" and spend.MailIncomeLabel()) or INC_LABEL[ctx] or "Looted coin & other"
+        local label = (ctx == "mail" and spend.MailIncomeLabel(rest)) or INC_LABEL[ctx] or "Looted coin & other"
         Each(function(t)
             if q > 0 then AddTo(t.inc, "Quest rewards", q) end
             -- gold from other players is a transfer (often your own alts): not counted unless you turn it on
@@ -2176,7 +2194,7 @@ local function SubList()
                     end
                     Lines("Gold from", s.mailGold, 1)
                     Lines("Items (value, not counted in loot)", s.mailItemV, nil, s.mailItemN, true)
-                    Lines("COD paid", s.mailCOD, -1)
+                    Lines("COD paid", s.mailCOD, -1, nil, true)
                     Lines("Gold sent to", s.mailSent, -1)
                     local post = s.exp and s.exp["Mail postage"]
                     if post and post > 0 then
