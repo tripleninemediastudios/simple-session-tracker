@@ -871,8 +871,10 @@ do
         if ahMail then return end
         sender = Visible(sender) and sender or "Unknown"
         local key = tostring(sender) .. "|" .. subject .. "|" .. tostring(daysLeft) .. "|" .. tostring(attach)
-        if m.seen[key] and GetTime() - m.seen[key] < 5 then return end
-        m.seen[key] = GetTime()
+        local now = GetTime()
+        if m.seen[key] and now - m.seen[key] < 5 then return end
+        for k, t in pairs(m.seen) do if now - t >= 5 then m.seen[k] = nil end end -- keep it small
+        m.seen[key] = now
         money = tonumber(money) or 0
         local items = {}
         if GetInboxItem and not noItems and (tonumber(itemCount) or 0) > 0 then
@@ -3352,7 +3354,8 @@ do
         if not (pat and run and run.outsideSince and not run.pvp) then return end
         if type(msg) ~= "string" or (issecretvalue and issecretvalue(msg)) then return end
         local ok, name = pcall(string.match, msg, pat)
-        if ok and name then
+        -- only the paused run's own dungeon: a reset can name other instances too
+        if ok and name and name == run.name then
             print(TAG .. name .. " was reset.")
             FinishRun()
         end
