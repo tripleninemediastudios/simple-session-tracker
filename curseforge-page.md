@@ -72,6 +72,7 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM or 
 | `/sst reset` | Start a new session (the old one is kept) |
 | `/sst defaults` | Put the settings back to the defaults |
 | `/sst pause` | Pause or resume the timer |
+| `/sst end` | End and save the dungeon run now |
 | `/sst lock` | Lock the window in place (toggle) |
 | `/sst hide` / `/sst show` | Hide or show the window |
 | `/sst options` | Open settings |

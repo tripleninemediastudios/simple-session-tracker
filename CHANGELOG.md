@@ -8,6 +8,8 @@
 
 - Locking the window (or the graph) now hides its resize corner too; unlock to get it back.
 
+- Dungeon runs pause when you leave (walk out, hearth, release after dying) and carry on when you walk back in, instead of ending at the door. A run ends and is saved when the dungeon is reset, when you enter a different dungeon, after 30 minutes outside (counted from logout if you log in outside), or with the new `/sst end`. Battlegrounds still end when you leave.
+
 - Hover a line in an opened row for more: items (loot, quest rewards, gathering, crafting, mail, auctions) show the game's own item tooltip; mobs and other sources (XP and Gold looted lists) show what they gave you: kills, XP and XP per kill, gold and items, gold per kill.
 
 ## 1.5.13
