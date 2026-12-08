@@ -1077,12 +1077,22 @@ spend.priceFrom = {
     end,
 }
 -- item name -> item ID, so a list line can show the real item tooltip (lists keep names only).
--- One small entry per item ever seen, shared by every session.
+-- One small entry per item ever seen, account-wide: an item one character saw works for all of them.
+function spend.ItemIDs()
+    local acct = SimpleSessionTrackerAccountDB
+    if type(acct) ~= "table" then return nil end
+    acct.itemIDs = acct.itemIDs or {}
+    if db and db.itemIDs then -- saved per character by a dev build: move them over once
+        for k, v in pairs(db.itemIDs) do acct.itemIDs[k] = acct.itemIDs[k] or v end
+        db.itemIDs = nil
+    end
+    return acct.itemIDs
+end
 function spend.NoteItem(name, id)
-    if type(name) ~= "string" or type(id) ~= "number" or name == "" or not db then return end
+    if type(name) ~= "string" or type(id) ~= "number" or name == "" then return end
     if issecretvalue and (issecretvalue(name) or issecretvalue(id)) then return end
-    db.itemIDs = db.itemIDs or {}
-    db.itemIDs[name] = id
+    local ids = spend.ItemIDs()
+    if ids then ids[name] = id end
 end
 
 function spend.ItemValue(link)
@@ -1786,7 +1796,8 @@ function spend.SubTip(sr, seg)
     local e = sr.entry
     if not e or not seg then return end
     if e.item then
-        local id = db.itemIDs and db.itemIDs[e.item]
+        local ids = spend.ItemIDs()
+        local id = ids and ids[e.item]
         local link = not id and select(2, GetInfo(e.item))
         if not id and not link then return end
         Anchor(sr)
