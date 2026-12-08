@@ -809,8 +809,9 @@ function spend.Install()
     spend.Hook("SendMail", function(to)
         local sent = GetSendMailMoney and GetSendMailMoney() or 0
         if sent > 0 then
-            spend.Tag("Gold mailed", sent)
-            pcall(spend.MailSent, to, sent)
+            -- "Gold sent to" is written only when the gold really leaves your bags: a send that
+            -- fails (wrong name, full mailbox) costs nothing and leaves no line behind
+            spend.Tag("Gold mailed", sent, function(take) pcall(spend.MailSent, to, take) end)
         end
         spend.Tag("Mail postage")
     end)
