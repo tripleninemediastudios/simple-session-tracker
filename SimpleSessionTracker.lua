@@ -1057,10 +1057,21 @@ spend.priceFrom = {
         if ok and type(v) == "number" and v > 0 then return v end
     end,
 }
+-- item name -> item ID, so a list line can show the real item tooltip (lists keep names only).
+-- One small entry per item ever seen, shared by every session.
+function spend.NoteItem(name, id)
+    if type(name) ~= "string" or type(id) ~= "number" or name == "" or not db then return end
+    if issecretvalue and (issecretvalue(name) or issecretvalue(id)) then return end
+    db.itemIDs = db.itemIDs or {}
+    db.itemIDs[name] = id
+end
+
 function spend.ItemValue(link)
     local id = link and tonumber(link:match("item:(%d+)"))
     if not id then return 0, 0, false end
-    local vend = select(11, GetInfo(link)) or 0
+    local iname, _, _, _, _, _, _, _, _, _, vend = GetInfo(link)
+    vend = vend or 0
+    spend.NoteItem(iname, id)
     local first = (db and db.ahSource == "auctionator") and "auctionator" or "tsm"
     local ah = spend.priceFrom[first](id) or spend.priceFrom[first == "tsm" and "auctionator" or "tsm"](id)
     return ah or vend, vend, ah ~= nil
@@ -1665,7 +1676,7 @@ function spend.ProfList(seg)
                 for i, it in ipairs(items) do
                     if i > SUB_MAX then break end
                     -- bars scaled to the profession's own bar: counts and copper don't share a scale
-                    out[#out + 1] = { name = "     " .. it.name, v = math.abs(d.v) * it.v / math.max(1, top), vtext = "x" .. it.v, child = true }
+                    out[#out + 1] = { name = "     " .. it.name, v = math.abs(d.v) * it.v / math.max(1, top), vtext = "x" .. it.v, child = true, item = it.name }
                 end
             end
         else
@@ -1688,7 +1699,7 @@ function spend.ProfList(seg)
                 table.sort(items, function(a, b) return a.c > b.c end)
                 local top = items[1] and items[1].c or 1
                 for i = 1, math.min(#items, SUB_MAX) do
-                    out[#out + 1] = { name = "     " .. items[i].name, v = math.abs(d.v) * items[i].c / math.max(1, top), vtext = "x" .. items[i].c, child = true }
+                    out[#out + 1] = { name = "     " .. items[i].name, v = math.abs(d.v) * items[i].c / math.max(1, top), vtext = "x" .. items[i].c, child = true, item = items[i].name }
                 end
             end
         end
@@ -1730,6 +1741,42 @@ function spend.ProfTip(seg)
             local label = (seg.gather and seg.gather[d.prof]) and (d.prof .. " crafting") or d.prof
             TipLine(label .. "  |cff999999" .. Dur(d.craft.t) .. "|r", d.craft.n .. " made  " .. SignedMoney(d.v, true))
         end
+    end
+end
+
+-- One source (a mob, quests, chests...): what it gave you in the shown session.
+function spend.SourceTip(seg, name)
+    local src = seg.src or {}
+    local xp, kills = (src.xp or {})[name] or 0, (src.kills or {})[name] or 0
+    local coin, loot = (src.coin or {})[name] or 0, (src.loot or {})[name] or 0
+    TipTitle(name)
+    if name == SRC_QUEST and (seg.quests or 0) > 0 then TipLine("Quests turned in", tostring(seg.quests)) end
+    if kills > 0 then TipLine("Kills", tostring(kills)) end
+    if xp > 0 then
+        TipLine("XP", Comma(xp) .. ((seg.xp or 0) > 0 and string.format("  |cff999999%d%% of all|r", xp / seg.xp * 100 + 0.5) or ""))
+        if kills > 0 then TipLine("XP per kill", Comma(math.floor(xp / kills + 0.5))) end
+    end
+    if coin > 0 then TipLine("Gold looted", Money(coin, true)) end
+    if loot > 0 then TipLine("Items (vendor value)", Money(loot, true)) end
+    if kills > 0 and coin + loot > 0 then TipLine("Gold per kill", Money(math.floor((coin + loot) / kills + 0.5), true)) end
+    if xp + coin + loot + kills == 0 then GameTooltip:AddLine("Nothing yet.", 0.6, 0.6, 0.6) end
+end
+
+-- Hovering a line in an opened row: the real item tooltip for items, a summary for sources.
+function spend.SubTip(sr, seg)
+    local e = sr.entry
+    if not e or not seg then return end
+    if e.item then
+        local id = db.itemIDs and db.itemIDs[e.item]
+        local link = not id and select(2, GetInfo(e.item))
+        if not id and not link then return end
+        Anchor(sr)
+        if id then GameTooltip:SetItemByID(id) else GameTooltip:SetHyperlink(link) end
+        GameTooltip:Show()
+    elseif e.src then
+        Anchor(sr)
+        spend.SourceTip(seg, e.src)
+        GameTooltip:Show()
     end
 end
 
@@ -2023,7 +2070,11 @@ local Layout
 local function SubList()
     local k = db.expanded
     if db.collapsed or not k or not db.rows[k] or not s then return {} end
-    if k == "xp" then return Top(s.src.xp, SUB_MAX, OtherXP(s)) end
+    if k == "xp" then
+        local list = Top(s.src.xp, SUB_MAX, OtherXP(s))
+        for _, e in ipairs(list) do if not e.other then e.src = e.name end end -- hover: what that source gave you
+        return list
+    end
     if k == "time" then
         -- how the time was spent: combat, dead (with deaths), flying, eating, in town, the rest
         local tm, list, known = s.tm or {}, {}, s.combat or 0
@@ -2068,14 +2119,14 @@ local function SubList()
                 local it = items[i]
                 local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[s.itemQ[it.name] or 1]
                 local hex = c and c.hex or "|cffffffff"
-                list[#list + 1] = { name = "     " .. hex .. it.name .. "|r  |cff999999x" .. it.n .. "|r", v = it.v, child = true }
+                list[#list + 1] = { name = "     " .. hex .. it.name .. "|r  |cff999999x" .. it.n .. "|r", v = it.v, child = true, item = it.name }
             end
         end
         list = { { name = (open.coin and "- " or "+ ") .. "|cffffd100Gold looted|r", v = s.coin - qGold, header = "coin" } }
         if open.coin then
             local src = {}
             for k2, v in pairs(s.src.coin) do if k2 ~= SRC_QUEST then src[k2] = v end end
-            for _, e in ipairs(Top(src, SUB_MAX)) do e.name = "     " .. e.name; e.child = true; list[#list + 1] = e end
+            for _, e in ipairs(Top(src, SUB_MAX)) do e.src = e.name; e.name = "     " .. e.name; e.child = true; list[#list + 1] = e end
         end
         local looted = s.items - qN
         list[#list + 1] = { name = (open.items and "- " or "+ ") .. (ah and "|cff4dd959Auction value|r" or "|cff4dd959Vendor value|r") .. "  |cff999999("
@@ -2114,17 +2165,17 @@ local function SubList()
                     or { name = "     " .. (open.mail and "- " or "+ ") .. title, v = 0, vtext = "|cff999999" .. Money(v, true) .. "|r",
                         child = true, header = "mail" }
                 if open.mail then
-                    local function Lines(title, tbl, sign, nTbl)
+                    local function Lines(title, tbl, sign, nTbl, items)
                         if not tbl or not next(tbl) then return end
                         list[#list + 1] = { name = "          |cff999999" .. title .. "|r", v = 0, vtext = "", child = true }
                         for _, x in ipairs(Top(tbl, SUB_MAX)) do
                             local n = nTbl and nTbl[x.name]
                             list[#list + 1] = { name = "            " .. x.name .. (n and ("  |cff999999x" .. n .. "|r") or ""),
-                                v = x.v, sv = sign and sign * x.v or nil, signed = sign ~= nil, child = true }
+                                v = x.v, sv = sign and sign * x.v or nil, signed = sign ~= nil, child = true, item = items and x.name or nil }
                         end
                     end
                     Lines("Gold from", s.mailGold, 1)
-                    Lines("Items (value, not counted in loot)", s.mailItemV, nil, s.mailItemN)
+                    Lines("Items (value, not counted in loot)", s.mailItemV, nil, s.mailItemN, true)
                     Lines("COD paid", s.mailCOD, -1)
                     Lines("Gold sent to", s.mailSent, -1)
                     local post = s.exp and s.exp["Mail postage"]
@@ -2173,7 +2224,7 @@ local function SubList()
                 for _, e in ipairs(Top(tbl, SUB_MAX)) do
                     local n = nTbl and nTbl[e.name]
                     list[#list + 1] = { name = "     " .. e.name .. (n and n > 0 and ("  |cff999999x" .. n .. "|r") or ""),
-                        v = e.v, sv = sign * e.v, signed = true, child = true }
+                        v = e.v, sv = sign * e.v, signed = true, child = true, item = e.name }
                 end
             end
         end
@@ -2190,7 +2241,7 @@ local function SubList()
                 local parts = {}
                 if ex > 0 then parts[#parts + 1] = ex .. " expired" end
                 if ca > 0 then parts[#parts + 1] = ca .. " cancelled" end
-                list[#list + 1] = { name = "     " .. e.name, v = 0, vtext = "|cff999999" .. table.concat(parts, ", ") .. "|r", child = true }
+                list[#list + 1] = { name = "     " .. e.name, v = 0, vtext = "|cff999999" .. table.concat(parts, ", ") .. "|r", child = true, item = e.name }
             end
         end
         return list
@@ -2848,9 +2899,18 @@ local function BuildFrame()
             end
         end)
         sr:EnableMouseWheel(true)
-        sr:SetScript("OnMouseWheel", function(_, delta)
+        -- hover: the item's own tooltip, or what a mob / source gave you
+        local function SubTip(self)
+            GameTooltip:Hide()
+            local ok, err = pcall(spend.SubTip, self, s)
+            if not ok then spend.Oops("tooltip", err) end
+        end
+        sr:SetScript("OnEnter", SubTip)
+        sr:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        sr:SetScript("OnMouseWheel", function(self, delta)
             subRows.offset = (subRows.offset or 0) - delta
             Render()
+            if self:IsMouseOver() then SubTip(self) end -- the line under the mouse changed
         end)
         sr:Hide()
         subRows[i] = sr

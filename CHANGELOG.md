@@ -8,6 +8,8 @@
 
 - Locking the window (or the graph) now hides its resize corner too; unlock to get it back.
 
+- Hover a line in an opened row for more: items (loot, quest rewards, gathering, crafting, mail, auctions) show the game's own item tooltip; mobs and other sources (XP and Gold looted lists) show what they gave you: kills, XP and XP per kill, gold and items, gold per kill.
+
 ## 1.5.13
 
 - New logo: a golden pocket watch over four row bars, now also the addon icon (AddOns list, minimap button, data broker).
