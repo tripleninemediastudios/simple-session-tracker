@@ -10,7 +10,7 @@ local PAGE = 15               -- runs / sessions listed at a time (all are kept)
 local SUB_ROWS = 30           -- most lines under a clicked row (the "Lines under an opened row" setting; scroll for more)
 local SUB_MAX = 100           -- most lines kept in that list
 local SUB_H = 14
-local RUN_GRACE = 600         -- seconds a run stays open after leaving it dead (corpse run)
+local RUN_GRACE = 1800        -- seconds a dungeon run stays paused outside before it ends (the game resets an empty dungeon after 30 min)
 local MAX_BARS = 8            -- bars in the sources window
 local OTHER_XP = "Exploring & other"
 local SRC_QUEST = "Quest rewards"
@@ -2310,7 +2310,7 @@ Render = function()
                     .. (v ~= "session" and ("  |cff888888" .. SegmentName(v) .. "|r") or ""))
             elseif v == "session" then
                 titleText:SetText(db.run and not db.run.outsideSince and ("Session  |cff66ccff(" .. db.run.name .. ")|r") or "Session")
-            elseif v == "run" then titleText:SetText("|cff66ccff" .. s.name .. "|r")
+            elseif v == "run" then titleText:SetText("|cff66ccff" .. s.name .. "|r" .. (s.outsideSince and "  |cffffaa33paused|r" or ""))
             else titleText:SetText("|cffbbbbbb" .. SegmentName(v) .. "  " .. Dur(s.elapsed) .. "|r") end
         end
         if not db.collapsed then
@@ -3309,7 +3309,10 @@ local function CheckZone()
     if inInstance and ((db.recordDungeons and (kind == "party" or kind == "raid")) or (db.recordPvP and pvpZone)) then
         local name, _, _, _, _, _, _, id = GetInstanceInfo()
         if run and run.id == id then
-            run.outsideSince = nil -- back from a corpse run, or logged back in inside
+            if run.outsideSince and not UnitIsDeadOrGhost("player") then
+                print(TAG .. "back in " .. run.name .. ": run resumed.")
+            end
+            run.outsideSince = nil -- back in: from outside, a corpse run, or logged back in inside
         else
             if run then FinishRun() end
             db.run = NewSegment(name or "Dungeon")
@@ -3321,13 +3324,39 @@ local function CheckZone()
             if db.view == "session" then db.view = "run" end -- show the run while you're in it
         end
     elseif run and not run.outsideSince then
-        if UnitIsDeadOrGhost("player") then
-            run.outsideSince = time() -- died and released: keep the run open for the corpse run
+        if run.pvp or (run.waiting and not UnitIsDeadOrGhost("player")) then
+            FinishRun() -- a battleground is over once you leave; a run with no kill yet has nothing to keep
         else
-            FinishRun()
+            -- left the dungeon (walked out, hearthed, released after dying): the run pauses and carries
+            -- on when you walk back in. It ends on an instance reset, a different dungeon, /sst end,
+            -- or after RUN_GRACE outside (the game resets an empty dungeon after 30 minutes).
+            -- Logging in outside: the pause counts from when you logged out.
+            run.outsideSince = spend.loggedOutAt or time()
+            if not UnitIsDeadOrGhost("player") then
+                print(TAG .. "left " .. run.name .. ": run paused. Walk back in to carry on; it ends after "
+                    .. math.floor(RUN_GRACE / 60) .. " min outside, on an instance reset, or with /sst end.")
+            end
         end
     end
+    spend.loggedOutAt = nil
     SetView(db.view)
+end
+
+-- an instance reset ends the run: "Deadmines has been reset." (the game's own message, any language)
+do
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("CHAT_MSG_SYSTEM")
+    local pat = INSTANCE_RESET_SUCCESS and ("^" .. INSTANCE_RESET_SUCCESS:gsub("([%(%)%.%-%+%*%?%[%]%^%$])", "%%%1"):gsub("%%s", "(.+)") .. "$")
+    f:SetScript("OnEvent", function(_, _, msg)
+        local run = db and db.run
+        if not (pat and run and run.outsideSince and not run.pvp) then return end
+        if type(msg) ~= "string" or (issecretvalue and issecretvalue(msg)) then return end
+        local ok, name = pcall(string.match, msg, pat)
+        if ok and name then
+            print(TAG .. name .. " was reset.")
+            FinishRun()
+        end
+    end)
 end
 
 ------------------------------------------------------------------------
@@ -5979,6 +6008,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
             print(TAG .. "new session started (reset on login is on).")
         end
         if db.run and not (db.run.pvp and db.recordPvP or not db.run.pvp and db.recordDungeons) then FinishRun() end
+        spend.loggedOutAt = isInitialLogin and db.lastSeen or nil -- logged in outside: the pause started at logout
         CheckZone()
         local _, kind = IsInInstance()
         bgKB = (kind == "pvp") and 0 or nil -- a new battleground starts at 0 killing blows
@@ -6215,6 +6245,8 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         SetShown(true)
     elseif cmd == "options" or cmd == "config" or cmd == "settings" then
         ToggleOptions()
+    elseif cmd == "end" then
+        if db.run then FinishRun() else print(TAG .. "no dungeon run is open.") end
     elseif cmd == "runs" or cmd == "history" then
         SetShown(true); ToggleMenu()
     elseif cmd == "sources" then
@@ -6249,7 +6281,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "scale" and tonumber(arg) then
         db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
     else
-        print(TAG .. "/sst reset | defaults | week | pause | lock | hide | show | options | runs | sources | days | goal | report [say|party|raid|guild] | minimap | scale <0.5-2>")
+        print(TAG .. "/sst reset | defaults | week | pause | end | lock | hide | show | options | runs | sources | days | goal | report [say|party|raid|guild] | minimap | scale <0.5-2>")
     end
     Render()
 end
