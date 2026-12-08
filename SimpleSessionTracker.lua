@@ -2568,6 +2568,9 @@ local function RefreshLock()
     spend.PaintLock(lockBtn, db.locked)
     spend.PaintLock(spend.graphLock, db.graph and db.graph.locked)
     if lockCheck then lockCheck:SetChecked(db.locked) end
+    -- a locked window can't be resized either, so its resize corner goes away
+    if spend.mainGrip then spend.mainGrip:SetShown(not db.locked) end
+    if spend.graphGrip then spend.graphGrip:SetShown(not (db.graph and db.graph.locked)) end
 end
 
 local function SetLocked(v)
@@ -2670,6 +2673,8 @@ function spend.MainGrip()
     grip:SetSize(12, 12)
     grip:SetPoint("TOPLEFT", frame, "BOTTOMRIGHT", -4, 4) -- mostly outside the window, off the bottom row
     grip:SetFrameLevel(frame:GetFrameLevel() + 20)
+    spend.mainGrip = grip
+    grip:SetShown(not db.locked) -- hidden while the window is locked
     grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
@@ -3861,6 +3866,8 @@ function G.Build()
     local grip = CreateFrame("Button", nil, f)
     grip:SetSize(14, 14)
     grip:SetPoint("BOTTOMRIGHT", -1, 1)
+    spend.graphGrip = grip
+    grip:SetShown(not db.graph.locked) -- hidden while the graph is locked
     grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
