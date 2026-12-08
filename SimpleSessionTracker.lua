@@ -10,7 +10,7 @@ local PAGE = 15               -- runs / sessions listed at a time (all are kept)
 local SUB_ROWS = 30           -- most lines under a clicked row (the "Lines under an opened row" setting; scroll for more)
 local SUB_MAX = 100           -- most lines kept in that list
 local SUB_H = 14
-local RUN_GRACE = 1800        -- seconds a dungeon run stays paused outside before it ends (the game resets an empty dungeon after 30 min)
+local RUN_GRACE = 5400        -- seconds a dungeon run stays paused outside before it ends (resets are caught by the instance copy check; this is the backstop)
 local MAX_BARS = 8            -- bars in the sources window
 local OTHER_XP = "Exploring & other"
 local SRC_QUEST = "Quest rewards"
@@ -3331,7 +3331,7 @@ local function CheckZone()
         else
             -- left the dungeon (walked out, hearthed, released after dying): the run pauses and carries
             -- on when you walk back in. It ends on an instance reset, a different dungeon, /sst end,
-            -- or after RUN_GRACE outside (the game resets an empty dungeon after 30 minutes).
+            -- or after RUN_GRACE outside (a reset is noticed sooner: the reset message, or mobs from a new copy).
             -- Logging in outside: the pause counts from when you logged out.
             run.outsideSince = spend.loggedOutAt or time()
             if not UnitIsDeadOrGhost("player") then
@@ -4939,7 +4939,7 @@ end -- settings window
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA",
     "PLAYER_XP_UPDATE", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_COMBAT_XP_GAIN",
-    "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_FLAGS_CHANGED", "TIME_PLAYED_MSG",
+    "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNIT_ADDED", "PLAYER_FLAGS_CHANGED", "TIME_PLAYED_MSG",
     "CHAT_MSG_SKILL", "PLAYER_LEVEL_UP", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_START", "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "CRAFT_SHOW", "CRAFT_CLOSE",
     "CHAT_MSG_COMBAT_HONOR_GAIN", "PLAYER_DEAD", "UPDATE_BATTLEFIELD_SCORE", "UPDATE_BATTLEFIELD_STATUS",
     "CHAT_MSG_COMBAT_FACTION_CHANGE", "PLAYER_MONEY", "QUEST_TURNED_IN", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ACCEPTED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
@@ -6086,6 +6086,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "UPDATE_MOUSEOVER_UNIT" then
         RememberUnit("mouseover")
         pcall(spend.RunCopyCheck, "mouseover")
+    elseif event == "NAME_PLATE_UNIT_ADDED" then
+        pcall(spend.RunCopyCheck, (...)) -- a nameplate shows: is this mob from the same copy of the dungeon?
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
         local unit, _, spellID = ...
         if unit == "player" then
