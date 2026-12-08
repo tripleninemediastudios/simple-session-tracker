@@ -1422,7 +1422,7 @@ end
 
 -- add one segment into another (numbers add up; drops, skills and item quality merge their own way)
 spend.LIFE_SKIP = { name = true, started = true, ended = true, day = true, paused = true, afkPaused = true, manual = true,
-                    tl = true, result = true, outsideSince = true, pvp = true, rank = true, waiting = true }
+                    tl = true, result = true, outsideSince = true, pvp = true, rank = true, waiting = true, copy = true }
 function spend.Merge(dst, src, top)
     if top then -- saved before auction values: their auction value is the vendor value
         if src.lootAH == nil and src.loot then src.lootAH = src.loot end
@@ -3360,6 +3360,25 @@ do
             FinishRun()
         end
     end)
+end
+
+-- A reset by someone else (a party leader) sends you no message, so the run also learns which copy
+-- of the dungeon it's in from the mobs: a creature's GUID carries the instance copy's ID, and a reset
+-- makes a new copy. A mob from a different copy means the old run is over: save it, start a new one.
+function spend.RunCopyCheck(unit)
+    local run = db and db.run
+    if not run or run.pvp or run.outsideSince or not IsInInstance() then return end
+    local guid = UnitGUID(unit)
+    if type(guid) ~= "string" or (issecretvalue and issecretvalue(guid)) then return end
+    local kind, _, server, _, zone = strsplit("-", guid)
+    if (kind ~= "Creature" and kind ~= "Vehicle") or not zone then return end
+    local copy = tostring(server) .. ":" .. zone
+    if not run.copy then run.copy = copy return end
+    if run.copy == copy then return end
+    print(TAG .. run.name .. " was reset: that run is over, a new one starts.")
+    FinishRun()
+    CheckZone()
+    if db.run then db.run.copy = copy end
 end
 
 ------------------------------------------------------------------------
@@ -6063,8 +6082,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
         if lootSource then lootSourceTime = GetTime() end -- chat lines can arrive just after the window closes
     elseif event == "PLAYER_TARGET_CHANGED" then
         RememberUnit("target")
+        pcall(spend.RunCopyCheck, "target")
     elseif event == "UPDATE_MOUSEOVER_UNIT" then
         RememberUnit("mouseover")
+        pcall(spend.RunCopyCheck, "mouseover")
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
         local unit, _, spellID = ...
         if unit == "player" then
