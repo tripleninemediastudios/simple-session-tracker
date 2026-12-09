@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Leaving a dungeon now switches the window back to your session while the run is paused (it stays in the list as "Now: ..."); walking back in shows the run again. On a corpse run it stays on the run.
+
 - Net gold: "Mail & auction sales" is now two lines, Auction sales and Mail from players. Gold mailed between players (often your own alts) is a transfer, so it no longer counts in Net gold or gold per hour; turn on "Count gold mailed between players" under Net gold in settings to count it. Click Mail from players to see gold by sender, items received with their value (for reference, never counted as loot), COD paid per item, gold sent per person and postage. Auction sales, COD and postage always count.
 
 - New setting "Hide copper" (Settings > Window): money shows gold and silver only (12g 34s instead of 12g 34s 56c). Amounts under 1 silver still show their copper. Off by default.
