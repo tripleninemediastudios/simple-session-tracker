@@ -1945,7 +1945,7 @@ local function RowTip(r)
                 .. (db.resetOnLogin and "Starts over when you log in or click R." or "It keeps going until you click R."))
         elseif db.view == "run" then
             TipTitle("Time: " .. s.name, (s.waiting and "|cffffd100Waiting for the first kill: the timer starts then.|r " or "")
-                .. "Time spent inside this dungeon run, from the first kill. It's saved to the run history when you leave. If you leave dead, it stays open for 10 minutes for the corpse run.")
+                .. "Time spent inside this dungeon run, from the first kill. Leaving pauses it (walk back in to carry on); it's saved to the run history after 90 min outside, on an instance reset, or with /sst end.")
         elseif db.view == "life" or db.view == "acct" then
             TipTitle("Time: " .. SegmentName(db.view), "All your playing time since lifetime tracking started, while logged in. Pausing the session doesn't stop it.")
         elseif db.view:sub(1, 2) == "p:" then
@@ -3318,6 +3318,7 @@ local function CheckZone()
                 print(TAG .. "back in " .. run.name .. ": run resumed.")
             end
             run.outsideSince = nil -- back in: from outside, a corpse run, or logged back in inside
+            if db.view == "session" then db.view = "run" end -- show the run again while you're in it
         else
             if run then FinishRun() end
             db.run = NewSegment(name or "Dungeon")
@@ -3337,6 +3338,9 @@ local function CheckZone()
             -- or after RUN_GRACE outside (a reset is noticed sooner: the reset message, or mobs from a new copy).
             -- Logging in outside: the pause counts from when you logged out.
             run.outsideSince = spend.loggedOutAt or time()
+            -- the window goes back to the session while the run waits (it's still in the list);
+            -- on a corpse run it stays, you're about to walk back in
+            if db.view == "run" and not UnitIsDeadOrGhost("player") then db.view = "session" end
             if not UnitIsDeadOrGhost("player") then
                 print(TAG .. "left " .. run.name .. ": run paused. Walk back in to carry on; it ends after "
                     .. math.floor(RUN_GRACE / 60) .. " min outside, on an instance reset, or with /sst end.")
