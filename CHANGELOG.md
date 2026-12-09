@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New Bosses row for dungeon and raid runs (on by default; Settings > Extra rows). It shows bosses killed out of the total, like "4/20". Click it to see each boss: killed (green, with the run time at the kill) or still to go. Rare, summoned and event bosses show when you kill them but don't count. In dungeons with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme) only the wings you've killed a boss in count. When the last boss is down the run is marked cleared, and leaving the dungeon then ends and saves it right away instead of pausing. Saved runs keep their boss times. Boss lists come from the game's own encounter list.
+
 - Leaving a dungeon now switches the window back to your session while the run is paused (it stays in the list as "Now: ..."); walking back in shows the run again. On a corpse run it stays on the run.
 
 - Net gold: "Mail & auction sales" is now two lines, Auction sales and Mail from players. Gold mailed between players (often your own alts) is a transfer, so it no longer counts in Net gold or gold per hour; turn on "Count gold mailed between players" under Net gold in settings to count it. Click Mail from players to see gold by sender, items received with their value (for reference, never counted as loot), COD paid per item, gold sent per person and postage. Auction sales, COD and postage always count.
