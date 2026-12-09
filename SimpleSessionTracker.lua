@@ -45,6 +45,7 @@ local DEFAULTS = {
     campTimer = true, -- sleeping bag bar
     fireTimer = true, -- campfire bar
     foodTimer = true,
+    craftTimer = true, -- crafting bar: made so far of how many, and the time left
     afkTimer = true, -- AFK bar under the Time row
     collapsed = false,
     sources = { show = false, mode = "xp" },
@@ -782,15 +783,16 @@ function spend.Install()
     local ah = spend.ah
     -- remember the item put in the auction slot (the slot can be empty again by the time the post goes through)
     spend.Hook("TakeTaxiNode", function(index) spend.FlightTaken(index) end)
-    spend.Hook("DoTradeSkill", function(index) spend.CraftStart(GetTradeSkillInfo and (GetTradeSkillInfo(index)), "trade", index) end)
+    -- the second argument is how many you asked for (Create All, or the number box); it feeds the crafting bar
+    spend.Hook("DoTradeSkill", function(index, n) spend.CraftStart(GetTradeSkillInfo and (GetTradeSkillInfo(index)), "trade", index, n) end)
     spend.Hook("DoCraft", function(index) spend.CraftStart(GetCraftInfo and (GetCraftInfo(index)), "craft", index) end)
     -- the WoW Forever client crafts through C_TradeSkillUI (Create / Create All, enchanting an item)
-    local function Recipe(recipeID)
-        local ok, err = pcall(function() spend.CraftStart(recipeID and SpellName(recipeID), "recipe", recipeID) end)
+    local function Recipe(recipeID, n)
+        local ok, err = pcall(function() spend.CraftStart(recipeID and SpellName(recipeID), "recipe", recipeID, n) end)
         if not ok then spend.Oops("crafting", err) end
     end
     spend.HookIn(C_TradeSkillUI, "CraftRecipe", Recipe)
-    spend.HookIn(C_TradeSkillUI, "CraftEnchant", Recipe)
+    spend.HookIn(C_TradeSkillUI, "CraftEnchant", function(recipeID) Recipe(recipeID) end) -- one enchant at a time
     spend.Hook("ClickAuctionSellItemButton", function()
         local name = GetAuctionSellItemInfo and GetAuctionSellItemInfo()
         if name then ah.sellName = name end
@@ -1113,8 +1115,9 @@ end
 
 -- the recipe you clicked (Create or Create All), so only that spell counts as a craft;
 -- its mats and what it makes are noted now, while the profession window still shows them
-function spend.CraftStart(name, kind, index)
+function spend.CraftStart(name, kind, index, n)
     if not name then return end
+    pcall(spend.CraftQueue, name, n)
     local c = spend.craft
     c.want, c.recipe = name, nil -- time starts when the craft cast is seen, so a Create with no mats adds nothing
     c.wantProf = nil -- set below once the profession is known
@@ -1159,6 +1162,7 @@ end
 function spend.CraftDone(spellID)
     local c = spend.craft
     local name = spellID and SpellName(spellID)
+    if name then pcall(spend.CraftQueueDone, name) end
     local prof = c.wantProf or c.prof
     if not (prof and c.want and name and name == c.want) then return end
     c.last = GetTime()
@@ -2717,7 +2721,7 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countPlayerMail", "hideCopper" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countPlayerMail", "hideCopper" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -2733,7 +2737,7 @@ local function RestoreDefaults()
     if options and options:IsShown() then options:Hide(); options:Show() end
     -- separate bars that the defaults turn off go away now, not when the flight, sleep or meal ends
     if not db.flightBar then
-        for _, b in ipairs({ spend.flightBar or false, spend.campBar or false, spend.mealBar or false }) do if b then b:Hide() end end
+        for _, b in ipairs({ spend.flightBar or false, spend.campBar or false, spend.mealBar or false, spend.craftBar or false }) do if b then b:Hide() end end
     end
 end
 
@@ -4708,6 +4712,12 @@ local function BuildOptions()
         if not v and spend.mealBar then spend.mealBar:Hide() end
         Render()
     end, "While you eat or drink: time left on the Food / Drink buff and your health and mana. Turns green once you're full, so you can get up early. Standing up just ends it.")
+    Box("Crafting", function() return db.craftTimer end, function(v)
+        db.craftTimer = v
+        if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
+        if not v and spend.craftBar then spend.craftBar:Hide() end
+        Render()
+    end, "While you craft: what you're making, how many are done (12/30 with Create All) and the time left for the whole batch. Moving or running out of mats stops crafting, and the bar goes away.")
     Box("AFK", function() return db.afkTimer end, function(v)
         db.afkTimer = v
         Render()
@@ -4719,6 +4729,7 @@ local function BuildOptions()
             if spend.flightBar then spend.flightBar:Hide() end
             if spend.campBar then spend.campBar:Hide() end
             if spend.mealBar then spend.mealBar:Hide() end
+            if spend.craftBar then spend.craftBar:Hide() end
         end
     end, "The timers above always show inside the main window, under the Time row. Tick this to also give each one (except AFK) its own small bar on your screen, which you can drag anywhere (for example the middle of the screen). Handy if you keep the main window small or hidden. They only show while that timer is running.")
     y = y - 6
@@ -5121,6 +5132,10 @@ function spend.FlightRowFrame()
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.CampTip(); GameTooltip:Show()
             return
         end
+        if not spend.FlightNow() and spend.CraftNow() then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.CraftTip(); GameTooltip:Show()
+            return
+        end
         if not spend.FlightNow() and spend.AfkNow() then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.AfkTipNow(); GameTooltip:Show()
             return
@@ -5475,9 +5490,118 @@ function spend.CampBar()
     return b
 end
 
--- the bar under the Time row: a flight comes first, then the sleeping bag or campfire, then AFK
+-- Crafting bar: while you craft, what you're making, how many are done of how many you asked for
+-- (Create All or the number box), and the time left: crafts still to go x the time each one takes.
+-- Stopping (moving, an interrupt, out of mats, Cancel) ends the game's queue, so the bar just goes away.
+function spend.CraftQueue(name, n)
+    n = tonumber(n)
+    if not n or n < 1 or n > 10000 then n = 1 end
+    spend.craftQ = { name = name, total = math.floor(n), done = 0, last = GetTime() }
+    if db.craftTimer and db.flightBar and not (spend.craftBar and spend.craftBar:IsShown()) then spend.CraftBar():Show() end
+end
+function spend.CraftQueueDone(name)
+    local q = spend.craftQ
+    if not (q and name == q.name) then return end
+    q.done, q.last = q.done + 1, GetTime()
+    if q.done >= q.total then spend.craftQ = nil end -- all made: the bar goes away
+end
+-- the craft being cast now: start and end (seconds), or nil
+function spend.CraftCast(q)
+    local name, _, _, st, en = (UnitCastingInfo or CastingInfo)("player")
+    local S = issecretvalue
+    if not name or (S and (S(name) or S(st) or S(en))) or name ~= q.name or not (st and en) then return nil end
+    return st / 1000, en / 1000
+end
+function spend.CraftNow()
+    local q = spend.craftQ
+    if not (q and db.craftTimer and IsLive()) then return nil end
+    local st, en = spend.CraftCast(q)
+    if st then
+        q.last = GetTime()
+        q.len = en - st
+        if not q.first or q.done == 0 then q.first = st end -- when the first craft of this batch began
+        q.st, q.en = st, en
+    elseif GetTime() - q.last > 2 then -- nothing cast for 2 seconds: the batch stopped (or never started: no mats)
+        spend.craftQ = nil
+        return nil
+    end
+    return q.st and q or nil -- shows once the craft's cast is seen, so a Create with no mats never flashes it
+end
+function spend.CraftText()
+    local q = spend.craftQ
+    local now, casting = GetTime(), q.st and q.en and q.en > GetTime() and q.st <= GetTime()
+    -- each craft takes its cast time plus the short gap before the next one starts: measured once one is done
+    local per = q.len and ((q.done > 0 and q.st and q.first and q.st > q.first and (q.st - q.first) / q.done) or (q.len + 0.3))
+    local frac = casting and q.len and q.len > 0 and math.min(1, (now - q.st) / q.len) or 0
+    local left = per and math.max(0, (q.total - q.done - (casting and 1 or 0)) * per + (casting and (q.en - now) or 0))
+    local label = "|cffffd100Crafting|r  " .. q.name .. (q.total > 1 and ("  |cff999999" .. q.done .. "/" .. q.total .. "|r") or "")
+    local value = left and string.format("|cffffe080%d:%02d|r", math.floor(left / 60), math.floor(left % 60)) or "|cff999999...|r"
+    return label, value, math.min(1, (q.done + frac) / q.total)
+end
+function spend.CraftTip()
+    local q = spend.craftQ
+    if not q then return end
+    TipTitle("Crafting: " .. q.name, (q.total > 1 and (q.done .. " of " .. q.total .. " made. ") or "")
+        .. "The time left is the crafts still to go times how long each one takes. Moving, getting interrupted or running out of mats stops crafting, and the bar goes away.")
+end
+function spend.CraftRow()
+    local fr = spend.flightRow
+    if not (fr and spend.CraftNow() and spend.flightLaid) then return end
+    local label, value, pct = spend.CraftText()
+    fr.label:SetText(label)
+    spend.SetApprox(fr.value, value, false)
+    fr.fill:SetColorTexture(1.00, 0.82, 0.20, 0.35)
+    fr.fill:SetWidth(math.max(1, (fr:GetWidth() or 200) * pct))
+    fr.fill:Show()
+end
+function spend.CraftBar()
+    local b = spend.craftBar
+    if b then return b end
+    b = CreateFrame("Frame", "SimpleSessionTrackerCraft", UIParent)
+    spend.craftBar = b
+    b:SetSize(220, 30)
+    b:SetFrameStrata("MEDIUM")
+    b:SetClampedToScreen(true)
+    b:SetMovable(true)
+    b:EnableMouse(true)
+    b:RegisterForDrag("LeftButton")
+    b:SetScript("OnDragStart", function(self) if not db.locked then self:StartMoving() end end)
+    b:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); db.craftPos = SnapWindow(self) end)
+    local p = db.craftPos
+    if p then b:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else b:SetPoint("TOP", UIParent, "TOP", 0, -220) end
+    local bg = b:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.05, 0.06, 0.8)
+    b.fill = b:CreateTexture(nil, "ARTWORK")
+    b.fill:SetPoint("BOTTOMLEFT", 2, 2); b.fill:SetHeight(4)
+    b.fill:SetColorTexture(1.00, 0.82, 0.20, 0.9)
+    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    b.text:SetPoint("TOPLEFT", 6, -4); b.text:SetPoint("TOPRIGHT", -46, -4); b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
+    b.time = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    b.time:SetPoint("TOPRIGHT", -6, -4)
+    b:SetScript("OnUpdate", function(self)
+        local ok, err = pcall(function()
+            local q = db.flightBar and spend.CraftNow()
+            if not (db.flightBar and spend.craftQ) then self:Hide(); return end
+            self:SetAlpha(q and 1 or 0) -- waiting for the first cast: kept, but not shown yet
+            if not q then return end
+            local label, value, pct = spend.CraftText()
+            self.text:SetText(label)
+            self.time:SetText(value)
+            self.fill:SetWidth(math.max(1, (self:GetWidth() - 4) * pct))
+        end)
+        if not ok then self:Hide(); spend.Oops("crafting bar", err) end
+    end)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); spend.CraftTip()
+        GameTooltip:AddLine("Drag to move the bar.", 0.6, 0.6, 0.6); GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return b
+end
+
+-- the bar under the Time row: a flight comes first, then the sleeping bag or campfire, then crafting, then AFK
 function spend.SubTimerNow()
-    return spend.FlightNow() or spend.CampNow() or spend.AfkNow()
+    return spend.FlightNow() or spend.CampNow() or spend.CraftNow() or spend.AfkNow()
 end
 function spend.SubTimerRow()
     if spend.FlightNow() then
@@ -5485,6 +5609,8 @@ function spend.SubTimerRow()
         spend.FlightRow()
     elseif spend.CampNow() then
         spend.CampRow()
+    elseif spend.CraftNow() then
+        spend.CraftRow()
     else
         spend.AfkRow()
     end
@@ -5614,6 +5740,7 @@ function spend.BarsNow()
     end
     if spend.CampCur() and not (spend.campBar and spend.campBar:IsShown()) then spend.CampBar():Show() end
     if spend.meal and db.foodTimer and not spend.mealBarBroken and not (spend.mealBar and spend.mealBar:IsShown()) then spend.MealBar():Show() end
+    if spend.craftQ and db.craftTimer and not (spend.craftBar and spend.craftBar:IsShown()) then spend.CraftBar():Show() end
 end
 -- health and mana as 0-1 (nil if unknown or not a mana user)
 function spend.MealPools()
