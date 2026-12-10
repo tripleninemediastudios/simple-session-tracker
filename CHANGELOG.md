@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.14
 
 - New Crafting timer bar (under the Time row, like the sleeping bag bar): while you craft it shows what you're making, how many are done of how many you asked for (12/30 with Create All) and the time left for the whole batch. Moving, an interrupt or running out of mats ends it. Turn it off under Timer bars in settings; it can also be its own movable bar.
 
@@ -12,7 +12,7 @@
 
 - Locking the window (or the graph) now hides its resize corner too; unlock to get it back.
 
-- Dungeon runs pause when you leave (walk out, hearth, release after dying) and carry on when you walk back in, instead of ending at the door. A run ends and is saved when the dungeon is reset (by you or by the party leader: noticed from the mobs when you walk back in), when you enter a different dungeon, after 90 minutes outside (counted from logout if you log in outside), or with the new `/sst end`. Battlegrounds still end when you leave.
+- Dungeon runs pause when you leave (walk out, hearth, release after dying) and carry on when you walk back in, instead of ending at the door. A run ends and is saved when you reset the dungeon, when you enter a different dungeon, after 90 minutes outside (counted from logout if you log in outside), or with the new `/sst end` (use it after a reset by the party leader, which isn't always noticed). Battlegrounds still end when you leave.
 
 - Hover a line in an opened row for more: items (loot, quest rewards, gathering, crafting, mail, auctions) show the game's own item tooltip; mobs and other sources (XP and Gold looted lists) show what they gave you: kills, XP and XP per kill, gold and items, gold per kill.
 
