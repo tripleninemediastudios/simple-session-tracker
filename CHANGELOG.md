@@ -4,7 +4,7 @@
 
 - New Crafting timer bar (under the Time row, like the sleeping bag bar): while you craft it shows what you're making, how many are done of how many you asked for (12/30 with Create All) and the time left for the whole batch. Moving, an interrupt or running out of mats ends it. Turn it off under Timer bars in settings; it can also be its own movable bar.
 
-- Net gold: "Mail & auction sales" is now two lines, Auction sales and Mail from players. Gold mailed to or from your own characters (any that have logged in with Simple Session Tracker) is a transfer, so it no longer counts in Net gold or gold per hour; turn on "Count gold mailed between my characters" under Net gold in settings to count it. Gold to and from other players counts. Click Mail from players to see gold by sender (your characters marked alt), items received with their value (for reference, never counted as loot), COD paid per item, gold sent per person and postage. Auction sales, COD and postage always count.
+- Net gold: "Mail & auction sales" is now Auction sales, Mail from players and Outbid refunds (gold back from a bid you lost, which evens out its cost). Gold mailed to or from your own characters (any that have logged in with Simple Session Tracker) is a transfer, so it no longer counts in Net gold or gold per hour; turn on "Count gold mailed between my characters" under Net gold in settings to count it. Gold to and from other players counts. Click Mail from players to see gold by sender (your characters marked alt), items received with their value (for reference, never counted as loot), COD paid per item, gold sent per person and postage. Auction sales, COD and postage always count.
 
 - New setting "Hide copper" (Settings > Window): money shows gold and silver only (12g 34s instead of 12g 34s 56c). Amounts under 1 silver still show their copper. Off by default.
 
@@ -12,7 +12,7 @@
 
 - Locking the window (or the graph) now hides its resize corner too; unlock to get it back.
 
-- Dungeon runs pause when you leave (walk out, hearth, release after dying) and carry on when you walk back in, instead of ending at the door. A run ends and is saved when you reset the dungeon, when you enter a different dungeon, after 90 minutes outside (counted from logout if you log in outside), or with the new `/sst end` (use it after a reset by the party leader, which isn't always noticed). Battlegrounds still end when you leave.
+- Dungeon runs pause when you leave (walk out, hearth, release after dying) and carry on when you walk back in, instead of ending at the door. While a run is paused the window shows your session, and the run again when you walk back in. A run ends and is saved when you reset the dungeon, when you enter a different dungeon, after 90 minutes outside (counted from logout if you log in outside), or with the new `/sst end` (use it after a reset by the party leader, which isn't always noticed). Battlegrounds still end when you leave.
 
 - Hover a line in an opened row for more: items (loot, quest rewards, gathering, crafting, mail, auctions) show the game's own item tooltip; mobs and other sources (XP and Gold looted lists) show what they gave you: kills, XP and XP per kill, gold and items, gold per kill.
 
