@@ -6536,11 +6536,18 @@ ev:SetScript("OnEvent", function(_, event, ...)
         SetMoneyContext("taxi", event == "TAXIMAP_OPENED")
     elseif event == "MAIL_INBOX_UPDATE" then
         pcall(spend.MailSnap) -- which mail's gold just left the inbox
-        -- the inbox changed: a place in it may now hold a different mail, so the twice-seen checks start over
-        if spend.ah and spend.ah.seen then wipe(spend.ah.seen) end
-        if spend.mail and spend.mail.seen then wipe(spend.mail.seen) end
+        -- a mail left the inbox: a place in it may now hold a different mail, so the twice-seen checks start over.
+        -- Only then: the inbox also updates while a mail is still there (its gold on the way), and a second call
+        -- for that same mail must still count once.
+        local n = GetInboxNumItems and GetInboxNumItems() or 0
+        if spend.inboxN and n < spend.inboxN then
+            if spend.ah and spend.ah.seen then wipe(spend.ah.seen) end
+            if spend.mail and spend.mail.seen then wipe(spend.mail.seen) end
+        end
+        spend.inboxN = n
     elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
         pcall(spend.MailSnapReset)
+        spend.inboxN = nil
         SetMoneyContext("mail", event == "MAIL_SHOW")
     elseif event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then
         SetMoneyContext("auction", event == "AUCTION_HOUSE_SHOW")
