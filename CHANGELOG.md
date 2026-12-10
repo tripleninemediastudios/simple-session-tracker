@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Dungeon runs: hover a run (the Time row, or a run in the title list) to see your other runs of the same dungeon: how many, average time, XP and loot per hour, and how this run compares (+12% / -8%).
+- Runs to level: inside a dungeon, the XP tooltip shows about how many more runs like your average one there it takes to level.
+- Gold to reach: a new goal under Goals in settings (or /sst goal reach 100), like saving up for a mount. Hover Net gold for how much is left and the time to get there at your net gold per hour; one chat line when you reach it.
+- Net gold has its own tooltip: per hour, and the gold goal.
+- Trades: gold given or received in a trade window is now its own "Trades" line under Gained and Spent.
+- Post a summary to my group (Settings > Tracking, off by default): when a dungeon run ends, one line to your party with time, XP, loot and kills. Never in a raid.
+- Copy as text (in the title list, or /sst export): what the window shows as plain text, ready to copy into a chat, a forum post or a spreadsheet.
+
 ## 1.5.14
 
 - New Crafting timer bar (under the Time row, like the sleeping bag bar): while you craft it shows what you're making, how many are done of how many you asked for (12/30 with Create All) and the time left for the whole batch. Moving, an interrupt or running out of mats ends it. Turn it off under Timer bars in settings; it can also be its own movable bar.
