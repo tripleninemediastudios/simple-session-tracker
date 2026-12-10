@@ -3389,7 +3389,7 @@ FinishRun = function()
     if not run then return end
     db.run = nil
     run.ended = run.outsideSince or time() -- a paused run ended when you left, not when the pause ran out
-    run.outsideSince, run.viewBack = nil, nil
+    run.outsideSince, run.resumedFrom, run.viewBack = nil, nil, nil
     local saved = run.elapsed >= 30
     if saved then
         table.insert(db.history, 1, run)
@@ -3425,9 +3425,13 @@ local function CheckZone()
             return
         end
         if run and run.id == id then
+            -- logged back in inside: if this turns out to be a new copy, the old run ended at logout
+            if not run.outsideSince and spend.loggedOutAt then run.resumedFrom = spend.loggedOutAt end
             if run.outsideSince and not UnitIsDeadOrGhost("player") then
                 print(TAG .. "back in " .. run.name .. ": run resumed.")
             end
+            -- kept until the first mob shows this is the same copy: if it was reset meanwhile, the old run ended when you left
+            if run.outsideSince then run.resumedFrom = run.outsideSince end
             run.outsideSince = nil -- back in: from outside, a corpse run, or logged back in inside
             if run.viewBack and db.view == "session" then db.view = "run"; SetView(db.view) end -- the window goes back to the run
             run.viewBack = nil
@@ -3450,7 +3454,7 @@ local function CheckZone()
         else
             -- left the dungeon (walked out, hearthed, released after dying): the run pauses and carries
             -- on when you walk back in. It ends on an instance reset, a different dungeon, /sst end,
-            -- or after RUN_GRACE outside (your own reset is noticed sooner, from the reset message).
+            -- or after RUN_GRACE outside (a reset is noticed sooner: the reset message, or mobs from a new copy).
             -- Logging in outside: the pause counts from when you logged out.
             run.outsideSince = spend.loggedOutAt or time()
             -- the window shows your session while the run is paused (and goes back to the run when you return)
@@ -3500,6 +3504,25 @@ do
     end)
 end
 
+-- A reset by someone else (a party leader) sends you no message, so the run also learns which copy
+-- of the dungeon it's in from the mobs: a creature's GUID carries the instance copy's ID, and a reset
+-- makes a new copy. A mob from a different copy means the old run is over: save it, start a new one.
+function spend.RunCopyCheck(unit)
+    local run = db and db.run
+    if not run or run.pvp or run.outsideSince or not IsInInstance() then return end
+    local guid = UnitGUID(unit)
+    if type(guid) ~= "string" or (issecretvalue and issecretvalue(guid)) then return end
+    local kind, _, server, _, zone = strsplit("-", guid)
+    if (kind ~= "Creature" and kind ~= "Vehicle") or not zone then return end
+    local copy = tostring(server) .. ":" .. zone
+    if not run.copy then run.copy = copy; run.resumedFrom = nil return end
+    if run.copy == copy then run.resumedFrom = nil return end
+    print(TAG .. "a new copy of " .. run.name .. " (reset, or another wing): that run is saved, a new one starts.")
+    run.outsideSince = run.resumedFrom -- the old run ended when you left, not now
+    FinishRun()
+    CheckZone()
+    if db.run then db.run.copy = copy end
+end
 
 ------------------------------------------------------------------------
 -- graph: bars per day, week or month, for this character, another one, or all of them
@@ -5077,7 +5100,7 @@ end -- settings window
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA",
     "PLAYER_XP_UPDATE", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "CHAT_MSG_COMBAT_XP_GAIN",
-    "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_FLAGS_CHANGED", "TIME_PLAYED_MSG",
+    "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNIT_ADDED", "PLAYER_FLAGS_CHANGED", "TIME_PLAYED_MSG",
     "CHAT_MSG_SKILL", "PLAYER_LEVEL_UP", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_START", "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "CRAFT_SHOW", "CRAFT_CLOSE",
     "CHAT_MSG_COMBAT_HONOR_GAIN", "PLAYER_DEAD", "UPDATE_BATTLEFIELD_SCORE", "UPDATE_BATTLEFIELD_STATUS",
     "CHAT_MSG_COMBAT_FACTION_CHANGE", "PLAYER_MONEY", "QUEST_TURNED_IN", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ACCEPTED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
@@ -6343,8 +6366,12 @@ ev:SetScript("OnEvent", function(_, event, ...)
         if lootSource then lootSourceTime = GetTime() end -- chat lines can arrive just after the window closes
     elseif event == "PLAYER_TARGET_CHANGED" then
         RememberUnit("target")
+        pcall(spend.RunCopyCheck, "target")
     elseif event == "UPDATE_MOUSEOVER_UNIT" then
         RememberUnit("mouseover")
+        pcall(spend.RunCopyCheck, "mouseover")
+    elseif event == "NAME_PLATE_UNIT_ADDED" then
+        pcall(spend.RunCopyCheck, (...)) -- a nameplate shows: is this mob from the same copy of the dungeon?
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
         local unit, _, spellID = ...
         if unit == "player" then
