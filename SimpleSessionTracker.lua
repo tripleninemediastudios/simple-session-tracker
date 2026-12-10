@@ -830,14 +830,16 @@ function spend.Install()
     do
         local f = CreateFrame("Frame")
         pcall(f.RegisterEvent, f, "MAIL_FAILED")
-        f:SetScript("OnEvent", function()
+        local function Drop()
             local oldest
             for _, t in ipairs(spend.tags) do if t.send and (not oldest or t.send < oldest) then oldest = t.send end end
             if not oldest then return end
             local keep = {}
             for _, t in ipairs(spend.tags) do if t.send ~= oldest then keep[#keep + 1] = t end end
             spend.tags = keep
-        end)
+        end
+        -- a frame later: a failure the client spots itself can fire before the send's own tags are added
+        f:SetScript("OnEvent", function() if C_Timer and C_Timer.After then C_Timer.After(0, Drop) else Drop() end end)
     end
     local function COD(i)
         local cod = GetInboxHeaderInfo and select(6, GetInboxHeaderInfo(i)) or 0
@@ -2272,7 +2274,9 @@ local function SubList()
             -- counted = false: its gold is a transfer left out of the totals (shown in gray, for reference)
             local function MailBlock(v, counted)
                 -- not counted: gold from your characters only; with none, just COD paid or gold sent (those count in Spent)
-                local title = counted and "Mail from players" or (v > 0 and "Mail from players  |cff999999(not counted)|r" or "Mail")
+                local players, alts = (s.inc and s.inc["Mail from players"] or 0), (s.inc and s.inc["Mail from your characters"] or 0)
+                local title = counted and ((players > 0 and alts > 0 and "Mail") or (alts > 0 and "Mail from your characters") or "Mail from players")
+                    or (v > 0 and "Mail from your characters  |cff999999(not counted)|r" or "Mail")
                 list[#list + 1] = counted
                     and { name = "     " .. (open.mail and "- " or "+ ") .. title, v = v, sv = v, signed = true, child = true, header = "mail" }
                     or { name = "     " .. (open.mail and "- " or "+ ") .. title, v = 0, vtext = "|cff999999" .. Money(v, true) .. "|r",
@@ -3400,7 +3404,13 @@ local function CheckZone()
     local pvpZone = kind == "pvp" or kind == "arena"
     if inInstance and ((db.recordDungeons and (kind == "party" or kind == "raid")) or (db.recordPvP and pvpZone)) then
         local name, _, _, _, _, _, _, id = GetInstanceInfo()
+        if pvpZone and run and not run.pvp and run.outsideSince then
+            spend.loggedOutAt = nil
+            return -- a battleground while a dungeon run is paused: the dungeon run keeps waiting for you
+        end
         if run and run.id == id then
+            -- logged back in inside: if this turns out to be a new copy, the old run ended at logout
+            if not run.outsideSince and spend.loggedOutAt then run.resumedFrom = spend.loggedOutAt end
             if run.outsideSince and not UnitIsDeadOrGhost("player") then
                 print(TAG .. "back in " .. run.name .. ": run resumed.")
             end
@@ -6069,7 +6079,7 @@ ev:SetScript("OnUpdate", function(_, dt)
     if ses and spend.isAfk then spend.AddAfk(ses, dt) end
     acc = acc + dt
     if acc >= 1 then
-        if db and time() - (db.lastSeen or 0) >= 60 then db.lastSeen = time() end -- last time we were playing (crash-safe)
+        if db and spend.seenReady and time() - (db.lastSeen or 0) >= 60 then db.lastSeen = time() end -- last time we were playing (crash-safe)
         -- the second just gone goes to its profession under the same activity the Time row counted it as,
         -- so the Professions lines add up to the Professions total
         local sec = acc
@@ -6288,6 +6298,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         -- logged in outside: the pause started at logout (lastSeen is kept fresh every minute, so a crash
         -- doesn't leave an old time behind; never earlier than the run's own start)
         spend.loggedOutAt = isInitialLogin and db.lastSeen and math.max(db.lastSeen, db.run and db.run.started or 0) or nil
+        spend.seenReady = true -- the logout time has been read: lastSeen can now be refreshed
         CheckZone()
         local _, kind = IsInInstance()
         bgKB = (kind == "pvp") and 0 or nil -- a new battleground starts at 0 killing blows
@@ -6529,7 +6540,11 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "options" or cmd == "config" or cmd == "settings" then
         ToggleOptions()
     elseif cmd == "end" then
-        if db.run then FinishRun(); CheckZone() else print(TAG .. "no dungeon run is open.") end -- still inside: a new run waits for its first kill
+        if db.run then
+            local pvp = db.run.pvp
+            FinishRun()
+            if not pvp then CheckZone() end
+        else print(TAG .. "no dungeon run is open.") end -- still inside: a new run waits for its first kill
     elseif cmd == "runs" or cmd == "history" then
         SetShown(true); ToggleMenu()
     elseif cmd == "sources" then
