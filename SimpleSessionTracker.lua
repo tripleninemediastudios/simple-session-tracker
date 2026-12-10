@@ -10,7 +10,7 @@ local PAGE = 15               -- runs / sessions listed at a time (all are kept)
 local SUB_ROWS = 30           -- most lines under a clicked row (the "Lines under an opened row" setting; scroll for more)
 local SUB_MAX = 100           -- most lines kept in that list
 local SUB_H = 14
-local RUN_GRACE = 5400        -- seconds a dungeon run stays paused outside before it ends (resets are caught by the instance copy check; this is the backstop)
+local RUN_GRACE = 5400        -- seconds a dungeon run stays paused outside before it ends (your own reset ends it at once; a party leader's reset: /sst end)
 local MAX_BARS = 8            -- bars in the sources window
 local OTHER_XP = "Exploring & other"
 local SRC_QUEST = "Quest rewards"
@@ -861,6 +861,8 @@ function spend.Install()
     spend.Hook("AutoLootMailItem", function(i) COD(i); ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
     -- gold only: items still attached are counted when they are taken
     spend.Hook("TakeInboxMoney", function(i) ah.Mail(i); pcall(spend.MailIn, i, nil, true, true) end)
+    -- a returned mail's gold leaves the inbox but never reaches you: the inbox check skips it
+    spend.Hook("ReturnInboxItem", function(i) pcall(spend.MailReturned, i) end)
     -- flights, bank and stable slots
     spend.Hook("TakeTaxiNode", function() spend.Tag("Flight paths") end)
     spend.Hook("PurchaseSlot", function() spend.Tag("Bank slots") end)
@@ -912,9 +914,10 @@ do
         end
         return false
     end
-    function spend.MailKind(i, sender, subject)
+    function spend.MailKind(i, sender, subject, money)
         local ahMail = IsAH(i, subject)
-        local refund = ahMail and type(subject) == "string" and spend.ah.OUTBID and subject:match(spend.ah.OUTBID)
+        local refund = ahMail and type(subject) == "string" and ((spend.ah.OUTBID and subject:match(spend.ah.OUTBID))
+            or (spend.ah.REMOVED and subject:match(spend.ah.REMOVED) and (tonumber(money) or 0) > 0)) -- a bid back when the seller cancels
         return (refund and "refund") or (ahMail and "ah") or (spend.IsAlt(sender) and "alt" or "player")
     end
     -- The inbox itself says which mail's gold left: each MAIL_INBOX_UPDATE is compared with the last one,
@@ -928,16 +931,34 @@ do
             money = Visible(money) and tonumber(money) or 0
             if money > 0 and Visible(sender) and Visible(subject) then
                 local sig = tostring(sender) .. "|" .. tostring(subject) .. "|" .. money
-                local e = cur[sig] or { n = 0, v = money, kind = spend.MailKind(i, sender, subject) }
+                local e = cur[sig] or { n = 0, v = money, kind = spend.MailKind(i, sender, subject, money) }
                 e.n = e.n + 1
                 cur[sig] = e
             end
         end
         for n = #m.left, 1, -1 do if now - m.left[n].t > 30 then table.remove(m.left, n) end end
+        for _, list in ipairs({ m.booked, m.returned }) do
+            for n = #list, 1, -1 do if now - list[n].t > 30 then table.remove(list, n) end end
+        end
+        local function Used(list, key, val) -- this gone mail is one we already know about: use that note up
+            for n, x in ipairs(list) do if x[key] == val then table.remove(list, n) return true end end
+        end
         for sig, e in pairs(m.snap or {}) do
-            for _ = 1, e.n - (cur[sig] and cur[sig].n or 0) do m.left[#m.left + 1] = { v = e.v, kind = e.kind, t = now } end
+            for _ = 1, e.n - (cur[sig] and cur[sig].n or 0) do
+                if not (Used(m.returned, "sig", sig) or Used(m.booked, "v", e.v)) then
+                    m.left[#m.left + 1] = { v = e.v, kind = e.kind, t = now }
+                end
+            end
         end
         m.snap = cur
+    end
+    m.booked, m.returned = {}, {}
+    function spend.MailReturned(i)
+        local _, _, sender, subject, money = GetInboxHeaderInfo(i)
+        money = Visible(money) and tonumber(money) or 0
+        if money > 0 and Visible(sender) and Visible(subject) then
+            m.returned[#m.returned + 1] = { sig = tostring(sender) .. "|" .. tostring(subject) .. "|" .. money, t = GetTime() }
+        end
     end
     function spend.MailSnapReset() m.snap = nil end -- mailbox opened or closed: the next update is a fresh start
     -- takeMoney: this call also takes the gold (TakeInboxMoney, or AutoLootMailItem taking everything).
@@ -947,7 +968,7 @@ do
         local _, _, sender, subject, money, _, daysLeft, itemCount = GetInboxHeaderInfo(i)
         if not Visible(subject) or not Visible(money) then return end
         local ahMail = IsAH(i, subject)
-        m.kind, m.kindAt = spend.MailKind(i, sender, subject), GetTime() -- names the gold that lands next
+        m.kind, m.kindAt = spend.MailKind(i, sender, subject, money), GetTime() -- names the gold that lands next
         if not ((tonumber(money) or 0) > 0) then m.kind = nil end -- a mail with no gold can't name any
         -- remember each mail's gold and kind: with Open All the next mail is taken before this gold
         -- lands, so the gold is matched by its amount, not by whichever mail was touched last
@@ -1009,7 +1030,9 @@ do
     -- matches it; or several mails whose gold adds up to it (Open All can land two at once); else the
     -- last mail touched (a player's within 5 seconds), else auction sales
     local function Drop(list, v) -- the same mail can be in both lists: once matched, out of both
-        for n, p in ipairs(list) do if p.v == v then table.remove(list, n) return end end
+        for n, p in ipairs(list) do if p.v == v then table.remove(list, n) return true end end
+        -- matched from a take before the inbox showed it gone: when it does, it isn't new gold
+        if list == m.left then m.booked[#m.booked + 1] = { v = v, t = GetTime() } end
     end
     local function Match(list, other, delta)
         for n, p in ipairs(list) do
@@ -1021,10 +1044,11 @@ do
         -- several mails' gold in one change (Open All): the set of waiting mails that adds up to it
         -- (any of them, not just the first few: one leftover can't block the rest; capped at 12 to stay cheap)
         local n = math.min(#list, 12)
+        local base = #list - n -- the newest 12: older ones are likelier leftovers
         for mask = 1, 2 ^ n - 1 do
             local sum, bit, pick = 0, mask, {}
             for k = 1, n do
-                if bit % 2 == 1 then sum = sum + list[k].v; pick[#pick + 1] = k end
+                if bit % 2 == 1 then sum = sum + list[base + k].v; pick[#pick + 1] = base + k end
                 bit = math.floor(bit / 2)
             end
             if sum == delta and #pick > 1 then
@@ -1040,8 +1064,12 @@ do
     end
     -- final: no more waiting for the inbox; the last mail touched (a player's within 5 seconds), else auction sales.
     -- Not final and nothing matched: nil, and the caller asks again once the inbox has updated.
-    function spend.MailIncomeParts(delta, final)
+    function spend.MailIncomeParts(delta, final, guessOnly)
         local now = GetTime()
+        if guessOnly then
+            if (m.kind == "player" or m.kind == "alt") and now - m.kindAt < 5 then return { { Label(m.kind), delta } } end
+            return { { "Auction sales", delta } }
+        end
         for n = #m.pending, 1, -1 do if now - m.pending[n].t > 30 then table.remove(m.pending, n) end end
         for n = #m.left, 1, -1 do if now - m.left[n].t > 30 then table.remove(m.left, n) end end
         local parts = Match(m.left, m.pending, delta) or Match(m.pending, m.left, delta)
@@ -1728,11 +1756,26 @@ local function OnMoneyChanged()
             local ok, r = pcall(spend.MailIncomeParts, rest)
             parts = ok and r or (not ok and { { "Auction sales", rest } }) or nil
             if not parts then
-                -- the gold landed before the inbox showed which mail it came from: ask again in a moment
-                Book(q, {})
+                -- the gold landed before the inbox showed which mail it came from: booked now under the best
+                -- guess (so a /reload can't lose it), and moved to the right line once the inbox catches up
+                local guess = spend.MailIncomeParts(rest, true, true)
+                local tables = {}
+                Each(function(t) tables[#tables + 1] = t end)
+                Book(q, guess)
                 C_Timer.After(1.5, function()
-                    local ok2, r2 = pcall(spend.MailIncomeParts, rest, true)
-                    if db then Book(0, ok2 and r2 or { { "Auction sales", rest } }); Render() end
+                    local ok2, r2 = pcall(spend.MailIncomeParts, rest)
+                    if not (db and ok2 and r2) then return end
+                    local function Counted(label) return not (label == "Mail from your characters" and not db.countAltMail) end
+                    for _, t in ipairs(tables) do
+                        for _, p in ipairs(guess) do
+                            if Counted(p[1]) and t.inc[p[1]] then
+                                t.inc[p[1]] = t.inc[p[1]] - p[2]
+                                if t.inc[p[1]] <= 0 then t.inc[p[1]] = nil end
+                            end
+                        end
+                        for _, p in ipairs(r2) do if Counted(p[1]) then AddTo(t.inc, p[1], p[2]) end end
+                    end
+                    Render()
                 end)
                 parts = nil
             end
