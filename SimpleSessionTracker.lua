@@ -3444,11 +3444,12 @@ local function AccountChar()
     me.class = select(2, UnitClass("player"))
     -- the second part of your name (this client's realm slot), so mail can tell your characters apart
     -- from other players with the same first name
-    local _, second = UnitFullName and UnitFullName("player")
-    if type(second) ~= "string" or second == "" or (issecretvalue and issecretvalue(second)) then
-        second = GetNormalizedRealmName and GetNormalizedRealmName()
+    -- (UnitName gives "Gold"; GetUnitName(.., true) gives the full "Gold Wrld" on this client)
+    local full = GetUnitName and GetUnitName("player", true)
+    if type(full) == "string" and not (issecretvalue and issecretvalue(full)) and type(me.name) == "string" then
+        local second = full:sub(#me.name + 1):match("^[%s%-]+(.+)$")
+        if full:sub(1, #me.name) == me.name and second and second ~= "" then me.second = second end
     end
-    if type(second) == "string" and second ~= "" and not (issecretvalue and issecretvalue(second)) then me.second = second end
     return me, acct
 end
 
