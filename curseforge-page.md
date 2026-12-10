@@ -33,7 +33,7 @@ Four rows are on by default. Turn the others on in settings.
 | Combat *(extra)* | Share of time in combat, number of fights, average fight |
 | PvP *(extra)* | Pick any of honorable kills, honor, killing blows, deaths, wins and losses, rank |
 
-Hover a line in an opened row for more: items show the game's own item tooltip, and mobs and other sources show what they gave you (kills, XP, XP per kill, gold, gold per kill).
+Hover a line in an opened row for more: items show the game's own item tooltip, and mobs and other sources show what they gave you (kills, XP, XP per kill, gold, gold per kill, value per kill).
 
 Hover any row for details, like XP per kill, kills to level, best drops and loot by quality.
 

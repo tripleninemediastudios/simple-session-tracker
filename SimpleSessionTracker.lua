@@ -978,17 +978,6 @@ do
         -- lands, so the gold is matched by its amount, not by whichever mail was touched last
         local amount = tonumber(money) or 0
         if takeMoney and amount > 0 then
-            -- a mail's gold is booked once: clicking its gold, then looting the same mail, is one payment.
-            -- Marked only when the gold is taken from a mail that still holds items: that mail stays in its
-            -- place, so the next call there is the same mail. A gold-only mail leaves the inbox, and an
-            -- identical mail sliding into its place must still count.
-            local gk = "gold|" .. i .. "|" .. tostring(Visible(sender) and sender or "?") .. "|" .. subject .. "|" .. amount
-                .. "|" .. tostring(math.floor(tonumber(daysLeft) or 0))
-            local t0 = GetTime()
-            if m.seen[gk] and t0 - m.seen[gk] < 5 then takeMoney = false
-            elseif noItems and (tonumber(itemCount) or 0) > 0 then m.seen[gk] = t0 end
-        end
-        if takeMoney and amount > 0 then
             local now = GetTime()
             for n = #m.pending, 1, -1 do if now - m.pending[n].t > 30 then table.remove(m.pending, n) end end
             m.pending[#m.pending + 1] = { v = amount, kind = m.kind, t = now }
