@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- New Bosses row for dungeon and raid runs (on by default; Settings > Extra rows). It shows bosses killed out of the total, like "4/20". Click it to see each boss: killed (green, with the run time at the kill) or still to go. Rare, summoned and event bosses show when you kill them but don't count. In dungeons with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme) only the wings you've killed a boss in count. When the last boss is down the run is marked cleared, and leaving the dungeon then ends and saves it right away instead of pausing. Saved runs keep their boss times. Boss lists come from the game's own encounter list.
+- New Bosses row for dungeon and raid runs (on by default; Settings > Extra rows). It shows bosses killed out of the total, like "4/20". Click it to see each boss: killed (green, with the run time at the kill) or still to go. Rare, summoned and event bosses show when you kill them but don't count. In dungeons with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme) only the wings you've killed a boss in count. When the last boss is down the run is cleared: it ends and is saved right away. Leftover trash in that copy starts no new run; a reset (yours or the leader's) or a boss in a wing you haven't done does. Saved runs keep their boss times. Boss lists come from the game's own encounter list.
 
 - Leaving a dungeon now switches the window back to your session while the run is paused (it stays in the list as "Now: ..."); walking back in shows the run again. On a corpse run it stays on the run.
 

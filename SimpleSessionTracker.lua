@@ -2056,8 +2056,8 @@ local function RowTip(r)
             TipLine(e.name .. "  |cff999999" .. Dur(e.t) .. "|r", spend.ZoneRates(e))
         end
     elseif k == "bosses" then
-        TipTitle("Bosses: " .. (s.name or "dungeon"), "Bosses killed in this run, with the run time at each kill. When the last boss is down the run is cleared, "
-            .. "and leaving the dungeon then ends and saves it. Rare, summoned and event bosses show when you kill them but don't count. "
+        TipTitle("Bosses: " .. (s.name or "dungeon"), "Bosses killed in this run, with the run time at each kill. When the last boss is down the run is cleared: "
+            .. "it ends and is saved right away (leftover trash starts no new run; a reset does). Rare, summoned and event bosses show when you kill them but don't count. "
             .. "In a dungeon with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme), only the wings you've killed a boss in count.")
         local killed, total, cleared = spend.BossCount(s)
         if killed and total > 0 then
@@ -3353,8 +3353,12 @@ local function CheckZone()
             end
             run.outsideSince = nil -- back in: from outside, a corpse run, or logged back in inside
             if db.view == "session" then db.view = "run" end -- show the run again while you're in it
+        elseif not run and db.cleared and db.cleared.id == id and time() - (db.cleared.at or 0) < RUN_GRACE then
+            -- back in a dungeon you've cleared: no new run for its leftover trash. A reset (the reset
+            -- message, or mobs from a new copy) or a boss kill starts one.
         else
             if run then FinishRun() end
+            db.cleared = nil
             db.run = NewSegment(name or "Dungeon")
             db.run.id = id
             db.run.pvp = pvpZone or nil
@@ -3366,8 +3370,6 @@ local function CheckZone()
     elseif run and not run.outsideSince then
         if run.pvp or (run.waiting and not UnitIsDeadOrGhost("player")) then
             FinishRun() -- a battleground is over once you leave; a run with no kill yet has nothing to keep
-        elseif run.cleared and not UnitIsDeadOrGhost("player") then
-            FinishRun() -- the last boss is down: leaving ends the run (saved to the history)
         else
             -- left the dungeon (walked out, hearthed, released after dying): the run pauses and carries
             -- on when you walk back in. It ends on an instance reset, a different dungeon, /sst end,
@@ -3475,9 +3477,15 @@ do
     end
     function spend.BossKill(event, id, name, success)
         if event == "ENCOUNTER_END" and success ~= 1 then return end -- a wipe
+        if type(id) ~= "number" or (issecretvalue and issecretvalue(id)) then return end
+        -- the second event for the boss that cleared it (both events fire for one kill): nothing to do
+        if db and not db.run and db.cleared and db.cleared.bosses and db.cleared.bosses[id] then return end
+        if db and not db.run and db.cleared and IsInInstance() then
+            db.cleared = nil -- a boss after the clear (another wing): a new run starts with it
+            CheckZone()
+        end
         local run = db and db.run
         if not run or run.pvp or run.outsideSince or not IsInInstance() then return end
-        if type(id) ~= "number" or (issecretvalue and issecretvalue(id)) then return end
         if run.bosses and run.bosses[id] then return end -- the second event for the same kill
         if run.waiting then spend.RunStart() end -- a boss down: the run clock runs from here
         run.bosses = run.bosses or {}
@@ -3490,7 +3498,12 @@ do
         local was = run.cleared
         run.cleared = cleared or nil -- a boss in another wing opens that wing: not cleared until its last boss is down too
         if cleared and not was then
-            print(TAG .. run.name .. " cleared in " .. Dur(run.elapsed or 0) .. ". Leaving the dungeon now ends and saves the run.")
+            -- the last boss is down: the run ends here and is saved. Leftover trash in this copy starts
+            -- no new run; a reset or another boss (a wing you haven't done) does.
+            print(TAG .. run.name .. " cleared in " .. Dur(run.elapsed or 0) .. ": run saved.")
+            db.cleared = { id = run.id, name = run.name, copy = run.copy, at = time(), bosses = run.bosses }
+            FinishRun()
+            return
         end
         if Render then Render() end
     end
@@ -3507,10 +3520,12 @@ do
     f:RegisterEvent("CHAT_MSG_SYSTEM")
     local pat = INSTANCE_RESET_SUCCESS and ("^" .. INSTANCE_RESET_SUCCESS:gsub("([%(%)%.%-%+%*%?%[%]%^%$])", "%%%1"):gsub("%%s", "(.+)") .. "$")
     f:SetScript("OnEvent", function(_, _, msg)
-        local run = db and db.run
-        if not (pat and run and run.outsideSince and not run.pvp) then return end
+        if not (pat and db) then return end
         if type(msg) ~= "string" or (issecretvalue and issecretvalue(msg)) then return end
         local ok, name = pcall(string.match, msg, pat)
+        if ok and name and db.cleared and name == db.cleared.name then db.cleared = nil end -- the cleared copy is gone
+        local run = db.run
+        if not (run and run.outsideSince and not run.pvp) then return end
         -- only the paused run's own dungeon: a reset can name other instances too
         if ok and name and name == run.name then
             print(TAG .. name .. " was reset.")
@@ -3524,12 +3539,21 @@ end
 -- makes a new copy. A mob from a different copy means the old run is over: save it, start a new one.
 function spend.RunCopyCheck(unit)
     local run = db and db.run
-    if not run or run.pvp or run.outsideSince or not IsInInstance() then return end
+    local c = db and not run and db.cleared
+    if not (run or c) or (run and (run.pvp or run.outsideSince)) or not IsInInstance() then return end
     local guid = UnitGUID(unit)
     if type(guid) ~= "string" or (issecretvalue and issecretvalue(guid)) then return end
     local kind, _, server, _, zone = strsplit("-", guid)
     if (kind ~= "Creature" and kind ~= "Vehicle") or not zone then return end
     local copy = tostring(server) .. ":" .. zone
+    if c then -- in a dungeon you've cleared: mobs from a new copy mean it was reset, so a new run starts
+        if not c.copy then c.copy = copy return end
+        if c.copy == copy then return end
+        db.cleared = nil
+        CheckZone()
+        if db.run then db.run.copy = copy end
+        return
+    end
     if not run.copy then run.copy = copy return end
     if run.copy == copy then return end
     print(TAG .. run.name .. " was reset: that run is over, a new one starts.")
@@ -4789,7 +4813,7 @@ local function BuildOptions()
         skills = "Skill points gained in professions and weapon skills.",
         rep = "Reputation gained per faction.",
         combat = "Share of time spent in combat, and number of fights.",
-        bosses = "Dungeon runs only: bosses killed and still to go, with the run time at each kill. Once the last boss is down the run is cleared, and leaving then ends and saves it.",
+        bosses = "Dungeon runs only: bosses killed and still to go, with the run time at each kill. Once the last boss is down the run is cleared, and it ends and is saved right away.",
     }
     local MAIN = { time = true, xp = true, value = true, net = true }
     local COL2, COL3 = 282, 550 -- three columns: rows (x = 14) | timer bars & window | tracking
