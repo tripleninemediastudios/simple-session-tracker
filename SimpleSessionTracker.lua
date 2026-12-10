@@ -738,7 +738,9 @@ do
         if not GetInboxHeaderInfo or not db then return end
         local _, _, _, subject, money, _, daysLeft = GetInboxHeaderInfo(i)
         if type(subject) ~= "string" then return end
-        local key = subject .. "|" .. tostring(money) .. "|" .. tostring(daysLeft)
+        -- the same mail seen twice (two hooks for one take) counts once; two identical mails (same item
+        -- expiring together) are told apart by their place in the inbox, which is only reused after it updates
+        local key = i .. "|" .. subject .. "|" .. tostring(money) .. "|" .. tostring(daysLeft)
         local now = GetTime()
         if ah.seen[key] and now - ah.seen[key] < 5 then return end
         ah.seen[key] = now
@@ -980,7 +982,7 @@ do
         end
         if ahMail then return end
         sender = Visible(sender) and sender or "Unknown"
-        local key = tostring(sender) .. "|" .. subject .. "|" .. tostring(math.floor(tonumber(daysLeft) or 0)) .. "|" .. tostring(attach) .. "|" .. tostring(noItems)
+        local key = i .. "|" .. tostring(sender) .. "|" .. subject .. "|" .. tostring(math.floor(tonumber(daysLeft) or 0)) .. "|" .. tostring(attach) .. "|" .. tostring(noItems)
         local now = GetTime()
         if m.seen[key] and now - m.seen[key] < 5 then return end
         for k, t in pairs(m.seen) do if now - t >= 5 then m.seen[k] = nil end end -- keep it small
@@ -6534,6 +6536,9 @@ ev:SetScript("OnEvent", function(_, event, ...)
         SetMoneyContext("taxi", event == "TAXIMAP_OPENED")
     elseif event == "MAIL_INBOX_UPDATE" then
         pcall(spend.MailSnap) -- which mail's gold just left the inbox
+        -- the inbox changed: a place in it may now hold a different mail, so the twice-seen checks start over
+        if spend.ah and spend.ah.seen then wipe(spend.ah.seen) end
+        if spend.mail and spend.mail.seen then wipe(spend.mail.seen) end
     elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
         pcall(spend.MailSnapReset)
         SetMoneyContext("mail", event == "MAIL_SHOW")
