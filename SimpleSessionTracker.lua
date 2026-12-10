@@ -822,24 +822,30 @@ function spend.Install()
             local alt = spend.IsAlt(to)
             spend.Tag(alt and "Gold mailed to your characters" or "Gold mailed", sent, function(take) pcall(spend.MailSent, to, take) end)
             spend.tags[#spend.tags].send = spend.sendN
+            spend.tags[#spend.tags].untilT = GetTime() + 15 -- a slow server still finds it
         end
         spend.Tag("Mail postage")
         spend.tags[#spend.tags].send = spend.sendN
+        spend.sendOpen = spend.sendN
     end)
     -- a send that failed (wrong name, full mailbox): its tags go, so the next send's gold isn't booked to it
     do
         local f = CreateFrame("Frame")
         pcall(f.RegisterEvent, f, "MAIL_FAILED")
-        local function Drop()
-            local oldest
-            for _, t in ipairs(spend.tags) do if t.send and (not oldest or t.send < oldest) then oldest = t.send end end
-            if not oldest then return end
+        pcall(f.RegisterEvent, f, "MAIL_SEND_SUCCESS")
+        local function Drop() -- MAIL_FAILED also fires for inbox errors: only a send still waiting for its answer
+            local open = spend.sendOpen
+            if not open then return end
+            spend.sendOpen = nil
             local keep = {}
-            for _, t in ipairs(spend.tags) do if t.send ~= oldest then keep[#keep + 1] = t end end
+            for _, t in ipairs(spend.tags) do if t.send ~= open then keep[#keep + 1] = t end end
             spend.tags = keep
         end
         -- a frame later: a failure the client spots itself can fire before the send's own tags are added
-        f:SetScript("OnEvent", function() if C_Timer and C_Timer.After then C_Timer.After(0, Drop) else Drop() end end)
+        f:SetScript("OnEvent", function(_, event)
+            if event == "MAIL_SEND_SUCCESS" then spend.sendOpen = nil return end
+            if C_Timer and C_Timer.After then C_Timer.After(0, Drop) else Drop() end
+        end)
     end
     local function COD(i)
         local cod = GetInboxHeaderInfo and select(6, GetInboxHeaderInfo(i)) or 0
@@ -923,7 +929,7 @@ do
         end
         if ahMail then return end
         sender = Visible(sender) and sender or "Unknown"
-        local key = tostring(sender) .. "|" .. subject .. "|" .. tostring(daysLeft) .. "|" .. tostring(attach) .. "|" .. tostring(noItems)
+        local key = tostring(sender) .. "|" .. subject .. "|" .. tostring(math.floor(tonumber(daysLeft) or 0)) .. "|" .. tostring(attach) .. "|" .. tostring(noItems)
         local now = GetTime()
         if m.seen[key] and now - m.seen[key] < 5 then return end
         for k, t in pairs(m.seen) do if now - t >= 5 then m.seen[k] = nil end end -- keep it small
@@ -2276,7 +2282,7 @@ local function SubList()
                 -- not counted: gold from your characters only; with none, just COD paid or gold sent (those count in Spent)
                 local players, alts = (s.inc and s.inc["Mail from players"] or 0), (s.inc and s.inc["Mail from your characters"] or 0)
                 local title = counted and ((players > 0 and alts > 0 and "Mail") or (alts > 0 and "Mail from your characters") or "Mail from players")
-                    or (v > 0 and "Mail from your characters  |cff999999(not counted)|r" or "Mail")
+                    or (v > 0 and "Mail  |cff999999(your characters' gold not counted)|r" or "Mail")
                 list[#list + 1] = counted
                     and { name = "     " .. (open.mail and "- " or "+ ") .. title, v = v, sv = v, signed = true, child = true, header = "mail" }
                     or { name = "     " .. (open.mail and "- " or "+ ") .. title, v = 0, vtext = "|cff999999" .. Money(v, true) .. "|r",
@@ -3400,13 +3406,23 @@ end
 local function CheckZone()
     if not (db.recordDungeons or db.recordPvP) then return end
     local inInstance, kind = IsInInstance()
+    if not (inInstance and (kind == "pvp" or kind == "arena")) then spend.bgSkip = nil end -- out of that battleground
     local run = db.run
     local pvpZone = kind == "pvp" or kind == "arena"
     if inInstance and ((db.recordDungeons and (kind == "party" or kind == "raid")) or (db.recordPvP and pvpZone)) then
         local name, _, _, _, _, _, _, id = GetInstanceInfo()
-        if pvpZone and run and not run.pvp and run.outsideSince then
+        if pvpZone and ((run and not run.pvp) or spend.bgSkip) then
+            -- a battleground during a dungeon run (queue popped inside, or joined while it's paused): the run
+            -- pauses and waits for you, and this battleground isn't recorded as a run (even if the run ends meanwhile)
+            spend.bgSkip = true
+            if run and not run.outsideSince then
+                run.outsideSince = time()
+                if db.view == "run" then db.view = "session"; run.viewBack = true end
+                print(TAG .. "battleground: " .. run.name .. " run paused. Walk back in to carry on.")
+            end
+            SetView(db.view)
             spend.loggedOutAt = nil
-            return -- a battleground while a dungeon run is paused: the dungeon run keeps waiting for you
+            return
         end
         if run and run.id == id then
             -- logged back in inside: if this turns out to be a new copy, the old run ended at logout
