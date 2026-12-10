@@ -10,7 +10,7 @@ local PAGE = 15               -- runs / sessions listed at a time (all are kept)
 local SUB_ROWS = 30           -- most lines under a clicked row (the "Lines under an opened row" setting; scroll for more)
 local SUB_MAX = 100           -- most lines kept in that list
 local SUB_H = 14
-local RUN_GRACE = 5400        -- seconds a dungeon run stays paused outside before it ends (your own reset ends it at once; a party leader's reset: /sst end)
+local RUN_GRACE = 5400        -- seconds a dungeon run stays paused outside before it ends (your own reset ends it at once; a party leader's reset: /sst endrun)
 local MAX_BARS = 8            -- bars in the sources window
 local OTHER_XP = "Exploring & other"
 local SRC_QUEST = "Quest rewards"
@@ -3558,7 +3558,7 @@ local function CheckZone()
             FinishRun() -- a battleground is over once you leave; a run with no kill yet has nothing to keep
         else
             -- left the dungeon (walked out, hearthed, released after dying): the run pauses and carries
-            -- on when you walk back in. It ends on an instance reset, a different dungeon, /sst end,
+            -- on when you walk back in. It ends on an instance reset, a different dungeon, /sst endrun,
             -- or after RUN_GRACE outside (your own reset is noticed sooner, from the reset message).
             -- Logging in outside: the pause counts from when you logged out.
             run.outsideSince = spend.loggedOutAt or time()
@@ -3566,7 +3566,7 @@ local function CheckZone()
             if db.view == "run" and not UnitIsDeadOrGhost("player") then db.view = "session"; run.viewBack = true; SetView(db.view) end
             if not UnitIsDeadOrGhost("player") then
                 print(TAG .. "left " .. run.name .. ": run paused. Walk back in to carry on; it ends after "
-                    .. math.floor(RUN_GRACE / 60) .. " min outside, on an instance reset, or with /sst end.")
+                    .. math.floor(RUN_GRACE / 60) .. " min outside, on an instance reset, or with /sst endrun.")
             end
         end
     end
@@ -6650,7 +6650,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         SetShown(true)
     elseif cmd == "options" or cmd == "config" or cmd == "settings" then
         ToggleOptions()
-    elseif cmd == "end" then
+    elseif cmd == "endrun" then
         if db.run then
             local pvp = db.run.pvp
             FinishRun()
@@ -6690,7 +6690,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "scale" and tonumber(arg) then
         db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
     else
-        print(TAG .. "/sst reset | defaults | week | pause | end | lock | hide | show | options | runs | sources | days | goal | report [say|party|raid|guild] | minimap | scale <0.5-2>")
+        print(TAG .. "/sst reset | defaults | week | pause | endrun | lock | hide | show | options | runs | sources | days | goal | report [say|party|raid|guild] | minimap | scale <0.5-2>")
     end
     Render()
 end
