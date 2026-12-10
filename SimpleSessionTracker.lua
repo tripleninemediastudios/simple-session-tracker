@@ -41,7 +41,7 @@ local DEFAULTS = {
     hideCopper = false, -- money shows gold and silver only (copper still shows when that is all there is)
     flightTimer = true,
     flightBar = false,
-    countPlayerMail = false, -- gold mailed between players is a transfer: not in Net gold unless turned on
+    countAltMail = false, -- gold mailed between your own characters is a transfer: not in Net gold unless turned on
     campTimer = true, -- sleeping bag bar
     fireTimer = true, -- campfire bar
     foodTimer = true,
@@ -816,7 +816,9 @@ function spend.Install()
         if sent > 0 then
             -- "Gold sent to" is written only when the gold really leaves your bags: a send that
             -- fails (wrong name, full mailbox) costs nothing and leaves no line behind
-            spend.Tag("Gold mailed", sent, function(take) pcall(spend.MailSent, to, take) end)
+            -- to one of your own characters: a transfer (not counted unless you turn it on)
+            local alt = spend.IsAlt(to)
+            spend.Tag(alt and "Gold mailed to your characters" or "Gold mailed", sent, function(take) pcall(spend.MailSent, to, take) end)
         end
         spend.Tag("Mail postage")
     end)
@@ -843,6 +845,23 @@ end
 -- sales: gold by sender, items with count and value (for reference, never added to loot),
 -- COD paid per item and gold sent per person. Shown by clicking it under Net gold > Gained.
 spend.mail = { seen = {}, kind = nil, kindAt = 0, pending = {} }
+-- one of your own characters (any that has logged in with SST, on this account): mail to and from
+-- them is a transfer. "Name" means your realm; "Name-Realm" another one (spaces and case ignored).
+function spend.IsAlt(who)
+    if type(who) ~= "string" or who == "" or (issecretvalue and issecretvalue(who)) then return false end
+    -- a name can come as "Dot", "Dot-Wrld" or "Dot Wrld" (this client gives characters a second name)
+    local function Norm(r) return (r or ""):gsub("[%s%-']", ""):lower() end
+    local name, second = who:match("^([^%-%s]+)[%-%s]+(.+)$")
+    name = (name or who):lower()
+    local acct = SimpleSessionTrackerAccountDB
+    for key, c in pairs(acct and acct.chars or {}) do
+        local n = (type(c) == "table" and c.name) or key:match("^[^%-]+")
+        -- the second name, once that character has logged in with this version; before that, the first name alone
+        local cs = type(c) == "table" and c.second
+        if type(n) == "string" and n:lower() == name and (not second or not cs or Norm(cs) == Norm(second)) then return true end
+    end
+    return false
+end
 do
     local m = spend.mail
     local function Visible(v) return v ~= nil and not (issecretvalue and issecretvalue(v)) end
@@ -864,7 +883,7 @@ do
         local _, _, sender, subject, money, _, daysLeft, itemCount = GetInboxHeaderInfo(i)
         if not Visible(subject) or not Visible(money) then return end
         local ahMail = IsAH(i, subject)
-        m.kind, m.kindAt = ahMail and "ah" or "player", GetTime() -- names the gold that lands next
+        m.kind, m.kindAt = ahMail and "ah" or (spend.IsAlt(sender) and "alt" or "player"), GetTime() -- names the gold that lands next
         -- remember each mail's gold and kind: with Open All the next mail is taken before this gold
         -- lands, so the gold is matched by its amount, not by whichever mail was touched last
         local amount = tonumber(money) or 0
@@ -919,10 +938,11 @@ do
         for n, p in ipairs(m.pending) do
             if p.v == delta and now - p.t <= 30 then
                 table.remove(m.pending, n)
-                return p.kind == "player" and "Mail from players" or "Auction sales"
+                return (p.kind == "player" and "Mail from players") or (p.kind == "alt" and "Mail from your characters") or "Auction sales"
             end
         end
         if m.kind == "player" and now - m.kindAt < 5 then return "Mail from players" end
+        if m.kind == "alt" and now - m.kindAt < 5 then return "Mail from your characters" end
         return "Auction sales"
     end
 end
@@ -1592,8 +1612,8 @@ local function OnMoneyChanged()
         local label = (ctx == "mail" and spend.MailIncomeLabel(rest)) or INC_LABEL[ctx] or "Looted coin & other"
         Each(function(t)
             if q > 0 then AddTo(t.inc, "Quest rewards", q) end
-            -- gold from other players is a transfer (often your own alts): not counted unless you turn it on
-            if rest > 0 and not (label == "Mail from players" and not db.countPlayerMail) then AddTo(t.inc, label, rest) end
+            -- gold from your own characters is a transfer: not counted unless you turn it on
+            if rest > 0 and not (label == "Mail from your characters" and not db.countAltMail) then AddTo(t.inc, label, rest) end
         end)
     else
         local cost, repair = -delta, 0
@@ -1621,8 +1641,8 @@ local function OnMoneyChanged()
         if rest > 0 then parts[#parts + 1] = { EXP_LABEL[ctx] or "Other", rest } end
         Each(function(t)
             for _, p in ipairs(parts) do
-                -- gold you mail to another player is a transfer: not counted unless you turn it on
-                if not (p[1] == "Gold mailed" and not db.countPlayerMail) then AddTo(t.exp, p[1], p[2]) end
+                -- gold you mail to your own characters is a transfer: not counted unless you turn it on
+                if not (p[1] == "Gold mailed to your characters" and not db.countAltMail) then AddTo(t.exp, p[1], p[2]) end
             end
         end)
     end
@@ -2204,19 +2224,23 @@ local function SubList()
                     or { name = "     " .. (open.mail and "- " or "+ ") .. title, v = 0, vtext = "|cff999999" .. Money(v, true) .. "|r",
                         child = true, header = "mail" }
                 if open.mail then
-                    local function Lines(title, tbl, sign, nTbl, items)
+                    local function Lines(title, tbl, sign, nTbl, items, people)
                         if not tbl or not next(tbl) then return end
                         list[#list + 1] = { name = "          |cff999999" .. title .. "|r", v = 0, vtext = "", child = true }
                         for _, x in ipairs(Top(tbl, SUB_MAX)) do
                             local n = nTbl and nTbl[x.name]
-                            list[#list + 1] = { name = "            " .. x.name .. (n and ("  |cff999999x" .. n .. "|r") or ""),
-                                v = x.v, sv = sign and sign * x.v or nil, signed = sign ~= nil, child = true, item = items and x.name or nil }
+                            -- your own characters: marked, and gray while their gold isn't counted
+                            local alt = people and spend.IsAlt(x.name)
+                            local tag = alt and (db.countAltMail and "  |cff999999alt|r" or "  |cff999999alt, not counted|r") or ""
+                            list[#list + 1] = { name = "            " .. x.name .. (n and ("  |cff999999x" .. n .. "|r") or "") .. tag,
+                                v = x.v, sv = sign and sign * x.v or nil, signed = sign ~= nil, child = true, item = items and x.name or nil,
+                                vtext = (alt and not db.countAltMail) and ("|cff999999" .. Money(x.v, true) .. "|r") or nil }
                         end
                     end
-                    Lines("Gold from", s.mailGold, 1)
+                    Lines("Gold from", s.mailGold, 1, nil, nil, true)
                     Lines("Items (value, not counted in loot)", s.mailItemV, nil, s.mailItemN, true)
                     Lines("COD paid", s.mailCOD, -1, nil, true)
-                    Lines("Gold sent to", s.mailSent, -1)
+                    Lines("Gold sent to", s.mailSent, -1, nil, nil, true)
                     local post = s.exp and s.exp["Mail postage"]
                     if post and post > 0 then
                         list[#list + 1] = { name = "          |cff999999Postage|r", v = post, sv = -post, signed = true, child = true }
@@ -2225,8 +2249,11 @@ local function SubList()
             end
             local mailShown = false
             for _, e in ipairs(Top(s.inc, SUB_MAX)) do
-                if e.name == "Mail from players" then
-                    MailBlock(e.v, true)
+                if e.name == "Mail from players" or e.name == "Mail from your characters" then
+                    -- one Mail block for both (your characters' gold is in it only while counted)
+                    if not mailShown then
+                        MailBlock((s.inc["Mail from players"] or 0) + (s.inc["Mail from your characters"] or 0), true)
+                    end
                     mailShown = true
                 else
                     list[#list + 1] = { name = "     " .. e.name, v = e.v, sv = e.v, signed = true, child = true }
@@ -2721,7 +2748,7 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countPlayerMail", "hideCopper" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "hideCopper" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -3415,6 +3442,14 @@ local function AccountChar()
     end
     me.name = UnitName("player")
     me.class = select(2, UnitClass("player"))
+    -- the second part of your name (this client's realm slot), so mail can tell your characters apart
+    -- from other players with the same first name
+    -- (UnitName gives "Gold"; GetUnitName(.., true) gives the full "Gold Wrld" on this client)
+    local full = GetUnitName and GetUnitName("player", true)
+    if type(full) == "string" and not (issecretvalue and issecretvalue(full)) and type(me.name) == "string" then
+        local second = full:sub(#me.name + 1):match("^[%s%-]+(.+)$")
+        if full:sub(1, #me.name) == me.name and second and second ~= "" then me.second = second end
+    end
     return me, acct
 end
 
@@ -4648,11 +4683,12 @@ local function BuildOptions()
     for _, def in ipairs(ROWS) do
         if MAIN[def.key] then RowBox(def.key, def.label, ROW_TIPS[def.key]) end
         if def.key == "net" then
-            Box("Count gold mailed between players", function() return db.countPlayerMail end, function(v)
-                db.countPlayerMail = v; Render()
-            end, "Off: gold you get from or mail to other players (often your own alts) is a transfer, so it isn't "
-                .. "counted in Net gold or your gold per hour. You still see it by clicking Mail from players. On: it counts. "
-                .. "Auction sales, COD and postage always count. Changes apply to new mail.", 18)
+            Box("Count gold mailed between my characters", function() return db.countAltMail end, function(v)
+                db.countAltMail = v; Render()
+            end, "Off: gold you mail to or get from your own characters is a transfer, so it isn't counted in Net gold or "
+                .. "your gold per hour (it shows in gray, marked alt, when you click Mail from players). On: it counts. "
+                .. "Gold to and from other players always counts, as do auction sales, COD and postage. "
+                .. "Your characters are the ones that have logged in with Simple Session Tracker. Changes apply to new mail.", 18)
         end
     end
     y = y - 6
