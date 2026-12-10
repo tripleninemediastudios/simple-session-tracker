@@ -3479,7 +3479,8 @@ do
         if event == "ENCOUNTER_END" and success ~= 1 then return end -- a wipe
         if type(id) ~= "number" or (issecretvalue and issecretvalue(id)) then return end
         -- the second event for the boss that cleared it (both events fire for one kill): nothing to do
-        if db and not db.run and db.cleared and db.cleared.bosses and db.cleared.bosses[id] then return end
+        -- (within seconds of the clear: later, the same boss again means a reset copy, which starts a new run)
+        if db and not db.run and db.cleared and db.cleared.bosses and db.cleared.bosses[id] and time() - (db.cleared.at or 0) < 15 then return end
         if db and not db.run and db.cleared and IsInInstance() then
             db.cleared = nil -- a boss after the clear (another wing): a new run starts with it
             CheckZone()
