@@ -818,6 +818,9 @@ function spend.Install()
     spend.sendN = 0
     spend.Hook("SendMail", function(to)
         spend.sendN = spend.sendN + 1 -- each send's tags carry its number: a failure drops only its own
+        spend.sendAt = GetTime()
+        -- "Bob " and "Bob" are the same character: trimmed once, so the alt check and "Gold sent to" agree
+        if type(to) == "string" and not (issecretvalue and issecretvalue(to)) then to = (to:gsub("^%s+", ""):gsub("%s+$", "")) end
         local sent = GetSendMailMoney and GetSendMailMoney() or 0
         if sent > 0 then
             -- "Gold sent to" is written only when the gold really leaves your bags: a send that
@@ -840,6 +843,9 @@ function spend.Install()
         local function Drop() -- MAIL_FAILED also fires for inbox errors: only a send still waiting for its answer
             local open = spend.sendOpen
             if not open then return end
+            -- an inbox action since the send: this failure may be the inbox's (full bags), so the send keeps
+            -- its tags (they run out in seconds anyway) and stays open for its own answer
+            if spend.inboxAct and spend.sendAt and spend.inboxAct >= spend.sendAt then return end
             spend.sendOpen = nil
             local keep = {}
             for _, t in ipairs(spend.tags) do if t.send ~= open then keep[#keep + 1] = t end end
@@ -858,6 +864,9 @@ function spend.Install()
             local ok, what = pcall(spend.MailCODName, i)
             spend.Tag("COD payments", cod, function(take) pcall(spend.MailCOD, ok and what or "COD item", take) end)
         end
+    end
+    for _, name in ipairs({ "TakeInboxItem", "AutoLootMailItem", "TakeInboxMoney", "ReturnInboxItem" }) do
+        spend.Hook(name, function() spend.inboxAct = GetTime() end) -- see Drop above
     end
     spend.Hook("TakeInboxItem", function(i, a) COD(i); ah.Mail(i); pcall(spend.MailIn, i, a, false) end)
     spend.Hook("AutoLootMailItem", function(i) COD(i); ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
@@ -975,6 +984,14 @@ do
         -- remember each mail's gold and kind: with Open All the next mail is taken before this gold
         -- lands, so the gold is matched by its amount, not by whichever mail was touched last
         local amount = tonumber(money) or 0
+        if takeMoney and amount > 0 then
+            -- a mail's gold is booked once: clicking its gold, then looting the same mail, is one payment.
+            -- m.seen starts over when a mail leaves the inbox, so the next identical mail still counts.
+            local gk = "gold|" .. i .. "|" .. tostring(Visible(sender) and sender or "?") .. "|" .. subject .. "|" .. amount
+                .. "|" .. tostring(math.floor(tonumber(daysLeft) or 0))
+            local t0 = GetTime()
+            if m.seen[gk] and t0 - m.seen[gk] < 5 then takeMoney = false else m.seen[gk] = t0 end
+        end
         if takeMoney and amount > 0 then
             local now = GetTime()
             for n = #m.pending, 1, -1 do if now - m.pending[n].t > 30 then table.remove(m.pending, n) end end
@@ -1801,6 +1818,7 @@ local function OnMoneyChanged()
                 local take = tag.amount and math.min(tag.amount, rest) or rest
                 parts[#parts + 1] = { tag.label, take }
                 if tag.onTake then tag.onTake(take) end
+                if tag.send and tag.send == spend.sendOpen then spend.sendOpen = nil end -- its gold left: the send went through
                 rest = rest - take
                 if tag.amount and tag.amount > take then tag.amount = tag.amount - take; keep[#keep + 1] = tag end
             elseif now <= tag.untilT then
@@ -1986,7 +2004,8 @@ function spend.SourceTip(seg, name)
     end
     if coin > 0 then TipLine("Gold looted", Money(coin, true)) end
     if loot > 0 then TipLine("Items (vendor value)", Money(loot, true)) end
-    if kills > 0 and coin + loot > 0 then TipLine("Gold per kill", Money(math.floor((coin + loot) / kills + 0.5), true)) end
+    if kills > 0 and coin > 0 then TipLine("Gold per kill", Money(math.floor(coin / kills + 0.5), true)) end
+    if kills > 0 and loot > 0 then TipLine("Value per kill  |cff999999(gold + items)|r", Money(math.floor((coin + loot) / kills + 0.5), true)) end
     if xp + coin + loot + kills == 0 then GameTooltip:AddLine("Nothing yet.", 0.6, 0.6, 0.6) end
 end
 
@@ -2394,7 +2413,7 @@ local function SubList()
                     or (v > 0 and "Mail  |cff999999(your characters' gold not counted)|r" or "Mail")
                 list[#list + 1] = counted
                     and { name = "     " .. (open.mail and "- " or "+ ") .. title, v = v, sv = v, signed = true, child = true, header = "mail" }
-                    or { name = "     " .. (open.mail and "- " or "+ ") .. title, v = 0, vtext = "|cff999999" .. Money(v, true) .. "|r",
+                    or { name = "     " .. (open.mail and "- " or "+ ") .. title, v = 0, vtext = v > 0 and ("|cff999999" .. Money(v, true) .. "|r") or "",
                         child = true, header = "mail" }
                 if open.mail then
                     local function Lines(title, tbl, sign, nTbl, items, people)
