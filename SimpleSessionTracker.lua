@@ -21,7 +21,7 @@ local SRC_OTHER = "Other"
 
 local DEFAULTS = {
     ahSource = "tsm", -- auction prices: "tsm" first (default) or "auctionator" first
-    rows = { time = true, xp = true, value = true, lootah = false, net = true,
+    rows = { time = true, bosses = true, xp = true, value = true, lootah = false, net = true,
         skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, quests = false, combat = false },
     goals = { gold = 0, xp = 0, xpAuto = true, xpPace = 1 }, -- XP goal on at the suggested pace (xpPace: the slider, 1 = 100%)
     lootOpen = { craftTime = false, coin = false, items = false, quest = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
@@ -1425,7 +1425,8 @@ end
 
 -- add one segment into another (numbers add up; drops, skills and item quality merge their own way)
 spend.LIFE_SKIP = { name = true, started = true, ended = true, day = true, paused = true, afkPaused = true, manual = true,
-                    tl = true, result = true, outsideSince = true, pvp = true, rank = true, waiting = true, copy = true }
+                    tl = true, result = true, outsideSince = true, pvp = true, rank = true, waiting = true, copy = true,
+                    bosses = true, bossNames = true, cleared = true }
 function spend.Merge(dst, src, top)
     if top then -- saved before auction values: their auction value is the vendor value
         if src.lootAH == nil and src.loot then src.lootAH = src.loot end
@@ -1899,6 +1900,13 @@ end
 -- rows that have no list to expand
 local NO_EXPAND = { quests = true, combat = true, pvp = true }
 
+-- a row is shown when it's on in settings; Bosses only while the window shows a dungeon run
+function spend.RowOn(k)
+    if not db.rows[k] then return false end
+    if k == "bosses" then return spend.BossRowShown(s) end
+    return true
+end
+
 -- Time row tooltip: a "Time to level 60" section (numbers from spend.ToMax)
 -- green when beating the goal, orange when under it (same colors as the main window's rate)
 function spend.GoalColor(value, goal)
@@ -1945,7 +1953,7 @@ local function RowTip(r)
                 .. (db.resetOnLogin and "Starts over when you log in or click R." or "It keeps going until you click R."))
         elseif db.view == "run" then
             TipTitle("Time: " .. s.name, (s.waiting and "|cffffd100Waiting for the first kill: the timer starts then.|r " or "")
-                .. "Time spent inside this dungeon run, from the first kill. Leaving pauses it (walk back in to carry on); it's saved to the run history after 90 min outside, on an instance reset, or with /sst end.")
+                .. "Time spent inside this dungeon run, from the first kill. Leaving pauses it (walk back in to carry on); it's saved to the run history after 90 min outside, on an instance reset, or with /sst end. Once the last boss is down (see the Bosses row), leaving ends and saves it right away.")
         elseif db.view == "life" or db.view == "acct" then
             TipTitle("Time: " .. SegmentName(db.view), "All your playing time since lifetime tracking started, while logged in. Pausing the session doesn't stop it.")
         elseif db.view:sub(1, 2) == "p:" then
@@ -2047,6 +2055,16 @@ local function RowTip(r)
             local e = list[i]
             TipLine(e.name .. "  |cff999999" .. Dur(e.t) .. "|r", spend.ZoneRates(e))
         end
+    elseif k == "bosses" then
+        TipTitle("Bosses: " .. (s.name or "dungeon"), "Bosses killed in this run, with the run time at each kill. When the last boss is down the run is cleared: "
+            .. "it ends and is saved right away (leftover trash starts no new run; a reset does). Rare, summoned and event bosses show when you kill them but don't count. "
+            .. "In a dungeon with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme), only the wings you've killed a boss in count.")
+        local killed, total, cleared = spend.BossCount(s)
+        if killed and total > 0 then
+            TipLine("Killed", killed .. " of " .. total .. (cleared and "  |cff66ff66cleared|r" or ""))
+        elseif not next(s.bosses or {}) then
+            GameTooltip:AddLine("No bosses killed yet.", 0.6, 0.6, 0.6)
+        end
     elseif k == "ah" then
         TipTitle("Auction house", "Your auction house trading. Sales and expired auctions count when you take them from the mailbox; sales are after the auction house cut.")
         local sold, bought, dep, nSold, nFail = spend.ah.Totals(s)
@@ -2068,8 +2086,10 @@ local function RowTip(r)
         end
     end
     if not NO_EXPAND[k] then
-        local open = k == "time" and "Click to see how the time was spent: combat, dead, flying, eating, in town." or "Click to see where it came from."
-        GameTooltip:AddLine(db.expanded == k and "Click to close the source list." or open, 0.6, 0.6, 0.6, true) -- wraps: never widens the tooltip
+        local open = k == "time" and "Click to see how the time was spent: combat, dead, flying, eating, in town."
+            or k == "bosses" and "Click to see each boss: killed (with the run time) or still to go."
+            or "Click to see where it came from."
+        GameTooltip:AddLine(db.expanded == k and (k == "bosses" and "Click to close the boss list." or "Click to close the source list.") or open, 0.6, 0.6, 0.6, true) -- wraps: never widens the tooltip
     end
     GameTooltip:Show()
 end
@@ -2079,6 +2099,7 @@ end
 ------------------------------------------------------------------------
 local ROWS = {
     { key = "time",   label = "Time",          color = { 0.30, 0.65, 1.00 } },
+    { key = "bosses", label = "Bosses",        color = { 0.85, 0.45, 0.95 } }, -- dungeon runs only
     { key = "xp",     label = "XP",            color = { 0.62, 0.45, 1.00 } },
     { key = "quests", label = "Quests",        color = { 0.95, 0.90, 0.40 } },
     { key = "value",  label = "Loot (vendor)", color = { 1.00, 0.82, 0.00 } },
@@ -2104,7 +2125,8 @@ local Layout
 
 local function SubList()
     local k = db.expanded
-    if db.collapsed or not k or not db.rows[k] or not s then return {} end
+    if db.collapsed or not k or not spend.RowOn(k) or not s then return {} end
+    if k == "bosses" then return spend.BossLines(s) end
     if k == "xp" then
         local list = Top(s.src.xp, SUB_MAX, OtherXP(s))
         for _, e in ipairs(list) do if not e.other then e.src = e.name end end -- hover: what that source gave you
@@ -2354,6 +2376,16 @@ Render = function()
                 combat = s.fights == 0 and "|cff888888none yet|r"
                     or (string.format("%d%%", CombatPct(s)) .. "  |cff999999(" .. s.fights .. " fights)|r"),
                 pvp = PvPText(s, IsLive()),
+                bosses = function()
+                    local killed, total, cleared = spend.BossCount(s)
+                    if not killed then -- a dungeon the boss list doesn't know: just the kills
+                        local n = 0
+                        for _ in pairs(s.bosses or {}) do n = n + 1 end
+                        return n > 0 and (n .. " killed") or "|cff888888none yet|r"
+                    end
+                    if total == 0 then return "|cff888888none yet|r" end
+                    return killed .. "/" .. total .. (cleared and "  |cff66ff66cleared|r" or "")
+                end,
                 rep = function()
                     local list = RepList(s)
                     if #list == 0 then return "|cff888888none yet|r" end
@@ -2372,7 +2404,7 @@ Render = function()
             local rested = not (issecretvalue and issecretvalue(rx)) and rx and rx > 0
             for _, r in ipairs(rows) do
                 -- only the rows you show are worked out (the busier ones are functions, run here when needed)
-                if db.rows[r.key] then
+                if spend.RowOn(r.key) then
                     local val = v[r.key]
                     if type(val) == "function" then val = val() end
                     r.value:SetText(val)
@@ -2381,11 +2413,12 @@ Render = function()
             end
 
             if (db.rows.time and spend.SubTimerNow() ~= nil or false) ~= (spend.flightLaid or false) then Layout(); return end
+            if spend.RowOn("bosses") ~= (spend.bossLaid or false) then Layout(); return end -- a dungeon run shown or not
             if (db.rows.time and #spend.MealLines() or 0) ~= spend.mealLaid then Layout(); return end
             spend.SubTimerRow()
             spend.MealRows()
             local list = SubList()
-            local want = db.expanded and db.rows[db.expanded] and math.max(1, math.min(#list, db.subRows or 10, SUB_ROWS)) or 0
+            local want = db.expanded and spend.RowOn(db.expanded) and math.max(1, math.min(#list, db.subRows or 10, SUB_ROWS)) or 0
             if want ~= laidOutSubs then Layout(); return end
             local money = db.expanded ~= "xp" and db.expanded ~= "skills" and db.expanded ~= "gather" and db.expanded ~= "rep"
             local whole = (db.expanded == "xp" and s.xp) or (db.expanded == "time" and s.elapsed) or (db.expanded == "skills" and SkillTotal(s))
@@ -2500,8 +2533,9 @@ end
 Layout = function()
     if not frame then return end
     local y = TITLE_H + 1
-    local subs = (db.expanded and db.rows[db.expanded]) and math.max(1, math.min(#SubList(), db.subRows or 10, SUB_ROWS)) or 0
+    local subs = (db.expanded and spend.RowOn(db.expanded)) and math.max(1, math.min(#SubList(), db.subRows or 10, SUB_ROWS)) or 0
     laidOutSubs = 0
+    spend.bossLaid = spend.RowOn("bosses")
     spend.flightLaid = false
     if spend.flightRow then spend.flightRow:Hide() end
     spend.mealLaid = 0
@@ -2513,7 +2547,7 @@ Layout = function()
         y = TITLE_H
     else
         for _, r in ipairs(rows) do
-            if db.rows[r.key] then
+            if spend.RowOn(r.key) then
                 r:ClearAllPoints()
                 r:SetPoint("TOPLEFT", 1, -y)
                 r:SetPoint("TOPRIGHT", -1, -y)
@@ -3319,8 +3353,12 @@ local function CheckZone()
             end
             run.outsideSince = nil -- back in: from outside, a corpse run, or logged back in inside
             if db.view == "session" then db.view = "run" end -- show the run again while you're in it
+        elseif not run and db.cleared and db.cleared.id == id and time() - (db.cleared.at or 0) < RUN_GRACE then
+            -- back in a dungeon you've cleared: no new run for its leftover trash. A reset (the reset
+            -- message, or mobs from a new copy) or a boss kill starts one.
         else
             if run then FinishRun() end
+            db.cleared = nil
             db.run = NewSegment(name or "Dungeon")
             db.run.id = id
             db.run.pvp = pvpZone or nil
@@ -3358,16 +3396,137 @@ function spend.RunViewAlive()
     if run and run.outsideSince and db.view == "run" and not IsInInstance() then SetView("session") end
 end
 
+-- Bosses: which ones a dungeon run has killed (with the run time) and which are left.
+-- The list of each dungeon's bosses is BossData.lua, from the game's own encounter list.
+-- A kill comes from the game's boss events (ENCOUNTER_END on a win, BOSS_KILL); both can fire for one kill.
+do
+    local BOSSES = SimpleSessionTrackerBosses or {}
+    local function Data(seg)
+        if type(seg) ~= "table" or seg.pvp or type(seg.id) ~= "number" then return nil end
+        return BOSSES[seg.id]
+    end
+    local function HasWings(data)
+        for _, b in ipairs(data) do if b.wing then return true end end
+        return false
+    end
+    -- wings with a counted kill
+    local function Touched(seg, data)
+        local t = {}
+        for _, b in ipairs(data) do
+            if not b.opt and seg.bosses and seg.bosses[b[1]] then t[b.wing or ""] = true end
+        end
+        return t
+    end
+    -- the row shows for a dungeon run (live or saved) the list knows, or one with a boss kill
+    function spend.BossRowShown(seg)
+        if type(seg) ~= "table" or seg.pvp or type(seg.id) ~= "number" then return false end
+        return Data(seg) ~= nil or next(seg.bosses or {}) ~= nil
+    end
+    -- killed, total (counted bosses in the wings you've been in), cleared; nil for a dungeon the list doesn't know
+    function spend.BossCount(seg)
+        local data = Data(seg)
+        if not data then return nil end
+        local wings, touched = HasWings(data), Touched(seg, data)
+        local killed, total, lasts, lastsDown = 0, 0, 0, 0
+        for _, b in ipairs(data) do
+            if not b.opt and (not wings or touched[b.wing or ""]) then
+                local down = seg.bosses and seg.bosses[b[1]]
+                total = total + 1
+                if down then killed = killed + 1 end
+                if b.last then
+                    lasts = lasts + 1
+                    if down then lastsDown = lastsDown + 1 end
+                end
+            end
+        end
+        return killed, total, lasts > 0 and lastsDown == lasts
+    end
+    -- the lines under the opened row: killed (green, run time) and still to go (grey)
+    function spend.BossLines(seg)
+        local list, known = {}, {}
+        local data = Data(seg)
+        local names = seg and seg.bossNames or {}
+        if data then
+            local wings, touched = HasWings(data), Touched(seg, data)
+            local all = wings and next(touched) == nil -- no wing started yet: list every wing
+            for _, b in ipairs(data) do
+                known[b[1]] = true
+                local at = seg.bosses and seg.bosses[b[1]]
+                if at or (not b.opt and (not wings or all or touched[b.wing or ""])) then
+                    local name = names[b[1]] or b[2]
+                    if b.wing then name = name .. "  |cff999999" .. b.wing .. "|r" end
+                    if b.opt then name = name .. "  |cff999999(optional)|r" end
+                    if at then
+                        list[#list + 1] = { name = "|cff66ff66" .. name .. "|r", v = 0, vtext = Dur(at) }
+                    else
+                        list[#list + 1] = { name = "|cff888888" .. name .. "|r", v = 0, vtext = "|cff888888to go|r" }
+                    end
+                end
+            end
+        end
+        -- kills the list doesn't have (a new dungeon or boss): by the game's name, in kill order
+        local extra = {}
+        for id, at in pairs(seg and seg.bosses or {}) do
+            if not known[id] then extra[#extra + 1] = { id = id, at = at } end
+        end
+        table.sort(extra, function(a, b) return a.at < b.at end)
+        for _, e in ipairs(extra) do
+            list[#list + 1] = { name = "|cff66ff66" .. (names[e.id] or ("Boss " .. e.id)) .. "|r", v = 0, vtext = Dur(e.at) }
+        end
+        return list
+    end
+    function spend.BossKill(event, id, name, success)
+        if event == "ENCOUNTER_END" and success ~= 1 then return end -- a wipe
+        if type(id) ~= "number" or (issecretvalue and issecretvalue(id)) then return end
+        -- the second event for the boss that cleared it (both events fire for one kill): nothing to do
+        -- (within seconds of the clear: later, the same boss again means a reset copy, which starts a new run)
+        if db and not db.run and db.cleared and db.cleared.bosses and db.cleared.bosses[id] and time() - (db.cleared.at or 0) < 15 then return end
+        if db and not db.run and db.cleared and IsInInstance() then
+            db.cleared = nil -- a boss after the clear (another wing): a new run starts with it
+            CheckZone()
+        end
+        local run = db and db.run
+        if not run or run.pvp or run.outsideSince or not IsInInstance() then return end
+        if run.bosses and run.bosses[id] then return end -- the second event for the same kill
+        if run.waiting then spend.RunStart() end -- a boss down: the run clock runs from here
+        run.bosses = run.bosses or {}
+        run.bosses[id] = math.floor(run.elapsed or 0)
+        if type(name) == "string" and name ~= "" and not (issecretvalue and issecretvalue(name)) then
+            run.bossNames = run.bossNames or {}
+            run.bossNames[id] = name
+        end
+        local _, _, cleared = spend.BossCount(run)
+        local was = run.cleared
+        run.cleared = cleared or nil -- a boss in another wing opens that wing: not cleared until its last boss is down too
+        if cleared and not was then
+            -- the last boss is down: the run ends here and is saved. Leftover trash in this copy starts
+            -- no new run; a reset or another boss (a wing you haven't done) does.
+            print(TAG .. run.name .. " cleared in " .. Dur(run.elapsed or 0) .. ": run saved.")
+            db.cleared = { id = run.id, name = run.name, copy = run.copy, at = time(), bosses = run.bosses }
+            FinishRun()
+            return
+        end
+        if Render then Render() end
+    end
+    local f = CreateFrame("Frame")
+    for _, e in ipairs({ "ENCOUNTER_END", "BOSS_KILL" }) do pcall(f.RegisterEvent, f, e) end
+    f:SetScript("OnEvent", function(_, event, id, name, _, _, success)
+        pcall(spend.BossKill, event, id, name, success)
+    end)
+end
+
 -- an instance reset ends the run: "Deadmines has been reset." (the game's own message, any language)
 do
     local f = CreateFrame("Frame")
     f:RegisterEvent("CHAT_MSG_SYSTEM")
     local pat = INSTANCE_RESET_SUCCESS and ("^" .. INSTANCE_RESET_SUCCESS:gsub("([%(%)%.%-%+%*%?%[%]%^%$])", "%%%1"):gsub("%%s", "(.+)") .. "$")
     f:SetScript("OnEvent", function(_, _, msg)
-        local run = db and db.run
-        if not (pat and run and run.outsideSince and not run.pvp) then return end
+        if not (pat and db) then return end
         if type(msg) ~= "string" or (issecretvalue and issecretvalue(msg)) then return end
         local ok, name = pcall(string.match, msg, pat)
+        if ok and name and db.cleared and name == db.cleared.name then db.cleared = nil end -- the cleared copy is gone
+        local run = db.run
+        if not (run and run.outsideSince and not run.pvp) then return end
         -- only the paused run's own dungeon: a reset can name other instances too
         if ok and name and name == run.name then
             print(TAG .. name .. " was reset.")
@@ -3381,12 +3540,21 @@ end
 -- makes a new copy. A mob from a different copy means the old run is over: save it, start a new one.
 function spend.RunCopyCheck(unit)
     local run = db and db.run
-    if not run or run.pvp or run.outsideSince or not IsInInstance() then return end
+    local c = db and not run and db.cleared
+    if not (run or c) or (run and (run.pvp or run.outsideSince)) or not IsInInstance() then return end
     local guid = UnitGUID(unit)
     if type(guid) ~= "string" or (issecretvalue and issecretvalue(guid)) then return end
     local kind, _, server, _, zone = strsplit("-", guid)
     if (kind ~= "Creature" and kind ~= "Vehicle") or not zone then return end
     local copy = tostring(server) .. ":" .. zone
+    if c then -- in a dungeon you've cleared: mobs from a new copy mean it was reset, so a new run starts
+        if not c.copy then c.copy = copy return end
+        if c.copy == copy then return end
+        db.cleared = nil
+        CheckZone()
+        if db.run then db.run.copy = copy end
+        return
+    end
     if not run.copy then run.copy = copy return end
     if run.copy == copy then return end
     print(TAG .. run.name .. " was reset: that run is over, a new one starts.")
@@ -4646,6 +4814,7 @@ local function BuildOptions()
         skills = "Skill points gained in professions and weapon skills.",
         rep = "Reputation gained per faction.",
         combat = "Share of time spent in combat, and number of fights.",
+        bosses = "Dungeon runs only: bosses killed and still to go, with the run time at each kill. Once the last boss is down the run is cleared, and it ends and is saved right away.",
     }
     local MAIN = { time = true, xp = true, value = true, net = true }
     local COL2, COL3 = 282, 550 -- three columns: rows (x = 14) | timer bars & window | tracking
