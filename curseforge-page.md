@@ -86,7 +86,7 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM or 
 | `/sst week` | Show last week's and this week's summary |
 | `/sst goal gold 10` / `/sst goal xp 60000` / `/sst goal xp auto` / `/sst goal xp 120%` / `/sst goal off` | Set per-hour goals (auto or 120% = an XP goal that rises as you level, at that pace) |
 | `/sst report` (`say`, `party`, `raid`, `guild`) | Post a one-line summary to chat |
-| `/sst goal reach 100` | Gold to reach on this character, with the time to get there (hover Net gold) |
+| `/sst goal reach 100` | Gold to reach on this character, with the time to get there (hover Net gold); `reach 0` turns it off |
 | `/sst export` | What the window shows, as text to copy |
 | `/sst minimap` | Show or hide the minimap button |
 | `/sst scale 1.2` | Resize (0.5 to 2) |

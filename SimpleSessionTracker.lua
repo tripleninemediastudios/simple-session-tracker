@@ -1739,7 +1739,7 @@ local function OnMoneyChanged()
     if issecretvalue and issecretvalue(lastMoney) then lastMoney = now; return end
     local delta = now - (lastMoney or now)
     lastMoney = now
-    if delta ~= 0 then pcall(spend.ReachCheck) end
+    if delta ~= 0 then local ok, err = pcall(spend.ReachCheck); if not ok then spend.Oops("gold goal", err) end end
     if delta == 0 or not db then return end
     local ctx = MoneyContext()
     if delta > 0 then
@@ -2254,7 +2254,7 @@ local function RowTip(r)
             if s.kills > 0 and s.killXP > 0 then TipLine("Kills to level", "~" .. Comma(math.ceil(need / (s.killXP / s.kills)))) end
             -- in a dungeon: how many more runs like your average one here
             local run = db.run
-            local st = run and not run.pvp and spend.DungeonStats(run.name)
+            local st = run and not run.pvp and not run.outsideSince and spend.DungeonStats(run.name)
             if st and st.xp > 0 then
                 -- need is what's left on your bar, so this run's XP so far is already taken off
                 TipLine("Runs to level  |cff999999(" .. run.name .. ")|r", "~" .. Comma(math.max(1, math.ceil(need / st.xp))))
@@ -3580,13 +3580,16 @@ FinishRun = function()
     local run = db.run
     if not run then return end
     db.run = nil
+    local leftAt = run.outsideSince
     run.ended = run.outsideSince or time() -- a paused run ended when you left, not when the pause ran out
     run.outsideSince, run.viewBack = nil, nil
     local saved = run.elapsed >= 30
     if saved then
         table.insert(db.history, 1, run)
         print(TAG .. "saved " .. (run.pvp and "battleground" or "dungeon run") .. ": " .. run.name .. (run.result and (" (" .. run.result .. ", ") or " (") .. Dur(run.elapsed) .. "). Click the window title to see it.")
-        if db.runSummary and not run.pvp and spend.seenReady then
+        -- only for a run that ends while you're inside or soon after you left: later (the 90-minute limit, the next
+        -- dungeon, a login) you may be in another group that wasn't in it
+        if db.runSummary and not run.pvp and spend.seenReady and (not leftAt or time() - leftAt < 600) then
             local ok, err = pcall(spend.PostRunSummary, run); if not ok then spend.Oops("run summary", err) end
         end
     end
@@ -6735,7 +6738,7 @@ function spend.ShowExport()
         local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         title:SetPoint("TOPLEFT", 10, -8); title:SetText("Copy as text")
         local hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        hint:SetPoint("LEFT", title, "RIGHT", 10, 0); hint:SetText("Ctrl+C to copy, Esc to close")
+        hint:SetPoint("LEFT", title, "RIGHT", 10, 0); hint:SetText("Ctrl+C to copy")
         local close = CreateFrame("Button", nil, f, "UIPanelCloseButton")
         close:SetPoint("TOPRIGHT", 2, 2)
         local sf = CreateFrame("ScrollFrame", nil, f, "UIPanelScrollFrameTemplate")
@@ -6746,6 +6749,7 @@ function spend.ShowExport()
         -- read only: typing puts the text back (and selects it again for copying)
         e:SetScript("OnTextChanged", function(self, user) if user then self:SetText(f.text or ""); self:HighlightText() end end)
         sf:SetScrollChild(e)
+        f:SetScript("OnMouseDown", function() e:SetFocus(); e:HighlightText() end) -- click anywhere: selected again, Esc closes
         f.edit = e
         spend.exportFrame = f
     end
@@ -6826,14 +6830,14 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         local k = amount and amount:match("^(%d+%.?%d*)k$") -- 60k = 60,000
         amount = k and math.floor(tonumber(k) * 1000) or tonumber(amount)
         if amount and (amount ~= amount or amount >= 1e9) then amount = nil end -- "nan", "inf" and silly sizes: not a number
-        if not (auto or amount or what == "off") or (auto and what ~= "xp") then what = nil end
-        if what == "reach" and amount and amount >= 1e7 then what = nil end -- over 10 million gold: a typo -- not a number: show the usage line, change nothing
+        if not (auto or amount or what == "off") or (auto and what ~= "xp") then what = nil end -- not a number: show the usage line, change nothing
+        if what == "reach" and amount and amount >= 1e7 then what = nil end -- over 10 million gold: a typo
         amount = amount and math.max(0, math.floor(amount)) or 0
         if what == "gold" then db.goals.gold = amount
         elseif what == "reach" then spend.SetReach(amount)
         elseif what == "xp" then db.goals.xpAuto = auto; if not auto then db.goals.xp = amount end
-        elseif what == "off" then db.goals.gold, db.goals.xp, db.goals.xpAuto = 0, 0, false; spend.SetReach(0)
-        else print(TAG .. "/sst goal gold 10  (10g per hour)  |  /sst goal xp 60000  |  /sst goal xp auto  (a goal that rises as you level, at your last pace)  |  /sst goal xp 120%  (its pace)  |  /sst goal reach 100  (gold to reach)  |  /sst goal off") end
+        elseif what == "off" then db.goals.gold, db.goals.xp, db.goals.xpAuto = 0, 0, false -- per-hour goals; gold to reach stays (reach 0 clears it)
+        else print(TAG .. "/sst goal gold 10  (10g per hour)  |  /sst goal xp 60000  |  /sst goal xp auto  (a goal that rises as you level, at your last pace)  |  /sst goal xp 120%  (its pace)  |  /sst goal reach 100  (gold to reach; 0 = off)  |  /sst goal off") end
         if spend.xpSlider and spend.xpSlider:IsVisible() then pcall(spend.xpSlider.Refresh) end -- settings open: show it now
         local xg = spend.XpGoal()
         print(TAG .. "goals: " .. (db.goals.gold > 0 and (db.goals.gold .. "g/hr") or "no gold goal") .. ", "
