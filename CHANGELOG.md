@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Net gold: "Mail & auction sales" is now two lines, Auction sales and Mail from players. Gold mailed between players (often your own alts) is a transfer, so it no longer counts in Net gold or gold per hour; turn on "Count gold mailed between players" under Net gold in settings to count it. Click Mail from players to see gold by sender, items received with their value (for reference, never counted as loot), COD paid per item, gold sent per person and postage. Auction sales, COD and postage always count.
+- Net gold: "Mail & auction sales" is now two lines, Auction sales and Mail from players. Gold mailed to or from your own characters (any that have logged in with Simple Session Tracker) is a transfer, so it no longer counts in Net gold or gold per hour; turn on "Count gold mailed between my characters" under Net gold in settings to count it. Gold to and from other players counts. Click Mail from players to see gold by sender (your characters marked alt), items received with their value (for reference, never counted as loot), COD paid per item, gold sent per person and postage. Auction sales, COD and postage always count.
 
 - New setting "Hide copper" (Settings > Window): money shows gold and silver only (12g 34s instead of 12g 34s 56c). Amounts under 1 silver still show their copper. Off by default.
 
