@@ -818,7 +818,6 @@ function spend.Install()
     spend.sendN = 0
     spend.Hook("SendMail", function(to)
         spend.sendN = spend.sendN + 1 -- each send's tags carry its number: a failure drops only its own
-        spend.sendAt = GetTime()
         -- "Bob " and "Bob" are the same character: trimmed once, so the alt check and "Gold sent to" agree
         if type(to) == "string" and not (issecretvalue and issecretvalue(to)) then to = (to:gsub("^%s+", ""):gsub("%s+$", "")) end
         local sent = GetSendMailMoney and GetSendMailMoney() or 0
@@ -843,9 +842,6 @@ function spend.Install()
         local function Drop() -- MAIL_FAILED also fires for inbox errors: only a send still waiting for its answer
             local open = spend.sendOpen
             if not open then return end
-            -- an inbox action since the send: this failure may be the inbox's (full bags), so the send keeps
-            -- its tags (they run out in seconds anyway) and stays open for its own answer
-            if spend.inboxAct and spend.sendAt and spend.inboxAct >= spend.sendAt then return end
             spend.sendOpen = nil
             local keep = {}
             for _, t in ipairs(spend.tags) do if t.send ~= open then keep[#keep + 1] = t end end
@@ -864,9 +860,6 @@ function spend.Install()
             local ok, what = pcall(spend.MailCODName, i)
             spend.Tag("COD payments", cod, function(take) pcall(spend.MailCOD, ok and what or "COD item", take) end)
         end
-    end
-    for _, name in ipairs({ "TakeInboxItem", "AutoLootMailItem", "TakeInboxMoney", "ReturnInboxItem" }) do
-        spend.Hook(name, function() spend.inboxAct = GetTime() end) -- see Drop above
     end
     spend.Hook("TakeInboxItem", function(i, a) COD(i); ah.Mail(i); pcall(spend.MailIn, i, a, false) end)
     spend.Hook("AutoLootMailItem", function(i) COD(i); ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
@@ -986,11 +979,14 @@ do
         local amount = tonumber(money) or 0
         if takeMoney and amount > 0 then
             -- a mail's gold is booked once: clicking its gold, then looting the same mail, is one payment.
-            -- m.seen starts over when a mail leaves the inbox, so the next identical mail still counts.
+            -- Marked only when the gold is taken from a mail that still holds items: that mail stays in its
+            -- place, so the next call there is the same mail. A gold-only mail leaves the inbox, and an
+            -- identical mail sliding into its place must still count.
             local gk = "gold|" .. i .. "|" .. tostring(Visible(sender) and sender or "?") .. "|" .. subject .. "|" .. amount
                 .. "|" .. tostring(math.floor(tonumber(daysLeft) or 0))
             local t0 = GetTime()
-            if m.seen[gk] and t0 - m.seen[gk] < 5 then takeMoney = false else m.seen[gk] = t0 end
+            if m.seen[gk] and t0 - m.seen[gk] < 5 then takeMoney = false
+            elseif noItems and (tonumber(itemCount) or 0) > 0 then m.seen[gk] = t0 end
         end
         if takeMoney and amount > 0 then
             local now = GetTime()
@@ -1818,7 +1814,6 @@ local function OnMoneyChanged()
                 local take = tag.amount and math.min(tag.amount, rest) or rest
                 parts[#parts + 1] = { tag.label, take }
                 if tag.onTake then tag.onTake(take) end
-                if tag.send and tag.send == spend.sendOpen then spend.sendOpen = nil end -- its gold left: the send went through
                 rest = rest - take
                 if tag.amount and tag.amount > take then tag.amount = tag.amount - take; keep[#keep + 1] = tag end
             elseif now <= tag.untilT then
