@@ -811,7 +811,9 @@ function spend.Install()
     end)
     spend.HookIn(C_AuctionHouse, "CancelAuction", function(id) ah.Cancelled(ah.IDName(id)) end)
     -- mail: postage, gold sent to someone, and paying for COD items
+    spend.sendN = 0
     spend.Hook("SendMail", function(to)
+        spend.sendN = spend.sendN + 1 -- each send's tags carry its number: a failure drops only its own
         local sent = GetSendMailMoney and GetSendMailMoney() or 0
         if sent > 0 then
             -- "Gold sent to" is written only when the gold really leaves your bags: a send that
@@ -819,18 +821,21 @@ function spend.Install()
             -- to one of your own characters: a transfer (not counted unless you turn it on)
             local alt = spend.IsAlt(to)
             spend.Tag(alt and "Gold mailed to your characters" or "Gold mailed", sent, function(take) pcall(spend.MailSent, to, take) end)
+            spend.tags[#spend.tags].send = spend.sendN
         end
         spend.Tag("Mail postage")
+        spend.tags[#spend.tags].send = spend.sendN
     end)
     -- a send that failed (wrong name, full mailbox): its tags go, so the next send's gold isn't booked to it
     do
         local f = CreateFrame("Frame")
         pcall(f.RegisterEvent, f, "MAIL_FAILED")
         f:SetScript("OnEvent", function()
+            local oldest
+            for _, t in ipairs(spend.tags) do if t.send and (not oldest or t.send < oldest) then oldest = t.send end end
+            if not oldest then return end
             local keep = {}
-            for _, t in ipairs(spend.tags) do
-                if t.label ~= "Gold mailed" and t.label ~= "Gold mailed to your characters" and t.label ~= "Mail postage" then keep[#keep + 1] = t end
-            end
+            for _, t in ipairs(spend.tags) do if t.send ~= oldest then keep[#keep + 1] = t end end
             spend.tags = keep
         end)
     end
@@ -953,6 +958,7 @@ do
     end
     function spend.MailSent(to, sent)
         to = (Visible(to) and type(to) == "string" and to ~= "") and to or "Someone"
+        to = to:gsub("^%s+", ""):gsub("%s+$", ""):gsub("^%l", string.upper) -- "dot" and "Dot" are one line
         Each(function(t) AddTo(Tbl(t, "mailSent"), to, sent) end)
     end
     -- gold taken from the mailbox: the mail whose gold matches this amount, else the last mail
@@ -2309,7 +2315,9 @@ local function SubList()
             end
             local function Has(t) return t and next(t) ~= nil end
             if not mailShown and (Has(s.mailGold) or Has(s.mailItemV) or Has(s.mailCOD) or Has(s.mailSent)) then
-                MailBlock(SumTbl(s.mailGold or {}), false)
+                local altGold = 0
+                for who, v in pairs(s.mailGold or {}) do if spend.IsAlt(who) then altGold = altGold + v end end
+                MailBlock(not db.countAltMail and altGold or 0, false)
             end
         end
         list[#list + 1] = { name = (open.spent and "- " or "+ ") .. "|cffff6666Spent|r", v = spent, sv = -spent, signed = true, header = "spent" }
@@ -3402,7 +3410,10 @@ local function CheckZone()
             if run.viewBack and db.view == "session" then db.view = "run"; SetView(db.view) end -- the window goes back to the run
             run.viewBack = nil
         else
-            if run then FinishRun() end
+            if run then
+                run.outsideSince = run.outsideSince or spend.loggedOutAt -- ended when you left or logged out
+                FinishRun()
+            end
             db.run = NewSegment(name or "Dungeon")
             db.run.id = id
             db.run.pvp = pvpZone or nil
@@ -3430,6 +3441,22 @@ local function CheckZone()
     end
     spend.loggedOutAt = nil
     SetView(db.view)
+end
+
+-- died inside, released and came back to life outside: the window shows your session while the run is paused
+do
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("PLAYER_ALIVE")
+    f:RegisterEvent("PLAYER_UNGHOST")
+    f:SetScript("OnEvent", function()
+        local ok, err = pcall(function()
+            local run = db and db.run
+            if run and run.outsideSince and db.view == "run" and not UnitIsDeadOrGhost("player") and not IsInInstance() then
+                db.view = "session"; run.viewBack = true; SetView(db.view)
+            end
+        end)
+        if not ok then spend.Oops("back to life", err) end
+    end)
 end
 
 -- an instance reset ends the run: "Deadmines has been reset." (the game's own message, any language)
@@ -3464,7 +3491,7 @@ function spend.RunCopyCheck(unit)
     local copy = tostring(server) .. ":" .. zone
     if not run.copy then run.copy = copy; run.resumedFrom = nil return end
     if run.copy == copy then run.resumedFrom = nil return end
-    print(TAG .. run.name .. " was reset: that run is over, a new one starts.")
+    print(TAG .. "a new copy of " .. run.name .. " (reset, or another wing): that run is saved, a new one starts.")
     run.outsideSince = run.resumedFrom -- the old run ended when you left, not now
     FinishRun()
     CheckZone()
@@ -6502,7 +6529,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "options" or cmd == "config" or cmd == "settings" then
         ToggleOptions()
     elseif cmd == "end" then
-        if db.run then FinishRun() else print(TAG .. "no dungeon run is open.") end
+        if db.run then FinishRun(); CheckZone() else print(TAG .. "no dungeon run is open.") end -- still inside: a new run waits for its first kill
     elseif cmd == "runs" or cmd == "history" then
         SetShown(true); ToggleMenu()
     elseif cmd == "sources" then
