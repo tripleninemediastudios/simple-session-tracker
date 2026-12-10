@@ -670,6 +670,8 @@ do
     ah.EXPIRED = P(AUCTION_EXPIRED_MAIL_SUBJECT, "Auction expired: %s")
     ah.OUTBID = P(AUCTION_OUTBID_MAIL_SUBJECT, "Outbid on %s")
     ah.WON = P(AUCTION_WON_MAIL_SUBJECT, "Auction won: %s")
+    ah.REMOVED = P(AUCTION_REMOVED_MAIL_SUBJECT, "Auction cancelled: %s") -- your cancelled auction, items back
+    ah.PENDING = P(AUCTION_INVOICE_MAIL_SUBJECT, "Sale Pending: %s")
     local function Name(n)
         if type(n) ~= "string" or n == "" then return "Unknown item" end
         return (n:gsub("%s*%(%d+%)$", ""))
@@ -905,7 +907,7 @@ do
         if GetInboxInvoiceInfo and GetInboxInvoiceInfo(i) then return true end
         if type(subject) ~= "string" then return false end
         local ah = spend.ah
-        for _, p in ipairs({ ah.SOLD, ah.EXPIRED, ah.OUTBID, ah.WON }) do
+        for _, p in ipairs({ ah.SOLD, ah.EXPIRED, ah.OUTBID, ah.WON, ah.REMOVED, ah.PENDING }) do
             if p and subject:match(p) then return true end
         end
         return false
@@ -946,6 +948,7 @@ do
         if not Visible(subject) or not Visible(money) then return end
         local ahMail = IsAH(i, subject)
         m.kind, m.kindAt = spend.MailKind(i, sender, subject), GetTime() -- names the gold that lands next
+        if not ((tonumber(money) or 0) > 0) then m.kind = nil end -- a mail with no gold can't name any
         -- remember each mail's gold and kind: with Open All the next mail is taken before this gold
         -- lands, so the gold is matched by its amount, not by whichever mail was touched last
         local amount = tonumber(money) or 0
@@ -1015,20 +1018,24 @@ do
                 return { { Label(p.kind), delta } }
             end
         end
-        local sum, upto = 0, 0
-        for n, p in ipairs(list) do
-            sum = sum + p.v
-            if sum == delta then upto = n break end
-            if sum > delta then break end
-        end
-        if upto > 0 then
-            local parts = {}
-            for _ = 1, upto do
-                local p = table.remove(list, 1)
-                Drop(other, p.v)
-                parts[#parts + 1] = { Label(p.kind), p.v }
+        -- several mails' gold in one change (Open All): the set of waiting mails that adds up to it
+        -- (any of them, not just the first few: one leftover can't block the rest; capped at 12 to stay cheap)
+        local n = math.min(#list, 12)
+        for mask = 1, 2 ^ n - 1 do
+            local sum, bit, pick = 0, mask, {}
+            for k = 1, n do
+                if bit % 2 == 1 then sum = sum + list[k].v; pick[#pick + 1] = k end
+                bit = math.floor(bit / 2)
             end
-            return parts
+            if sum == delta and #pick > 1 then
+                local parts = {}
+                for j = #pick, 1, -1 do
+                    local p = table.remove(list, pick[j])
+                    Drop(other, p.v)
+                    table.insert(parts, 1, { Label(p.kind), p.v })
+                end
+                return parts
+            end
         end
     end
     -- final: no more waiting for the inbox; the last mail touched (a player's within 5 seconds), else auction sales.
