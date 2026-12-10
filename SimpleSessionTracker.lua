@@ -303,7 +303,7 @@ local function PlainMoney(c)
     c = math.floor(math.max(0, c) + 0.5)
     local g, sv, cp = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
     if g > 0 then return g .. "g " .. sv .. "s" end
-    if sv > 0 then return sv .. "s " .. cp .. "c" end
+    if sv > 0 then return (db and db.hideCopper) and (sv .. "s") or (sv .. "s " .. cp .. "c") end
     return cp .. "c"
 end
 
@@ -812,13 +812,6 @@ function spend.Install()
     spend.HookIn(C_AuctionHouse, "CancelAuction", function(id) ah.Cancelled(ah.IDName(id)) end)
     -- mail: postage, gold sent to someone, and paying for COD items
     spend.Hook("SendMail", function(to)
-        -- a send that failed (wrong name) left its tags waiting: this send replaces them, so its gold
-        -- isn't booked to the failed name
-        local keep = {}
-        for _, t in ipairs(spend.tags) do
-            if t.label ~= "Gold mailed" and t.label ~= "Gold mailed to your characters" and t.label ~= "Mail postage" then keep[#keep + 1] = t end
-        end
-        spend.tags = keep
         local sent = GetSendMailMoney and GetSendMailMoney() or 0
         if sent > 0 then
             -- "Gold sent to" is written only when the gold really leaves your bags: a send that
@@ -829,6 +822,18 @@ function spend.Install()
         end
         spend.Tag("Mail postage")
     end)
+    -- a send that failed (wrong name, full mailbox): its tags go, so the next send's gold isn't booked to it
+    do
+        local f = CreateFrame("Frame")
+        pcall(f.RegisterEvent, f, "MAIL_FAILED")
+        f:SetScript("OnEvent", function()
+            local keep = {}
+            for _, t in ipairs(spend.tags) do
+                if t.label ~= "Gold mailed" and t.label ~= "Gold mailed to your characters" and t.label ~= "Mail postage" then keep[#keep + 1] = t end
+            end
+            spend.tags = keep
+        end)
+    end
     local function COD(i)
         local cod = GetInboxHeaderInfo and select(6, GetInboxHeaderInfo(i)) or 0
         if (cod or 0) > 0 then
@@ -866,7 +871,9 @@ function spend.IsAlt(who)
         local n = (type(c) == "table" and c.name) or key:match("^[^%-]+")
         -- the second name, once that character has logged in with this version; before that, the first name alone
         local cs = type(c) == "table" and c.second
-        if not cs then -- no second name saved (normal clients): the realm in the key, yours when the name has none
+        -- no second name saved: on normal clients the key holds the realm ("Name-Realm"; yours when the name has
+        -- none). A name with a space ("Dot Wrld", this client) has a second name, not a realm: first name alone.
+        if not cs and not who:find("%s") then
             local kr = key:match("^[^%-]+%-(.+)$")
             if kr and kr ~= "" and kr ~= "?" then
                 if Norm(kr) ~= Norm(second or GetRealmName()) then n = nil end
@@ -897,7 +904,8 @@ do
         local _, _, sender, subject, money, _, daysLeft, itemCount = GetInboxHeaderInfo(i)
         if not Visible(subject) or not Visible(money) then return end
         local ahMail = IsAH(i, subject)
-        m.kind, m.kindAt = ahMail and "ah" or (spend.IsAlt(sender) and "alt" or "player"), GetTime() -- names the gold that lands next
+        local refund = ahMail and spend.ah.OUTBID and subject:match(spend.ah.OUTBID)
+        m.kind, m.kindAt = (refund and "refund") or (ahMail and "ah") or (spend.IsAlt(sender) and "alt" or "player"), GetTime() -- names the gold that lands next
         -- remember each mail's gold and kind: with Open All the next mail is taken before this gold
         -- lands, so the gold is matched by its amount, not by whichever mail was touched last
         local amount = tonumber(money) or 0
@@ -950,7 +958,8 @@ do
     -- gold taken from the mailbox: the mail whose gold matches this amount, else the last mail
     -- touched (a player's within 5 seconds), else auction sales
     local function Label(kind)
-        return (kind == "player" and "Mail from players") or (kind == "alt" and "Mail from your characters") or "Auction sales"
+        return (kind == "player" and "Mail from players") or (kind == "alt" and "Mail from your characters")
+            or (kind == "refund" and "Outbid refunds") or "Auction sales" -- a refund evens out the bid's cost
     end
     -- the parts of one money change from the mailbox, as { label, amount } pairs: the mail whose gold
     -- matches it; or several mails whose gold adds up to it (Open All can land two at once); else the
@@ -3362,7 +3371,7 @@ FinishRun = function()
     if not run then return end
     db.run = nil
     run.ended = run.outsideSince or time() -- a paused run ended when you left, not when the pause ran out
-    run.outsideSince = nil
+    run.outsideSince, run.resumedFrom, run.viewBack = nil, nil, nil
     local saved = run.elapsed >= 30
     if saved then
         table.insert(db.history, 1, run)
@@ -3387,7 +3396,11 @@ local function CheckZone()
             if run.outsideSince and not UnitIsDeadOrGhost("player") then
                 print(TAG .. "back in " .. run.name .. ": run resumed.")
             end
+            -- kept until the first mob shows this is the same copy: if it was reset meanwhile, the old run ended when you left
+            if run.outsideSince then run.resumedFrom = run.outsideSince end
             run.outsideSince = nil -- back in: from outside, a corpse run, or logged back in inside
+            if run.viewBack and db.view == "session" then db.view = "run"; SetView(db.view) end -- the window goes back to the run
+            run.viewBack = nil
         else
             if run then FinishRun() end
             db.run = NewSegment(name or "Dungeon")
@@ -3407,6 +3420,8 @@ local function CheckZone()
             -- or after RUN_GRACE outside (a reset is noticed sooner: the reset message, or mobs from a new copy).
             -- Logging in outside: the pause counts from when you logged out.
             run.outsideSince = spend.loggedOutAt or time()
+            -- the window shows your session while the run is paused (and goes back to the run when you return)
+            if db.view == "run" and not UnitIsDeadOrGhost("player") then db.view = "session"; run.viewBack = true; SetView(db.view) end
             if not UnitIsDeadOrGhost("player") then
                 print(TAG .. "left " .. run.name .. ": run paused. Walk back in to carry on; it ends after "
                     .. math.floor(RUN_GRACE / 60) .. " min outside, on an instance reset, or with /sst end.")
@@ -3430,7 +3445,8 @@ do
         -- only the paused run's own dungeon: a reset can name other instances too
         if ok and name and name == run.name then
             print(TAG .. name .. " was reset.")
-            FinishRun()
+            local done, err = pcall(FinishRun)
+            if not done then spend.Oops("dungeon reset", err) end
         end
     end)
 end
@@ -3446,9 +3462,10 @@ function spend.RunCopyCheck(unit)
     local kind, _, server, _, zone = strsplit("-", guid)
     if (kind ~= "Creature" and kind ~= "Vehicle") or not zone then return end
     local copy = tostring(server) .. ":" .. zone
-    if not run.copy then run.copy = copy return end
-    if run.copy == copy then return end
+    if not run.copy then run.copy = copy; run.resumedFrom = nil return end
+    if run.copy == copy then run.resumedFrom = nil return end
     print(TAG .. run.name .. " was reset: that run is over, a new one starts.")
+    run.outsideSince = run.resumedFrom -- the old run ended when you left, not now
     FinishRun()
     CheckZone()
     if db.run then db.run.copy = copy end
@@ -5595,6 +5612,7 @@ function spend.CraftNow(anyView) -- anyView: the separate bar, which shows whate
         q.last = GetTime()
         q.len = en - st
         if not q.first or q.done == 0 then q.first, q.doneAtFirst = st, q.done end -- the first craft seen (the bar can open mid-batch)
+        if st ~= q.st then q.doneAtSt = q.done end -- crafts finished before this one began
         q.st, q.en = st, en
     elseif GetTime() - q.last > 2 then -- nothing cast for 2 seconds: the batch stopped (or never started: no mats)
         spend.craftQ = nil
@@ -5606,7 +5624,7 @@ function spend.CraftText()
     local q = spend.craftQ
     local now, casting = GetTime(), q.st and q.en and q.en > GetTime() and q.st <= GetTime()
     -- each craft takes its cast time plus the short gap before the next one starts: measured once one is done
-    local seen = q.done - (q.doneAtFirst or 0) -- crafts finished since the first one this bar saw start
+    local seen = (q.doneAtSt or q.done) - (q.doneAtFirst or 0) -- crafts between the first one seen and the current one
     local per = q.len and ((seen > 0 and q.st and q.first and q.st > q.first and (q.st - q.first) / seen) or (q.len + 0.3))
     local frac = casting and q.len and q.len > 0 and math.min(1, (now - q.st) / q.len) or 0
     local left = per and math.max(0, (q.total - q.done - (casting and 1 or 0)) * per + (casting and (q.en - now) or 0))
