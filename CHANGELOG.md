@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fix: standing up in a sleeping bag without moving off it no longer keeps the sleeping bag timer counting. The bar shows "Stood up" and starts over when you lie back down (stacks only build lying down).
+
 ## 1.5.14
 
 - New Crafting timer bar (under the Time row, like the sleeping bag bar): while you craft it shows what you're making, how many are done of how many you asked for (12/30 with Create All) and the time left for the whole batch. Moving, an interrupt or running out of mats ends it. Turn it off under Timer bars in settings; it can also be its own movable bar.
