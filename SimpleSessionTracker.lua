@@ -495,7 +495,7 @@ local function Activity()
     local b = aura.Get()
     if b.food then return "food" end
     if IsMounted and Yes(IsMounted()) then return "mount" end
-    if b.resting then return "sleep" end
+    if b.resting and not aura.standing then return "sleep" end -- stood up on the bag: not sleeping (set by the sleeping bag timer)
     if b.fire then return "camp" end
     if IsResting and Yes(IsResting()) then return "town" end
     return "other"
@@ -5573,7 +5573,7 @@ spend.aura = aura -- the event handler reaches it through spend: it is at Lua's 
 function spend.CampTick()
     -- the buff list is only re-read when it changes (see aura.Get); this just runs the clock
     if not (pcall(spend.CampCheck) and pcall(spend.FireCheck)) then
-        spend.camp.cur, spend.camp.fire = nil, nil
+        spend.camp.cur, spend.camp.fire, aura.standing = nil, nil, nil
         if spend.campBar then spend.campBar:Hide() end
     end
     local ok, err = pcall(spend.MealCheck)
@@ -5606,16 +5606,42 @@ function spend.CampCur()
     -- each bar has its own setting: sleeping bag (campTimer) and campfire (fireTimer)
     return (db.campTimer and spend.camp.cur) or (db.fireTimer and spend.camp.fire) or nil
 end
+-- Standing up on the bag: the game can keep "Resting" while you stand on it without moving off, but the
+-- stacks only build lying down. A stand-up (jump, the sit/stand key, /stand) holds the bar at "stood up";
+-- lying back down (the sit/stand key, /sit, /sleep, or the Resting buff renewed) starts a fresh timer.
+function spend.CampStand(up)
+    local cur = spend.camp.cur
+    if not cur or cur.done then return end
+    if up then
+        cur.standing = cur.standing or GetTime()
+        aura.standing = true
+    elseif cur.standing then
+        spend.camp.cur, aura.standing = nil, nil -- lay back down: CampCheck starts a fresh timer on its next tick
+    end
+end
+spend.Hook("JumpOrAscendStart", function() pcall(spend.CampStand, true) end)
+spend.Hook("SitStandOrDescendStart", function() -- toggles: stands you up, or sits / lies you back down
+    local cur = spend.camp.cur
+    pcall(spend.CampStand, not (cur and cur.standing))
+end)
+spend.Hook("DoEmote", function(token)
+    if type(token) ~= "string" then return end
+    token = token:upper()
+    if token == "STAND" then pcall(spend.CampStand, true)
+    elseif token == "SIT" or token == "SLEEP" or token == "KNEEL" then pcall(spend.CampStand, false) end
+end)
 function spend.CampCheck()
     local c = spend.camp
     local b = aura.Get()
     local on, dur, expires = b.resting, b.restDur, b.restExp
     local stacks, wrExp = b.wrStacks, b.wrExp
+    -- stood up, then the game put Resting on again (clicked the bag to lie back down): start over
+    if on and c.cur and c.cur.standing and expires and c.cur.restExp and expires ~= c.cur.restExp then c.cur = nil end
     if on and not c.cur then
         local now = GetTime()
         -- a refresh only works if Well-Rested is still on when the minute is up; about to run out = a full sleep
         local refresh = stacks ~= nil and not (wrExp and wrExp > 0 and wrExp - now < 65)
-        c.cur = { start = now, len = refresh and 60 or 180, refresh = refresh, wrExp = wrExp, stacks = stacks or 0 }
+        c.cur = { start = now, len = refresh and 60 or 180, refresh = refresh, wrExp = wrExp, stacks = stacks or 0, restExp = expires }
         -- if the game puts a short timer on the sleep itself, trust that instead
         if dur and dur > 0 and dur <= 600 and expires and expires > now then
             c.cur.len = dur; c.cur.start = expires - dur
@@ -5636,11 +5662,12 @@ function spend.CampCheck()
         -- done when the time is up, or as soon as the game shows 3 fresh stacks
         -- (the Well-Rested you lay down with doesn't count: only new stacks, or the same buff renewed)
         local fresh = stacks and stacks >= 3 and (not cur.wrExp or (wrExp and wrExp > cur.wrExp + 5))
-        if t >= cur.len or fresh then
+        if (t >= cur.len and not cur.standing) or fresh then -- standing up, the time doesn't count
             cur.done = true
             cur.len = math.max(1, math.min(cur.len, t))
         end
     end
+    aura.standing = (c.cur and c.cur.standing and not c.cur.done) and true or nil -- the Time row's sleep check reads it
 end
 
 function spend.CampNow()
@@ -5657,6 +5684,9 @@ function spend.CampText()
         return "|cffffb060By the campfire|r  |cff999999sitting|r", string.format("|cffffc080%d:%02d|r", math.floor(left / 60), math.floor(left % 60)), math.min(1, t / cur.len)
     end
     if cur.done then return "|cff66ff66Well-Rested x3|r  |cff999999you can get up|r", "|cff66ff66done|r", 1 end
+    if cur.standing then -- stood up on the bag: the timer starts over when you lie back down
+        return "|cffa0e0a0Stood up|r  |cff999999lie down to restart|r", string.format("|cff999999%d:%02d|r", math.floor(cur.len / 60), math.floor(cur.len % 60)), 0
+    end
     local left = math.max(0, cur.len - t)
     local label = cur.refresh and "|cffa0e0a0Sleeping|r  |cff999999refreshing|r"
         or ("|cffa0e0a0Sleeping|r  |cff999999" .. (cur.stacks or 0) .. "/3 stacks|r")
@@ -5671,6 +5701,7 @@ function spend.CampTip()
         return
     end
     TipTitle("Sleeping bag", cur.done and "Your Well-Rested stacks are full (3% more XP for 2 hours). You can get up."
+        or cur.standing and "You stood up, so the stacks stopped building. Lie back down and the timer starts over."
         or cur.refresh and "You already had Well-Rested, so 1 minute in the bag refreshes all 3 stacks. Getting up early just stops the timer."
         or "Each minute in the bag adds a stack of Well-Rested (1% more XP each, 3 max, lasts 2 hours). Getting up early just stops the timer.")
 end
