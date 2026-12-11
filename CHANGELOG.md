@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fix: the sleeping bag timer counts the Well-Rested stacks you already have. With 1 stack it now shows 2 minutes (a minute per stack still needed) instead of a 1-minute "refresh", and the bar shows your real stacks (1/3, 2/3). Only with all 3 stacks is it a 1-minute refresh.
+
 ## 1.5.14
 
 - New Crafting timer bar (under the Time row, like the sleeping bag bar): while you craft it shows what you're making, how many are done of how many you asked for (12/30 with Create All) and the time left for the whole batch. Moving, an interrupt or running out of mats ends it. Turn it off under Timer bars in settings; it can also be its own movable bar.
