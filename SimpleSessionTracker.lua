@@ -5613,9 +5613,12 @@ function spend.CampCheck()
     local stacks, wrExp = b.wrStacks, b.wrExp
     if on and not c.cur then
         local now = GetTime()
-        -- a refresh only works if Well-Rested is still on when the minute is up; about to run out = a full sleep
-        local refresh = stacks ~= nil and not (wrExp and wrExp > 0 and wrExp - now < 65)
-        c.cur = { start = now, len = refresh and 60 or 180, refresh = refresh, wrExp = wrExp, stacks = stacks or 0 }
+        -- each minute lying down adds a stack, so the time is the stacks still needed: 1 stack = 2 minutes.
+        -- Already at 3, one minute renews them. Well-Rested about to run out counts as none (it'll be gone).
+        local have = (stacks and not (wrExp and wrExp > 0 and wrExp - now < 65)) and math.min(3, stacks) or 0
+        local refresh = have >= 3
+        c.cur = { start = now, len = refresh and 60 or (3 - have) * 60, refresh = refresh, wrExp = wrExp,
+            stacks = have, startStacks = have, expiring = (stacks and have == 0) or nil }
         -- if the game puts a short timer on the sleep itself, trust that instead
         if dur and dur > 0 and dur <= 600 and expires and expires > now then
             c.cur.len = dur; c.cur.start = expires - dur
@@ -5627,15 +5630,20 @@ function spend.CampCheck()
     elseif c.cur and c.cur.wrExp and not stacks then
         -- the Well-Rested you lay down with ran out: the stacks start over from now, so 3 minutes from now
         local cur = c.cur
-        cur.refresh, cur.done, cur.stacks, cur.wrExp = false, nil, 0, nil
+        cur.refresh, cur.done, cur.stacks, cur.startStacks, cur.wrExp, cur.expiring = false, nil, 0, 0, nil, nil
         cur.start, cur.len = GetTime(), 180
     elseif c.cur and not c.cur.done then
         local cur = c.cur
-        cur.stacks = cur.wrExp and 0 or stacks or 0 -- the buff you lay down with isn't new stacks yet
         local t = GetTime() - cur.start
-        -- done when the time is up, or as soon as the game shows 3 fresh stacks
-        -- (the Well-Rested you lay down with doesn't count: only new stacks, or the same buff renewed)
-        local fresh = stacks and stacks >= 3 and (not cur.wrExp or (wrExp and wrExp > cur.wrExp + 5))
+        local n = math.min(3, stacks or 0)
+        -- stacks about to run out when you lay down don't count, unless the game renewed them
+        if cur.expiring and not (wrExp and cur.wrExp and wrExp > cur.wrExp + 5) then n = 0 end
+        -- a new stack landed: line the timer up with the game, a minute for each stack still to go
+        if n > (cur.stacks or 0) and n < 3 then cur.len = t + (3 - n) * 60 end
+        cur.stacks = math.max(cur.stacks or 0, n)
+        -- done when the time is up, or as soon as the game shows 3 stacks: reached from fewer, or
+        -- (lying down with 3 already) the same buff renewed
+        local fresh = n >= 3 and ((cur.startStacks or 0) < 3 or (wrExp and cur.wrExp and wrExp > cur.wrExp + 5))
         if t >= cur.len or fresh then
             cur.done = true
             cur.len = math.max(1, math.min(cur.len, t))
