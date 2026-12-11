@@ -10,7 +10,7 @@ local PAGE = 15               -- runs / sessions listed at a time (all are kept)
 local SUB_ROWS = 30           -- most lines under a clicked row (the "Lines under an opened row" setting; scroll for more)
 local SUB_MAX = 100           -- most lines kept in that list
 local SUB_H = 14
-local RUN_GRACE = 600         -- seconds a run stays open after leaving it dead (corpse run)
+local RUN_GRACE = 5400        -- seconds a dungeon run stays paused outside before it ends (your own reset ends it at once; a party leader's reset: /sst endrun)
 local MAX_BARS = 8            -- bars in the sources window
 local OTHER_XP = "Exploring & other"
 local SRC_QUEST = "Quest rewards"
@@ -38,11 +38,14 @@ local DEFAULTS = {
     view = "session",
     afkPause = true,
     showETA = true,
+    hideCopper = false, -- money shows gold and silver only (copper still shows when that is all there is)
     flightTimer = true,
     flightBar = false,
+    countAltMail = false, -- gold mailed between your own characters is a transfer: not in Net gold unless turned on
     campTimer = true, -- sleeping bag bar
     fireTimer = true, -- campfire bar
     foodTimer = true,
+    craftTimer = true, -- crafting bar: made so far of how many, and the time left
     afkTimer = true, -- AFK bar under the Time row
     collapsed = false,
     sources = { show = false, mode = "xp" },
@@ -82,7 +85,9 @@ local function Money(c, short)
     local t = {}
     if g > 0 then t[#t + 1] = "|cffffd700" .. Comma(g) .. "g|r" end
     if g > 0 or sv > 0 then t[#t + 1] = "|cffc7c7cf" .. sv .. "s|r" end
-    if not (short and g > 0) then t[#t + 1] = "|cffeda55f" .. cp .. "c|r" end
+    -- copper: left out in short form once there is gold, or everywhere with "Hide copper" on (unless it is all there is)
+    local noCopper = (short and g > 0) or (db and db.hideCopper and (g > 0 or sv > 0))
+    if not noCopper then t[#t + 1] = "|cffeda55f" .. cp .. "c|r" end
     return table.concat(t, " ")
 end
 
@@ -298,7 +303,7 @@ local function PlainMoney(c)
     c = math.floor(math.max(0, c) + 0.5)
     local g, sv, cp = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
     if g > 0 then return g .. "g " .. sv .. "s" end
-    if sv > 0 then return sv .. "s " .. cp .. "c" end
+    if sv > 0 then return (db and db.hideCopper) and (sv .. "s") or (sv .. "s " .. cp .. "c") end
     return cp .. "c"
 end
 
@@ -665,6 +670,8 @@ do
     ah.EXPIRED = P(AUCTION_EXPIRED_MAIL_SUBJECT, "Auction expired: %s")
     ah.OUTBID = P(AUCTION_OUTBID_MAIL_SUBJECT, "Outbid on %s")
     ah.WON = P(AUCTION_WON_MAIL_SUBJECT, "Auction won: %s")
+    ah.REMOVED = P(AUCTION_REMOVED_MAIL_SUBJECT, "Auction cancelled: %s") -- your cancelled auction, items back
+    ah.PENDING = P(AUCTION_INVOICE_MAIL_SUBJECT, "Sale Pending: %s")
     local function Name(n)
         if type(n) ~= "string" or n == "" then return "Unknown item" end
         return (n:gsub("%s*%(%d+%)$", ""))
@@ -731,7 +738,9 @@ do
         if not GetInboxHeaderInfo or not db then return end
         local _, _, _, subject, money, _, daysLeft = GetInboxHeaderInfo(i)
         if type(subject) ~= "string" then return end
-        local key = subject .. "|" .. tostring(money) .. "|" .. tostring(daysLeft)
+        -- the same mail seen twice (two hooks for one take) counts once; two identical mails (same item
+        -- expiring together) are told apart by their place in the inbox, which is only reused after it updates
+        local key = i .. "|" .. subject .. "|" .. tostring(money) .. "|" .. tostring(daysLeft)
         local now = GetTime()
         if ah.seen[key] and now - ah.seen[key] < 5 then return end
         ah.seen[key] = now
@@ -778,15 +787,16 @@ function spend.Install()
     local ah = spend.ah
     -- remember the item put in the auction slot (the slot can be empty again by the time the post goes through)
     spend.Hook("TakeTaxiNode", function(index) spend.FlightTaken(index) end)
-    spend.Hook("DoTradeSkill", function(index) spend.CraftStart(GetTradeSkillInfo and (GetTradeSkillInfo(index)), "trade", index) end)
+    -- the second argument is how many you asked for (Create All, or the number box); it feeds the crafting bar
+    spend.Hook("DoTradeSkill", function(index, n) spend.CraftStart(GetTradeSkillInfo and (GetTradeSkillInfo(index)), "trade", index, n) end)
     spend.Hook("DoCraft", function(index) spend.CraftStart(GetCraftInfo and (GetCraftInfo(index)), "craft", index) end)
     -- the WoW Forever client crafts through C_TradeSkillUI (Create / Create All, enchanting an item)
-    local function Recipe(recipeID)
-        local ok, err = pcall(function() spend.CraftStart(recipeID and SpellName(recipeID), "recipe", recipeID) end)
+    local function Recipe(recipeID, n)
+        local ok, err = pcall(function() spend.CraftStart(recipeID and SpellName(recipeID), "recipe", recipeID, n) end)
         if not ok then spend.Oops("crafting", err) end
     end
     spend.HookIn(C_TradeSkillUI, "CraftRecipe", Recipe)
-    spend.HookIn(C_TradeSkillUI, "CraftEnchant", Recipe)
+    spend.HookIn(C_TradeSkillUI, "CraftEnchant", function(recipeID) Recipe(recipeID) end) -- one enchant at a time
     spend.Hook("ClickAuctionSellItemButton", function()
         local name = GetAuctionSellItemInfo and GetAuctionSellItemInfo()
         if name then ah.sellName = name end
@@ -805,18 +815,58 @@ function spend.Install()
     end)
     spend.HookIn(C_AuctionHouse, "CancelAuction", function(id) ah.Cancelled(ah.IDName(id)) end)
     -- mail: postage, gold sent to someone, and paying for COD items
-    spend.Hook("SendMail", function()
+    spend.sendN = 0
+    spend.Hook("SendMail", function(to)
+        spend.sendN = spend.sendN + 1 -- each send's tags carry its number: a failure drops only its own
+        -- "Bob " and "Bob" are the same character: trimmed once, so the alt check and "Gold sent to" agree
+        if type(to) == "string" and not (issecretvalue and issecretvalue(to)) then to = (to:gsub("^%s+", ""):gsub("%s+$", "")) end
         local sent = GetSendMailMoney and GetSendMailMoney() or 0
-        if sent > 0 then spend.Tag("Gold mailed", sent) end
+        if sent > 0 then
+            -- "Gold sent to" is written only when the gold really leaves your bags: a send that
+            -- fails (wrong name, full mailbox) costs nothing and leaves no line behind
+            -- to one of your own characters: a transfer (not counted unless you turn it on)
+            local alt = spend.IsAlt(to)
+            spend.Tag(alt and "Gold mailed to your characters" or "Gold mailed", sent, function(take) pcall(spend.MailSent, to, take) end)
+            spend.tags[#spend.tags].send = spend.sendN
+            spend.tags[#spend.tags].untilT = GetTime() + 15 -- a slow server still finds it
+        end
         spend.Tag("Mail postage")
+        spend.tags[#spend.tags].send = spend.sendN
+        spend.sendOpen = spend.sendN
     end)
+    -- a send that failed (wrong name, full mailbox): its tags go, so the next send's gold isn't booked to it
+    do
+        local f = CreateFrame("Frame")
+        pcall(f.RegisterEvent, f, "MAIL_FAILED")
+        pcall(f.RegisterEvent, f, "MAIL_SEND_SUCCESS")
+        local function Drop() -- MAIL_FAILED also fires for inbox errors: only a send still waiting for its answer
+            local open = spend.sendOpen
+            if not open then return end
+            spend.sendOpen = nil
+            local keep = {}
+            for _, t in ipairs(spend.tags) do if t.send ~= open then keep[#keep + 1] = t end end
+            spend.tags = keep
+        end
+        -- a frame later: a failure the client spots itself can fire before the send's own tags are added
+        f:SetScript("OnEvent", function(_, event)
+            if event == "MAIL_SEND_SUCCESS" then spend.sendOpen = nil return end
+            if C_Timer and C_Timer.After then C_Timer.After(0, Drop) else Drop() end
+        end)
+    end
     local function COD(i)
         local cod = GetInboxHeaderInfo and select(6, GetInboxHeaderInfo(i)) or 0
-        if (cod or 0) > 0 then spend.Tag("COD payments", cod) end
+        if (cod or 0) > 0 then
+            -- written only when the gold really leaves your bags (a COD you can't afford is refused)
+            local ok, what = pcall(spend.MailCODName, i)
+            spend.Tag("COD payments", cod, function(take) pcall(spend.MailCOD, ok and what or "COD item", take) end)
+        end
     end
-    spend.Hook("TakeInboxItem", function(i) COD(i); ah.Mail(i) end)
-    spend.Hook("AutoLootMailItem", function(i) COD(i); ah.Mail(i) end)
-    spend.Hook("TakeInboxMoney", function(i) ah.Mail(i) end)
+    spend.Hook("TakeInboxItem", function(i, a) COD(i); ah.Mail(i); pcall(spend.MailIn, i, a, false) end)
+    spend.Hook("AutoLootMailItem", function(i) COD(i); ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
+    -- gold only: items still attached are counted when they are taken
+    spend.Hook("TakeInboxMoney", function(i) ah.Mail(i); pcall(spend.MailIn, i, nil, true, true) end)
+    -- a returned mail's gold leaves the inbox but never reaches you: the inbox check skips it
+    spend.Hook("ReturnInboxItem", function(i) pcall(spend.MailReturned, i) end)
     -- flights, bank and stable slots
     spend.Hook("TakeTaxiNode", function() spend.Tag("Flight paths") end)
     spend.Hook("PurchaseSlot", function() spend.Tag("Bank slots") end)
@@ -825,7 +875,215 @@ function spend.Install()
     spend.Hook("BuyGuildCharter", function() spend.Tag("Guild charter") end)
     spend.Hook("BuyPetition", function() spend.Tag("Guild charter") end)
 end
-local INC_LABEL = { merchant = "Vendor sales", mail = "Mail & auction sales", auction = "Auction house" }
+-- Mail from players (and anything that isn't auction house mail), kept apart from auction
+-- sales: gold by sender, items with count and value (for reference, never added to loot),
+-- COD paid per item and gold sent per person. Shown by clicking it under Net gold > Gained.
+spend.mail = { seen = {}, kind = nil, kindAt = 0, pending = {} }
+-- one of your own characters (any that has logged in with SST, on this account): mail to and from
+-- them is a transfer. "Name" means your realm; "Name-Realm" another one (spaces and case ignored).
+function spend.IsAlt(who)
+    if type(who) ~= "string" or who == "" or (issecretvalue and issecretvalue(who)) then return false end
+    -- a name can come as "Dot", "Dot-Wrld" or "Dot Wrld" (this client gives characters a second name)
+    local function Norm(r) return (r or ""):gsub("[%s%-']", ""):lower() end
+    local name, second = who:match("^([^%-%s]+)[%-%s]+(.+)$")
+    name = (name or who):lower()
+    local acct = SimpleSessionTrackerAccountDB
+    for key, c in pairs(acct and acct.chars or {}) do
+        local n = (type(c) == "table" and c.name) or key:match("^[^%-]+")
+        -- the second name, once that character has logged in with this version; before that, the first name alone
+        local cs = type(c) == "table" and c.second
+        -- no second name saved: on normal clients the key holds the realm ("Name-Realm"; yours when the name has
+        -- none). A name with a space ("Dot Wrld", this client) has a second name, not a realm: first name alone.
+        if not cs and not who:find("%s") then
+            local kr = key:match("^[^%-]+%-(.+)$")
+            if kr and kr ~= "" and kr ~= "?" then
+                if Norm(kr) ~= Norm(second or GetRealmName()) then n = nil end
+            end
+        end
+        if type(n) == "string" and n:lower() == name and (not second or not cs or Norm(cs) == Norm(second)) then return true end
+    end
+    return false
+end
+do
+    local m = spend.mail
+    local function Visible(v) return v ~= nil and not (issecretvalue and issecretvalue(v)) end
+    local function Tbl(t, key) t[key] = t[key] or {}; return t[key] end
+    -- auction house mail: an invoice, or a subject the auction house uses
+    local function IsAH(i, subject)
+        if GetInboxInvoiceInfo and GetInboxInvoiceInfo(i) then return true end
+        if type(subject) ~= "string" then return false end
+        local ah = spend.ah
+        for _, p in ipairs({ ah.SOLD, ah.EXPIRED, ah.OUTBID, ah.WON, ah.REMOVED, ah.PENDING }) do
+            if p and subject:match(p) then return true end
+        end
+        return false
+    end
+    function spend.MailKind(i, sender, subject, money)
+        local ahMail = IsAH(i, subject)
+        local refund = ahMail and type(subject) == "string" and ((spend.ah.OUTBID and subject:match(spend.ah.OUTBID))
+            or (spend.ah.REMOVED and subject:match(spend.ah.REMOVED) and (tonumber(money) or 0) > 0)) -- a bid back when the seller cancels
+        return (refund and "refund") or (ahMail and "ah") or (spend.IsAlt(sender) and "alt" or "player")
+    end
+    -- The inbox itself says which mail's gold left: each MAIL_INBOX_UPDATE is compared with the last one,
+    -- and a mail whose gold is gone (taken, by any addon or click) is put in m.left with its kind.
+    m.left = {}
+    function spend.MailSnap()
+        if not (GetInboxNumItems and GetInboxHeaderInfo) then return end
+        local cur, now = {}, GetTime()
+        for i = 1, (GetInboxNumItems() or 0) do
+            local _, _, sender, subject, money = GetInboxHeaderInfo(i)
+            money = Visible(money) and tonumber(money) or 0
+            if money > 0 and Visible(sender) and Visible(subject) then
+                local sig = tostring(sender) .. "|" .. tostring(subject) .. "|" .. money
+                local e = cur[sig] or { n = 0, v = money, kind = spend.MailKind(i, sender, subject, money) }
+                e.n = e.n + 1
+                cur[sig] = e
+            end
+        end
+        for n = #m.left, 1, -1 do if now - m.left[n].t > 30 then table.remove(m.left, n) end end
+        for _, list in ipairs({ m.booked, m.returned }) do
+            for n = #list, 1, -1 do if now - list[n].t > 30 then table.remove(list, n) end end
+        end
+        local function Used(list, key, val) -- this gone mail is one we already know about: use that note up
+            for n, x in ipairs(list) do if x[key] == val then table.remove(list, n) return true end end
+        end
+        for sig, e in pairs(m.snap or {}) do
+            for _ = 1, e.n - (cur[sig] and cur[sig].n or 0) do
+                if not (Used(m.returned, "sig", sig) or Used(m.booked, "v", e.v)) then
+                    m.left[#m.left + 1] = { v = e.v, kind = e.kind, t = now }
+                end
+            end
+        end
+        m.snap = cur
+    end
+    m.booked, m.returned = {}, {}
+    function spend.MailReturned(i)
+        local _, _, sender, subject, money = GetInboxHeaderInfo(i)
+        money = Visible(money) and tonumber(money) or 0
+        if money > 0 and Visible(sender) and Visible(subject) then
+            m.returned[#m.returned + 1] = { sig = tostring(sender) .. "|" .. tostring(subject) .. "|" .. money, t = GetTime() }
+        end
+    end
+    function spend.MailSnapReset() m.snap = nil end -- mailbox opened or closed: the next update is a fresh start
+    -- takeMoney: this call also takes the gold (TakeInboxMoney, or AutoLootMailItem taking everything).
+    -- noItems: gold only (TakeInboxMoney), so items still attached aren't counted twice.
+    function spend.MailIn(i, attach, takeMoney, noItems)
+        if not GetInboxHeaderInfo or not db then return end
+        local _, _, sender, subject, money, _, daysLeft, itemCount = GetInboxHeaderInfo(i)
+        if not Visible(subject) or not Visible(money) then return end
+        local ahMail = IsAH(i, subject)
+        m.kind, m.kindAt = spend.MailKind(i, sender, subject, money), GetTime() -- names the gold that lands next
+        if not ((tonumber(money) or 0) > 0) then m.kind = nil end -- a mail with no gold can't name any
+        -- remember each mail's gold and kind: with Open All the next mail is taken before this gold
+        -- lands, so the gold is matched by its amount, not by whichever mail was touched last
+        local amount = tonumber(money) or 0
+        if takeMoney and amount > 0 then
+            local now = GetTime()
+            for n = #m.pending, 1, -1 do if now - m.pending[n].t > 30 then table.remove(m.pending, n) end end
+            m.pending[#m.pending + 1] = { v = amount, kind = m.kind, t = now }
+        end
+        if ahMail then return end
+        sender = Visible(sender) and sender or "Unknown"
+        local key = i .. "|" .. tostring(sender) .. "|" .. subject .. "|" .. tostring(math.floor(tonumber(daysLeft) or 0)) .. "|" .. tostring(attach) .. "|" .. tostring(noItems)
+        local now = GetTime()
+        if m.seen[key] and now - m.seen[key] < 5 then return end
+        for k, t in pairs(m.seen) do if now - t >= 5 then m.seen[k] = nil end end -- keep it small
+        m.seen[key] = now
+        money = tonumber(money) or 0
+        local items = {}
+        if GetInboxItem and not noItems and (tonumber(itemCount) or 0) > 0 then
+            local first, last = attach or 1, attach or (ATTACHMENTS_MAX_RECEIVE or 16)
+            for a = first, last do
+                local name, _, _, count = GetInboxItem(i, a)
+                if Visible(name) and name then
+                    local link = GetInboxItemLink and GetInboxItemLink(i, a)
+                    local p = link and spend.ItemValue(link) or 0
+                    count = tonumber(count) or 1
+                    items[#items + 1] = { name, count, (p or 0) * count }
+                end
+            end
+        end
+        Each(function(t)
+            if takeMoney and money > 0 then AddTo(Tbl(t, "mailGold"), sender, money) end
+            for _, it in ipairs(items) do
+                AddTo(Tbl(t, "mailItemN"), it[1], it[2])
+                AddTo(Tbl(t, "mailItemV"), it[1], it[3])
+            end
+        end)
+    end
+    function spend.MailCODName(i) -- read when you take it: the mail list can shift before the gold leaves
+        local _, _, _, subject = GetInboxHeaderInfo(i)
+        local name = GetInboxItem and GetInboxItem(i, 1)
+        return (Visible(name) and name) or (Visible(subject) and subject) or "COD item"
+    end
+    function spend.MailCOD(what, cod)
+        Each(function(t) AddTo(Tbl(t, "mailCOD"), what, cod) end)
+    end
+    function spend.MailSent(to, sent)
+        to = (Visible(to) and type(to) == "string" and to ~= "") and to or "Someone"
+        to = to:gsub("^%s+", ""):gsub("%s+$", ""):gsub("^%l", string.upper) -- "dot" and "Dot" are one line
+        Each(function(t) AddTo(Tbl(t, "mailSent"), to, sent) end)
+    end
+    -- gold taken from the mailbox: the mail whose gold matches this amount, else the last mail
+    -- touched (a player's within 5 seconds), else auction sales
+    local function Label(kind)
+        return (kind == "player" and "Mail from players") or (kind == "alt" and "Mail from your characters")
+            or (kind == "refund" and "Outbid refunds") or "Auction sales" -- a refund evens out the bid's cost
+    end
+    -- the parts of one money change from the mailbox, as { label, amount } pairs: the mail whose gold
+    -- matches it; or several mails whose gold adds up to it (Open All can land two at once); else the
+    -- last mail touched (a player's within 5 seconds), else auction sales
+    local function Drop(list, v) -- the same mail can be in both lists: once matched, out of both
+        for n, p in ipairs(list) do if p.v == v then table.remove(list, n) return true end end
+        -- matched from a take before the inbox showed it gone: when it does, it isn't new gold
+        if list == m.left then m.booked[#m.booked + 1] = { v = v, t = GetTime() } end
+    end
+    local function Match(list, other, delta)
+        for n, p in ipairs(list) do
+            if p.v == delta then
+                table.remove(list, n); Drop(other, p.v)
+                return { { Label(p.kind), delta } }
+            end
+        end
+        -- several mails' gold in one change (Open All): the set of waiting mails that adds up to it
+        -- (any of them, not just the first few: one leftover can't block the rest; capped at 12 to stay cheap)
+        local n = math.min(#list, 12)
+        local base = #list - n -- the newest 12: older ones are likelier leftovers
+        for mask = 1, 2 ^ n - 1 do
+            local sum, bit, pick = 0, mask, {}
+            for k = 1, n do
+                if bit % 2 == 1 then sum = sum + list[base + k].v; pick[#pick + 1] = base + k end
+                bit = math.floor(bit / 2)
+            end
+            if sum == delta and #pick > 1 then
+                local parts = {}
+                for j = #pick, 1, -1 do
+                    local p = table.remove(list, pick[j])
+                    Drop(other, p.v)
+                    table.insert(parts, 1, { Label(p.kind), p.v })
+                end
+                return parts
+            end
+        end
+    end
+    -- final: no more waiting for the inbox; the last mail touched (a player's within 5 seconds), else auction sales.
+    -- Not final and nothing matched: nil, and the caller asks again once the inbox has updated.
+    function spend.MailIncomeParts(delta, final, guessOnly)
+        local now = GetTime()
+        if guessOnly then
+            if (m.kind == "player" or m.kind == "alt") and now - m.kindAt < 5 then return { { Label(m.kind), delta } } end
+            return { { "Auction sales", delta } }
+        end
+        for n = #m.pending, 1, -1 do if now - m.pending[n].t > 30 then table.remove(m.pending, n) end end
+        for n = #m.left, 1, -1 do if now - m.left[n].t > 30 then table.remove(m.left, n) end end
+        local parts = Match(m.left, m.pending, delta) or Match(m.pending, m.left, delta)
+        if parts then return parts end
+        if not final and C_Timer and C_Timer.After then return nil end
+        if (m.kind == "player" or m.kind == "alt") and now - m.kindAt < 5 then return { { Label(m.kind), delta } } end
+        return { { "Auction sales", delta } }
+    end
+end
+local INC_LABEL = { merchant = "Vendor sales", auction = "Auction house" }
 local lastMoney, lastRepairCost, questPending = nil, nil, 0
 local moneyCtx, ctxOpen, ctxUntil = nil, false, 0
 local combatStart
@@ -982,10 +1240,31 @@ spend.priceFrom = {
         if ok and type(v) == "number" and v > 0 then return v end
     end,
 }
+-- item name -> item ID, so a list line can show the real item tooltip (lists keep names only).
+-- One small entry per item ever seen, account-wide: an item one character saw works for all of them.
+function spend.ItemIDs()
+    local acct = SimpleSessionTrackerAccountDB
+    if type(acct) ~= "table" then return nil end
+    acct.itemIDs = acct.itemIDs or {}
+    if db and db.itemIDs then -- saved per character by a dev build: move them over once
+        for k, v in pairs(db.itemIDs) do acct.itemIDs[k] = acct.itemIDs[k] or v end
+        db.itemIDs = nil
+    end
+    return acct.itemIDs
+end
+function spend.NoteItem(name, id)
+    if type(name) ~= "string" or type(id) ~= "number" or name == "" then return end
+    if issecretvalue and (issecretvalue(name) or issecretvalue(id)) then return end
+    local ids = spend.ItemIDs()
+    if ids then ids[name] = id end
+end
+
 function spend.ItemValue(link)
     local id = link and tonumber(link:match("item:(%d+)"))
     if not id then return 0, 0, false end
-    local vend = select(11, GetInfo(link)) or 0
+    local iname, _, _, _, _, _, _, _, _, _, vend = GetInfo(link)
+    vend = vend or 0
+    spend.NoteItem(iname, id)
     local first = (db and db.ahSource == "auctionator") and "auctionator" or "tsm"
     local ah = spend.priceFrom[first](id) or spend.priceFrom[first == "tsm" and "auctionator" or "tsm"](id)
     return ah or vend, vend, ah ~= nil
@@ -993,8 +1272,9 @@ end
 
 -- the recipe you clicked (Create or Create All), so only that spell counts as a craft;
 -- its mats and what it makes are noted now, while the profession window still shows them
-function spend.CraftStart(name, kind, index)
+function spend.CraftStart(name, kind, index, n)
     if not name then return end
+    pcall(spend.CraftQueue, name, n)
     local c = spend.craft
     c.want, c.recipe = name, nil -- time starts when the craft cast is seen, so a Create with no mats adds nothing
     c.wantProf = nil -- set below once the profession is known
@@ -1039,6 +1319,7 @@ end
 function spend.CraftDone(spellID)
     local c = spend.craft
     local name = spellID and SpellName(spellID)
+    if name then pcall(spend.CraftQueueDone, name) end
     local prof = c.wantProf or c.prof
     if not (prof and c.want and name and name == c.want) then return end
     c.last = GetTime()
@@ -1281,7 +1562,7 @@ function spend.AfkCheck()
     if afk then
         if db.afkPause and not ses.paused then
             ses.paused, ses.afkPaused = true, true
-            print(TAG .. "paused while you're AFK.")
+            print(TAG .. "timer paused while you're AFK.")
             Render()
         end
     elseif ses.paused and not ses.manual then
@@ -1305,7 +1586,7 @@ end
 
 -- add one segment into another (numbers add up; drops, skills and item quality merge their own way)
 spend.LIFE_SKIP = { name = true, started = true, ended = true, day = true, paused = true, afkPaused = true, manual = true,
-                    tl = true, result = true, outsideSince = true, pvp = true, rank = true, waiting = true }
+                    tl = true, result = true, outsideSince = true, pvp = true, rank = true, waiting = true, copy = true }
 function spend.Merge(dst, src, top)
     if top then -- saved before auction values: their auction value is the vendor value
         if src.lootAH == nil and src.loot then src.lootAH = src.loot end
@@ -1465,11 +1746,47 @@ local function OnMoneyChanged()
         local q = math.min(delta, questPending)
         questPending = questPending - q
         local rest = delta - q
-        local label = INC_LABEL[ctx] or "Looted coin & other"
-        Each(function(t)
-            if q > 0 then AddTo(t.inc, "Quest rewards", q) end
-            if rest > 0 then AddTo(t.inc, label, rest) end
-        end)
+        local function Book(q, parts)
+            Each(function(t)
+                if q > 0 then AddTo(t.inc, "Quest rewards", q) end
+                -- gold from your own characters is a transfer: not counted unless you turn it on
+                for _, p in ipairs(parts) do
+                    if not (p[1] == "Mail from your characters" and not db.countAltMail) then AddTo(t.inc, p[1], p[2]) end
+                end
+            end)
+        end
+        local parts
+        if rest > 0 and ctx == "mail" then
+            local ok, r = pcall(spend.MailIncomeParts, rest)
+            parts = ok and r or (not ok and { { "Auction sales", rest } }) or nil
+            if not parts then
+                -- the gold landed before the inbox showed which mail it came from: booked now under the best
+                -- guess (so a /reload can't lose it), and moved to the right line once the inbox catches up
+                local guess = spend.MailIncomeParts(rest, true, true)
+                local tables = {}
+                Each(function(t) tables[#tables + 1] = t end)
+                Book(q, guess)
+                C_Timer.After(1.5, function()
+                    local ok2, r2 = pcall(spend.MailIncomeParts, rest)
+                    if not (db and ok2 and r2) then return end
+                    local function Counted(label) return not (label == "Mail from your characters" and not db.countAltMail) end
+                    for _, t in ipairs(tables) do
+                        for _, p in ipairs(guess) do
+                            if Counted(p[1]) and t.inc[p[1]] then
+                                t.inc[p[1]] = t.inc[p[1]] - p[2]
+                                if t.inc[p[1]] <= 0 then t.inc[p[1]] = nil end
+                            end
+                        end
+                        for _, p in ipairs(r2) do if Counted(p[1]) then AddTo(t.inc, p[1], p[2]) end end
+                    end
+                    Render()
+                end)
+                parts = nil
+            end
+        elseif rest > 0 then
+            parts = { { INC_LABEL[ctx] or "Looted coin & other", rest } }
+        end
+        if parts or rest == 0 then Book(q, parts or {}) end
     else
         local cost, repair = -delta, 0
         if ctx == "merchant" and GetRepairAllCost then
@@ -1495,7 +1812,10 @@ local function OnMoneyChanged()
         spend.tags = keep
         if rest > 0 then parts[#parts + 1] = { EXP_LABEL[ctx] or "Other", rest } end
         Each(function(t)
-            for _, p in ipairs(parts) do AddTo(t.exp, p[1], p[2]) end
+            for _, p in ipairs(parts) do
+                -- gold you mail to your own characters is a transfer: not counted unless you turn it on
+                if not (p[1] == "Gold mailed to your characters" and not db.countAltMail) then AddTo(t.exp, p[1], p[2]) end
+            end
         end)
     end
 end
@@ -1586,7 +1906,7 @@ function spend.ProfList(seg)
                 for i, it in ipairs(items) do
                     if i > SUB_MAX then break end
                     -- bars scaled to the profession's own bar: counts and copper don't share a scale
-                    out[#out + 1] = { name = "     " .. it.name, v = math.abs(d.v) * it.v / math.max(1, top), vtext = "x" .. it.v, child = true }
+                    out[#out + 1] = { name = "     " .. it.name, v = math.abs(d.v) * it.v / math.max(1, top), vtext = "x" .. it.v, child = true, item = it.name }
                 end
             end
         else
@@ -1609,7 +1929,7 @@ function spend.ProfList(seg)
                 table.sort(items, function(a, b) return a.c > b.c end)
                 local top = items[1] and items[1].c or 1
                 for i = 1, math.min(#items, SUB_MAX) do
-                    out[#out + 1] = { name = "     " .. items[i].name, v = math.abs(d.v) * items[i].c / math.max(1, top), vtext = "x" .. items[i].c, child = true }
+                    out[#out + 1] = { name = "     " .. items[i].name, v = math.abs(d.v) * items[i].c / math.max(1, top), vtext = "x" .. items[i].c, child = true, item = items[i].name }
                 end
             end
         end
@@ -1651,6 +1971,44 @@ function spend.ProfTip(seg)
             local label = (seg.gather and seg.gather[d.prof]) and (d.prof .. " crafting") or d.prof
             TipLine(label .. "  |cff999999" .. Dur(d.craft.t) .. "|r", d.craft.n .. " made  " .. SignedMoney(d.v, true))
         end
+    end
+end
+
+-- One source (a mob, quests, chests...): what it gave you in the shown session.
+function spend.SourceTip(seg, name)
+    local src = seg.src or {}
+    local xp, kills = (src.xp or {})[name] or 0, (src.kills or {})[name] or 0
+    local coin, loot = (src.coin or {})[name] or 0, (src.loot or {})[name] or 0
+    TipTitle(name)
+    if name == SRC_QUEST and (seg.quests or 0) > 0 then TipLine("Quests turned in", tostring(seg.quests)) end
+    if kills > 0 then TipLine("Kills", tostring(kills)) end
+    if xp > 0 then
+        TipLine("XP", Comma(xp) .. ((seg.xp or 0) > 0 and string.format("  |cff999999%d%% of all|r", xp / seg.xp * 100 + 0.5) or ""))
+        if kills > 0 then TipLine("XP per kill", Comma(math.floor(xp / kills + 0.5))) end
+    end
+    if coin > 0 then TipLine("Gold looted", Money(coin, true)) end
+    if loot > 0 then TipLine("Items (vendor value)", Money(loot, true)) end
+    if kills > 0 and coin > 0 then TipLine("Gold per kill", Money(math.floor(coin / kills + 0.5), true)) end
+    if kills > 0 and loot > 0 then TipLine("Value per kill  |cff999999(gold + items)|r", Money(math.floor((coin + loot) / kills + 0.5), true)) end
+    if xp + coin + loot + kills == 0 then GameTooltip:AddLine("Nothing yet.", 0.6, 0.6, 0.6) end
+end
+
+-- Hovering a line in an opened row: the real item tooltip for items, a summary for sources.
+function spend.SubTip(sr, seg)
+    local e = sr.entry
+    if not e or not seg then return end
+    if e.item then
+        local ids = spend.ItemIDs()
+        local id = ids and ids[e.item]
+        local link = not id and select(2, GetInfo(e.item))
+        if not id and not link then return end
+        Anchor(sr)
+        if id then GameTooltip:SetItemByID(id) else GameTooltip:SetHyperlink(link) end
+        GameTooltip:Show()
+    elseif e.src then
+        Anchor(sr)
+        spend.SourceTip(seg, e.src)
+        GameTooltip:Show()
     end
 end
 
@@ -1944,7 +2302,11 @@ local Layout
 local function SubList()
     local k = db.expanded
     if db.collapsed or not k or not db.rows[k] or not s then return {} end
-    if k == "xp" then return Top(s.src.xp, SUB_MAX, OtherXP(s)) end
+    if k == "xp" then
+        local list = Top(s.src.xp, SUB_MAX, OtherXP(s))
+        for _, e in ipairs(list) do if not e.other then e.src = e.name end end -- hover: what that source gave you
+        return list
+    end
     if k == "time" then
         -- how the time was spent: combat, dead (with deaths), flying, eating, in town, the rest
         local tm, list, known = s.tm or {}, {}, s.combat or 0
@@ -1989,14 +2351,14 @@ local function SubList()
                 local it = items[i]
                 local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[s.itemQ[it.name] or 1]
                 local hex = c and c.hex or "|cffffffff"
-                list[#list + 1] = { name = "     " .. hex .. it.name .. "|r  |cff999999x" .. it.n .. "|r", v = it.v, child = true }
+                list[#list + 1] = { name = "     " .. hex .. it.name .. "|r  |cff999999x" .. it.n .. "|r", v = it.v, child = true, item = it.name }
             end
         end
         list = { { name = (open.coin and "- " or "+ ") .. "|cffffd100Gold looted|r", v = s.coin - qGold, header = "coin" } }
         if open.coin then
             local src = {}
             for k2, v in pairs(s.src.coin) do if k2 ~= SRC_QUEST then src[k2] = v end end
-            for _, e in ipairs(Top(src, SUB_MAX)) do e.name = "     " .. e.name; e.child = true; list[#list + 1] = e end
+            for _, e in ipairs(Top(src, SUB_MAX)) do e.src = e.name; e.name = "     " .. e.name; e.child = true; list[#list + 1] = e end
         end
         local looted = s.items - qN
         list[#list + 1] = { name = (open.items and "- " or "+ ") .. (ah and "|cff4dd959Auction value|r" or "|cff4dd959Vendor value|r") .. "  |cff999999("
@@ -2026,8 +2388,58 @@ local function SubList()
         local gain, spent = SumTbl(s.inc), SumTbl(s.exp)
         local list = { { name = (open.gain and "- " or "+ ") .. "|cff66ff66Gained|r", v = gain, sv = gain, signed = true, header = "gain" } }
         if open.gain then
+            -- Mail from players opens on click: who sent what (items for reference only), COD paid, gold sent.
+            -- counted = false: its gold is a transfer left out of the totals (shown in gray, for reference)
+            local function MailBlock(v, counted)
+                -- not counted: gold from your characters only; with none, just COD paid or gold sent (those count in Spent)
+                local players, alts = (s.inc and s.inc["Mail from players"] or 0), (s.inc and s.inc["Mail from your characters"] or 0)
+                local title = counted and ((players > 0 and alts > 0 and "Mail") or (alts > 0 and "Mail from your characters") or "Mail from players")
+                    or (v > 0 and "Mail  |cff999999(your characters' gold not counted)|r" or "Mail")
+                list[#list + 1] = counted
+                    and { name = "     " .. (open.mail and "- " or "+ ") .. title, v = v, sv = v, signed = true, child = true, header = "mail" }
+                    or { name = "     " .. (open.mail and "- " or "+ ") .. title, v = 0, vtext = v > 0 and ("|cff999999" .. Money(v, true) .. "|r") or "",
+                        child = true, header = "mail" }
+                if open.mail then
+                    local function Lines(title, tbl, sign, nTbl, items, people)
+                        if not tbl or not next(tbl) then return end
+                        list[#list + 1] = { name = "          |cff999999" .. title .. "|r", v = 0, vtext = "", child = true }
+                        for _, x in ipairs(Top(tbl, SUB_MAX)) do
+                            local n = nTbl and nTbl[x.name]
+                            -- your own characters: marked, and gray while their gold isn't counted
+                            local alt = people and spend.IsAlt(x.name)
+                            local tag = alt and (db.countAltMail and "  |cff999999alt|r" or "  |cff999999alt, not counted|r") or ""
+                            list[#list + 1] = { name = "            " .. x.name .. (n and ("  |cff999999x" .. n .. "|r") or "") .. tag,
+                                v = x.v, sv = sign and sign * x.v or nil, signed = sign ~= nil, child = true, item = items and x.name or nil,
+                                vtext = (alt and not db.countAltMail) and ("|cff999999" .. Money(x.v, true) .. "|r") or nil }
+                        end
+                    end
+                    Lines("Gold from", s.mailGold, 1, nil, nil, true)
+                    Lines("Items (value, not counted in loot)", s.mailItemV, nil, s.mailItemN, true)
+                    Lines("COD paid", s.mailCOD, -1, nil, true)
+                    Lines("Gold sent to", s.mailSent, -1, nil, nil, true)
+                    local post = s.exp and s.exp["Mail postage"]
+                    if post and post > 0 then
+                        list[#list + 1] = { name = "          |cff999999Postage|r", v = post, sv = -post, signed = true, child = true }
+                    end
+                end
+            end
+            local mailShown = false
             for _, e in ipairs(Top(s.inc, SUB_MAX)) do
-                list[#list + 1] = { name = "     " .. e.name, v = e.v, sv = e.v, signed = true, child = true }
+                if e.name == "Mail from players" or e.name == "Mail from your characters" then
+                    -- one Mail block for both (your characters' gold is in it only while counted)
+                    if not mailShown then
+                        MailBlock((s.inc["Mail from players"] or 0) + (s.inc["Mail from your characters"] or 0), true)
+                    end
+                    mailShown = true
+                else
+                    list[#list + 1] = { name = "     " .. e.name, v = e.v, sv = e.v, signed = true, child = true }
+                end
+            end
+            local function Has(t) return t and next(t) ~= nil end
+            if not mailShown and (Has(s.mailGold) or Has(s.mailItemV) or Has(s.mailCOD) or Has(s.mailSent)) then
+                local altGold = 0
+                for who, v in pairs(s.mailGold or {}) do if spend.IsAlt(who) then altGold = altGold + v end end
+                MailBlock(not db.countAltMail and altGold or 0, false)
             end
         end
         list[#list + 1] = { name = (open.spent and "- " or "+ ") .. "|cffff6666Spent|r", v = spent, sv = -spent, signed = true, header = "spent" }
@@ -2056,7 +2468,7 @@ local function SubList()
                 for _, e in ipairs(Top(tbl, SUB_MAX)) do
                     local n = nTbl and nTbl[e.name]
                     list[#list + 1] = { name = "     " .. e.name .. (n and n > 0 and ("  |cff999999x" .. n .. "|r") or ""),
-                        v = e.v, sv = sign * e.v, signed = true, child = true }
+                        v = e.v, sv = sign * e.v, signed = true, child = true, item = e.name }
                 end
             end
         end
@@ -2073,7 +2485,7 @@ local function SubList()
                 local parts = {}
                 if ex > 0 then parts[#parts + 1] = ex .. " expired" end
                 if ca > 0 then parts[#parts + 1] = ca .. " cancelled" end
-                list[#list + 1] = { name = "     " .. e.name, v = 0, vtext = "|cff999999" .. table.concat(parts, ", ") .. "|r", child = true }
+                list[#list + 1] = { name = "     " .. e.name, v = 0, vtext = "|cff999999" .. table.concat(parts, ", ") .. "|r", child = true, item = e.name }
             end
         end
         return list
@@ -2112,7 +2524,7 @@ Render = function()
                     .. (v ~= "session" and ("  |cff888888" .. SegmentName(v) .. "|r") or ""))
             elseif v == "session" then
                 titleText:SetText(db.run and not db.run.outsideSince and ("Session  |cff66ccff(" .. db.run.name .. ")|r") or "Session")
-            elseif v == "run" then titleText:SetText("|cff66ccff" .. s.name .. "|r")
+            elseif v == "run" then titleText:SetText("|cff66ccff" .. s.name .. "|r" .. (s.outsideSince and "  |cffffaa33paused|r" or ""))
             else titleText:SetText("|cffbbbbbb" .. SegmentName(v) .. "  " .. Dur(s.elapsed) .. "|r") end
         end
         if not db.collapsed then
@@ -2451,6 +2863,9 @@ local function RefreshLock()
     spend.PaintLock(lockBtn, db.locked)
     spend.PaintLock(spend.graphLock, db.graph and db.graph.locked)
     if lockCheck then lockCheck:SetChecked(db.locked) end
+    -- a locked window can't be resized either, so its resize corner goes away
+    if spend.mainGrip then spend.mainGrip:SetShown(not db.locked) end
+    if spend.graphGrip then spend.graphGrip:SetShown(not (db.graph and db.graph.locked)) end
 end
 
 local function SetLocked(v)
@@ -2511,7 +2926,7 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "hideCopper" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -2527,7 +2942,7 @@ local function RestoreDefaults()
     if options and options:IsShown() then options:Hide(); options:Show() end
     -- separate bars that the defaults turn off go away now, not when the flight, sleep or meal ends
     if not db.flightBar then
-        for _, b in ipairs({ spend.flightBar or false, spend.campBar or false, spend.mealBar or false }) do if b then b:Hide() end end
+        for _, b in ipairs({ spend.flightBar or false, spend.campBar or false, spend.mealBar or false, spend.craftBar or false }) do if b then b:Hide() end end
     end
 end
 
@@ -2553,6 +2968,8 @@ function spend.MainGrip()
     grip:SetSize(12, 12)
     grip:SetPoint("TOPLEFT", frame, "BOTTOMRIGHT", -4, 4) -- mostly outside the window, off the bottom row
     grip:SetFrameLevel(frame:GetFrameLevel() + 20)
+    spend.mainGrip = grip
+    grip:SetShown(not db.locked) -- hidden while the window is locked
     grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
@@ -2726,9 +3143,18 @@ local function BuildFrame()
             end
         end)
         sr:EnableMouseWheel(true)
-        sr:SetScript("OnMouseWheel", function(_, delta)
+        -- hover: the item's own tooltip, or what a mob / source gave you
+        local function SubTip(self)
+            GameTooltip:Hide()
+            local ok, err = pcall(spend.SubTip, self, s)
+            if not ok then spend.Oops("tooltip", err) end
+        end
+        sr:SetScript("OnEnter", SubTip)
+        sr:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        sr:SetScript("OnMouseWheel", function(self, delta)
             subRows.offset = (subRows.offset or 0) - delta
             Render()
+            if self:IsMouseOver() then SubTip(self) end -- the line under the mouse changed
         end)
         sr:Hide()
         subRows[i] = sr
@@ -3074,8 +3500,8 @@ FinishRun = function()
     local run = db.run
     if not run then return end
     db.run = nil
-    run.ended = time()
-    run.outsideSince = nil
+    run.ended = run.outsideSince or time() -- a paused run ended when you left, not when the pause ran out
+    run.outsideSince, run.viewBack = nil, nil
     local saved = run.elapsed >= 30
     if saved then
         table.insert(db.history, 1, run)
@@ -3092,14 +3518,36 @@ end
 local function CheckZone()
     if not (db.recordDungeons or db.recordPvP) then return end
     local inInstance, kind = IsInInstance()
+    if not (inInstance and (kind == "pvp" or kind == "arena")) then spend.bgSkip = nil end -- out of that battleground
     local run = db.run
     local pvpZone = kind == "pvp" or kind == "arena"
     if inInstance and ((db.recordDungeons and (kind == "party" or kind == "raid")) or (db.recordPvP and pvpZone)) then
         local name, _, _, _, _, _, _, id = GetInstanceInfo()
+        if pvpZone and ((run and not run.pvp) or spend.bgSkip) then
+            -- a battleground during a dungeon run (queue popped inside, or joined while it's paused): the run
+            -- pauses and waits for you, and this battleground isn't recorded as a run (even if the run ends meanwhile)
+            spend.bgSkip = true
+            if run and not run.outsideSince then
+                run.outsideSince = time()
+                if db.view == "run" then db.view = "session"; run.viewBack = true end
+                print(TAG .. "battleground: " .. run.name .. " run paused. Walk back in to carry on.")
+            end
+            SetView(db.view)
+            spend.loggedOutAt = nil
+            return
+        end
         if run and run.id == id then
-            run.outsideSince = nil -- back from a corpse run, or logged back in inside
+            if run.outsideSince and not UnitIsDeadOrGhost("player") then
+                print(TAG .. "back in " .. run.name .. ": run resumed.")
+            end
+            run.outsideSince = nil -- back in: from outside, a corpse run, or logged back in inside
+            if run.viewBack and db.view == "session" then db.view = "run"; SetView(db.view) end -- the window goes back to the run
+            run.viewBack = nil
         else
-            if run then FinishRun() end
+            if run then
+                run.outsideSince = run.outsideSince or spend.loggedOutAt -- ended when you left or logged out
+                FinishRun()
+            end
             db.run = NewSegment(name or "Dungeon")
             db.run.id = id
             db.run.pvp = pvpZone or nil
@@ -3109,14 +3557,61 @@ local function CheckZone()
             if db.view == "session" then db.view = "run" end -- show the run while you're in it
         end
     elseif run and not run.outsideSince then
-        if UnitIsDeadOrGhost("player") then
-            run.outsideSince = time() -- died and released: keep the run open for the corpse run
+        if run.pvp or (run.waiting and not UnitIsDeadOrGhost("player")) then
+            FinishRun() -- a battleground is over once you leave; a run with no kill yet has nothing to keep
         else
-            FinishRun()
+            -- left the dungeon (walked out, hearthed, released after dying): the run pauses and carries
+            -- on when you walk back in. It ends on an instance reset, a different dungeon, /sst endrun,
+            -- or after RUN_GRACE outside (your own reset is noticed sooner, from the reset message).
+            -- Logging in outside: the pause counts from when you logged out.
+            run.outsideSince = spend.loggedOutAt or time()
+            -- the window shows your session while the run is paused (and goes back to the run when you return)
+            if db.view == "run" and not UnitIsDeadOrGhost("player") then db.view = "session"; run.viewBack = true; SetView(db.view) end
+            if not UnitIsDeadOrGhost("player") then
+                print(TAG .. "left " .. run.name .. ": run paused. Walk back in to carry on; it ends after "
+                    .. math.floor(RUN_GRACE / 60) .. " min outside, on an instance reset, or with /sst endrun.")
+            end
         end
     end
+    spend.loggedOutAt = nil
     SetView(db.view)
 end
+
+-- died inside, released and came back to life outside: the window shows your session while the run is paused
+do
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("PLAYER_ALIVE")
+    f:RegisterEvent("PLAYER_UNGHOST")
+    f:SetScript("OnEvent", function()
+        local ok, err = pcall(function()
+            local run = db and db.run
+            if run and run.outsideSince and db.view == "run" and not UnitIsDeadOrGhost("player") and not IsInInstance() then
+                db.view = "session"; run.viewBack = true; SetView(db.view)
+            end
+        end)
+        if not ok then spend.Oops("back to life", err) end
+    end)
+end
+
+-- an instance reset ends the run: "Deadmines has been reset." (the game's own message, any language)
+do
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("CHAT_MSG_SYSTEM")
+    local pat = INSTANCE_RESET_SUCCESS and ("^" .. INSTANCE_RESET_SUCCESS:gsub("([%(%)%.%-%+%*%?%[%]%^%$])", "%%%1"):gsub("%%s", "(.+)") .. "$")
+    f:SetScript("OnEvent", function(_, _, msg)
+        local run = db and db.run
+        if not (pat and run and run.outsideSince and not run.pvp) then return end
+        if type(msg) ~= "string" or (issecretvalue and issecretvalue(msg)) then return end
+        local ok, name = pcall(string.match, msg, pat)
+        -- only the paused run's own dungeon: a reset can name other instances too
+        if ok and name and name == run.name then
+            print(TAG .. name .. " was reset.")
+            local done, err = pcall(FinishRun)
+            if not done then spend.Oops("dungeon reset", err) end
+        end
+    end)
+end
+
 
 ------------------------------------------------------------------------
 -- graph: bars per day, week or month, for this character, another one, or all of them
@@ -3145,6 +3640,14 @@ local function AccountChar()
     end
     me.name = UnitName("player")
     me.class = select(2, UnitClass("player"))
+    -- the second part of your name (this client's realm slot), so mail can tell your characters apart
+    -- from other players with the same first name
+    -- (UnitName gives "Gold"; GetUnitName(.., true) gives the full "Gold Wrld" on this client)
+    local full = GetUnitName and GetUnitName("player", true)
+    if type(full) == "string" and not (issecretvalue and issecretvalue(full)) and type(me.name) == "string" then
+        local second = full:sub(#me.name + 1):match("^[%s%-]+(.+)$")
+        if full:sub(1, #me.name) == me.name and second and second ~= "" then me.second = second end
+    end
     return me, acct
 end
 
@@ -3744,6 +4247,8 @@ function G.Build()
     local grip = CreateFrame("Button", nil, f)
     grip:SetSize(14, 14)
     grip:SetPoint("BOTTOMRIGHT", -1, 1)
+    spend.graphGrip = grip
+    grip:SetShown(not db.graph.locked) -- hidden while the graph is locked
     grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
     grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
     grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
@@ -4375,6 +4880,14 @@ local function BuildOptions()
     Section("Main rows")
     for _, def in ipairs(ROWS) do
         if MAIN[def.key] then RowBox(def.key, def.label, ROW_TIPS[def.key]) end
+        if def.key == "net" then
+            Box("Count gold mailed between my characters", function() return db.countAltMail end, function(v)
+                db.countAltMail = v; Render()
+            end, "Off: gold you mail to or get from your own characters is a transfer, so it isn't counted in Net gold or "
+                .. "your gold per hour (it shows in gray, marked alt, when you click Mail from players). On: it counts. "
+                .. "Gold to and from other players always counts, as do auction sales, COD and postage. "
+                .. "Your characters are the ones that have logged in with Simple Session Tracker. Changes apply to new mail.", 18)
+        end
     end
     y = y - 6
     Section("Extra rows")
@@ -4433,6 +4946,12 @@ local function BuildOptions()
         if not v and spend.mealBar then spend.mealBar:Hide() end
         Render()
     end, "While you eat or drink: time left on the Food / Drink buff and your health and mana. Turns green once you're full, so you can get up early. Standing up just ends it.")
+    Box("Crafting", function() return db.craftTimer end, function(v)
+        db.craftTimer = v
+        if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
+        if not v and spend.craftBar then spend.craftBar:Hide() end
+        Render()
+    end, "While you craft: what you're making, how many are done (12/30 with Create All) and the time left for the whole batch. Moving or running out of mats stops crafting, and the bar goes away.")
     Box("AFK", function() return db.afkTimer end, function(v)
         db.afkTimer = v
         Render()
@@ -4444,6 +4963,7 @@ local function BuildOptions()
             if spend.flightBar then spend.flightBar:Hide() end
             if spend.campBar then spend.campBar:Hide() end
             if spend.mealBar then spend.mealBar:Hide() end
+            if spend.craftBar then spend.craftBar:Hide() end
         end
     end, "The timers above always show inside the main window, under the Time row. Tick this to also give each one (except AFK) its own small bar on your screen, which you can drag anywhere (for example the middle of the screen). Handy if you keep the main window small or hidden. They only show while that timer is running.")
     y = y - 6
@@ -4452,6 +4972,8 @@ local function BuildOptions()
         "Adds rates like 87.0k/hr next to XP, gold and net gold.")
     Box("Show time to level", function() return db.showETA end, function(v) db.showETA = v; Render() end,
         "Adds \"lvl 42m\" to the XP row: how long to your next level at your current XP per hour.")
+    Box("Hide copper", function() return db.hideCopper end, function(v) db.hideCopper = v; Render() end,
+        "Shows gold and silver only (12g 34s instead of 12g 34s 56c) everywhere money is shown. Amounts under 1 silver still show their copper.")
     lockCheck = Box("Lock window position", function() return db.locked end, SetLocked,
         "Stops the windows being dragged by accident. Same as the padlock in the title bar.")
     Box("Show minimap button", function() return db.minimap.show end, function(v)
@@ -4672,7 +5194,7 @@ for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "
     "CHAT_MSG_COMBAT_HONOR_GAIN", "PLAYER_DEAD", "UPDATE_BATTLEFIELD_SCORE", "UPDATE_BATTLEFIELD_STATUS",
     "CHAT_MSG_COMBAT_FACTION_CHANGE", "PLAYER_MONEY", "QUEST_TURNED_IN", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ACCEPTED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
-    "MAIL_SHOW", "MAIL_CLOSED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "UPDATE_INVENTORY_DURABILITY",
+    "MAIL_SHOW", "MAIL_CLOSED", "MAIL_INBOX_UPDATE", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "UPDATE_INVENTORY_DURABILITY",
     "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "UNIT_AURA" }) do
     -- some events only exist on some clients (CRAFT_SHOW is gone on newer ones). Unit events are only wanted
     -- for you: registered for "player" alone, so other players' and mobs' buffs and casts (lots in groups) never reach us
@@ -4842,6 +5364,10 @@ function spend.FlightRowFrame()
     fr:SetScript("OnEnter", function(self)
         if not spend.FlightNow() and spend.CampNow() then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.CampTip(); GameTooltip:Show()
+            return
+        end
+        if not spend.FlightNow() and spend.CraftNow() then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.CraftTip(); GameTooltip:Show()
             return
         end
         if not spend.FlightNow() and spend.AfkNow() then
@@ -5198,9 +5724,121 @@ function spend.CampBar()
     return b
 end
 
--- the bar under the Time row: a flight comes first, then the sleeping bag or campfire, then AFK
+-- Crafting bar: while you craft, what you're making, how many are done of how many you asked for
+-- (Create All or the number box), and the time left: crafts still to go x the time each one takes.
+-- Stopping (moving, an interrupt, out of mats, Cancel) ends the game's queue, so the bar just goes away.
+function spend.CraftQueue(name, n)
+    n = tonumber(n)
+    if not n or n < 1 or n > 10000 then n = 1 end
+    spend.craftQ = { name = name, total = math.floor(n), done = 0, last = GetTime() }
+    if db.craftTimer and db.flightBar and not (spend.craftBar and spend.craftBar:IsShown()) then spend.CraftBar():Show() end
+end
+function spend.CraftQueueDone(name)
+    local q = spend.craftQ
+    if not (q and name == q.name) then return end
+    q.done, q.last = q.done + 1, GetTime()
+    if q.done >= q.total then spend.craftQ = nil end -- all made: the bar goes away
+end
+-- the craft being cast now: start and end (seconds), or nil
+function spend.CraftCast(q)
+    local name, _, _, st, en = (UnitCastingInfo or CastingInfo)("player")
+    local S = issecretvalue
+    if not name or (S and (S(name) or S(st) or S(en))) or name ~= q.name or not (st and en) then return nil end
+    return st / 1000, en / 1000
+end
+function spend.CraftNow(anyView) -- anyView: the separate bar, which shows whatever the window shows
+    local q = spend.craftQ
+    if not (q and db.craftTimer and (anyView or IsLive())) then return nil end
+    local st, en = spend.CraftCast(q)
+    if st then
+        q.last = GetTime()
+        q.len = en - st
+        if not q.first or q.done == 0 then q.first, q.doneAtFirst = st, q.done end -- the first craft seen (the bar can open mid-batch)
+        if st ~= q.st then q.doneAtSt = q.done end -- crafts finished before this one began
+        q.st, q.en = st, en
+    elseif GetTime() - q.last > 2 then -- nothing cast for 2 seconds: the batch stopped (or never started: no mats)
+        spend.craftQ = nil
+        return nil
+    end
+    return q.st and q or nil -- shows once the craft's cast is seen, so a Create with no mats never flashes it
+end
+function spend.CraftText()
+    local q = spend.craftQ
+    local now, casting = GetTime(), q.st and q.en and q.en > GetTime() and q.st <= GetTime()
+    -- each craft takes its cast time plus the short gap before the next one starts: measured once one is done
+    local seen = (q.doneAtSt or q.done) - (q.doneAtFirst or 0) -- crafts between the first one seen and the current one
+    local per = q.len and ((seen > 0 and q.st and q.first and q.st > q.first and (q.st - q.first) / seen) or (q.len + 0.3))
+    local frac = casting and q.len and q.len > 0 and math.min(1, (now - q.st) / q.len) or 0
+    local left = per and math.max(0, (q.total - q.done - (casting and 1 or 0)) * per + (casting and (q.en - now) or 0))
+    local label = "|cffffd100Crafting|r  " .. q.name .. (q.total > 1 and ("  |cff999999" .. q.done .. "/" .. q.total .. "|r") or "")
+    local value = left and string.format("|cffffe080%d:%02d|r", math.floor(left / 60), math.floor(left % 60)) or "|cff999999...|r"
+    return label, value, math.min(1, (q.done + frac) / q.total)
+end
+function spend.CraftTip()
+    local q = spend.craftQ
+    if not q then return end
+    TipTitle("Crafting: " .. q.name, (q.total > 1 and (q.done .. " of " .. q.total .. " made. ") or "")
+        .. "The time left is the crafts still to go times how long each one takes. Moving, getting interrupted or running out of mats stops crafting, and the bar goes away.")
+end
+function spend.CraftRow()
+    local fr = spend.flightRow
+    if not (fr and spend.CraftNow() and spend.flightLaid) then return end
+    local label, value, pct = spend.CraftText()
+    fr.label:SetText(label)
+    spend.SetApprox(fr.value, value, false)
+    fr.fill:SetColorTexture(1.00, 0.82, 0.20, 0.35)
+    fr.fill:SetWidth(math.max(1, (fr:GetWidth() or 200) * pct))
+    fr.fill:Show()
+end
+function spend.CraftBar()
+    local b = spend.craftBar
+    if b then return b end
+    b = CreateFrame("Frame", "SimpleSessionTrackerCraft", UIParent)
+    spend.craftBar = b
+    b:SetSize(220, 30)
+    b:SetFrameStrata("MEDIUM")
+    b:SetClampedToScreen(true)
+    b:SetMovable(true)
+    b:EnableMouse(true)
+    b:RegisterForDrag("LeftButton")
+    b:SetScript("OnDragStart", function(self) if not db.locked then self:StartMoving() end end)
+    b:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); db.craftPos = SnapWindow(self) end)
+    local p = db.craftPos
+    if p then b:SetPoint(p[1], UIParent, p[2], p[3], p[4]) else b:SetPoint("TOP", UIParent, "TOP", 0, -220) end
+    local bg = b:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.05, 0.06, 0.8)
+    b.fill = b:CreateTexture(nil, "ARTWORK")
+    b.fill:SetPoint("BOTTOMLEFT", 2, 2); b.fill:SetHeight(4)
+    b.fill:SetColorTexture(1.00, 0.82, 0.20, 0.9)
+    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    b.text:SetPoint("TOPLEFT", 6, -4); b.text:SetPoint("TOPRIGHT", -46, -4); b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
+    b.time = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    b.time:SetPoint("TOPRIGHT", -6, -4)
+    b:SetScript("OnUpdate", function(self)
+        local ok, err = pcall(function()
+            local q = db.flightBar and spend.CraftNow(true)
+            if not (db.flightBar and spend.craftQ) then self:Hide(); return end
+            self:SetAlpha(q and 1 or 0) -- waiting for the first cast: kept, but not shown yet
+            self:EnableMouse(q and true or false) -- and not catching clicks while unseen
+            if not q then return end
+            local label, value, pct = spend.CraftText()
+            self.text:SetText(label)
+            self.time:SetText(value)
+            self.fill:SetWidth(math.max(1, (self:GetWidth() - 4) * pct))
+        end)
+        if not ok then self:Hide(); spend.Oops("crafting bar", err) end
+    end)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); spend.CraftTip()
+        GameTooltip:AddLine("Drag to move the bar.", 0.6, 0.6, 0.6); GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    return b
+end
+
+-- the bar under the Time row: a flight comes first, then the sleeping bag or campfire, then crafting, then AFK
 function spend.SubTimerNow()
-    return spend.FlightNow() or spend.CampNow() or spend.AfkNow()
+    return spend.FlightNow() or spend.CampNow() or spend.CraftNow() or spend.AfkNow()
 end
 function spend.SubTimerRow()
     if spend.FlightNow() then
@@ -5208,6 +5846,8 @@ function spend.SubTimerRow()
         spend.FlightRow()
     elseif spend.CampNow() then
         spend.CampRow()
+    elseif spend.CraftNow() then
+        spend.CraftRow()
     else
         spend.AfkRow()
     end
@@ -5337,6 +5977,7 @@ function spend.BarsNow()
     end
     if spend.CampCur() and not (spend.campBar and spend.campBar:IsShown()) then spend.CampBar():Show() end
     if spend.meal and db.foodTimer and not spend.mealBarBroken and not (spend.mealBar and spend.mealBar:IsShown()) then spend.MealBar():Show() end
+    if spend.craftQ and db.craftTimer and not (spend.craftBar and spend.craftBar:IsShown()) then spend.CraftBar():Show() end
 end
 -- health and mana as 0-1 (nil if unknown or not a mana user)
 function spend.MealPools()
@@ -5543,6 +6184,7 @@ ev:SetScript("OnUpdate", function(_, dt)
     if ses and spend.isAfk then spend.AddAfk(ses, dt) end
     acc = acc + dt
     if acc >= 1 then
+        if db and spend.seenReady and time() - (db.lastSeen or 0) >= 60 then db.lastSeen = time() end -- last time we were playing (crash-safe)
         -- the second just gone goes to its profession under the same activity the Time row counted it as,
         -- so the Professions lines add up to the Professions total
         local sec = acc
@@ -5758,6 +6400,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
             print(TAG .. "new session started (reset on login is on).")
         end
         if db.run and not (db.run.pvp and db.recordPvP or not db.run.pvp and db.recordDungeons) then FinishRun() end
+        -- logged in outside: the pause started at logout (lastSeen is kept fresh every minute, so a crash
+        -- doesn't leave an old time behind; never earlier than the run's own start)
+        spend.loggedOutAt = isInitialLogin and db.lastSeen and math.max(db.lastSeen, db.run and db.run.started or 0) or nil
+        spend.seenReady = true -- the logout time has been read: lastSeen can now be refreshed
         CheckZone()
         local _, kind = IsInInstance()
         bgKB = (kind == "pvp") and 0 or nil -- a new battleground starts at 0 killing blows
@@ -5891,7 +6537,20 @@ ev:SetScript("OnEvent", function(_, event, ...)
         SetMoneyContext("trainer", event == "TRAINER_SHOW")
     elseif event == "TAXIMAP_OPENED" or event == "TAXIMAP_CLOSED" then
         SetMoneyContext("taxi", event == "TAXIMAP_OPENED")
+    elseif event == "MAIL_INBOX_UPDATE" then
+        pcall(spend.MailSnap) -- which mail's gold just left the inbox
+        -- a mail left the inbox: a place in it may now hold a different mail, so the twice-seen checks start over.
+        -- Only then: the inbox also updates while a mail is still there (its gold on the way), and a second call
+        -- for that same mail must still count once.
+        local n = GetInboxNumItems and GetInboxNumItems() or 0
+        if spend.inboxN and n < spend.inboxN then
+            if spend.ah and spend.ah.seen then wipe(spend.ah.seen) end
+            if spend.mail and spend.mail.seen then wipe(spend.mail.seen) end
+        end
+        spend.inboxN = n
     elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
+        pcall(spend.MailSnapReset)
+        spend.inboxN = nil
         SetMoneyContext("mail", event == "MAIL_SHOW")
     elseif event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then
         SetMoneyContext("auction", event == "AUCTION_HOUSE_SHOW")
@@ -5994,6 +6653,12 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         SetShown(true)
     elseif cmd == "options" or cmd == "config" or cmd == "settings" then
         ToggleOptions()
+    elseif cmd == "endrun" then
+        if db.run then
+            local pvp = db.run.pvp
+            FinishRun()
+            if not pvp then CheckZone() end
+        else print(TAG .. "no dungeon run is open.") end -- still inside: a new run waits for its first kill
     elseif cmd == "runs" or cmd == "history" then
         SetShown(true); ToggleMenu()
     elseif cmd == "sources" then
@@ -6028,7 +6693,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "scale" and tonumber(arg) then
         db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
     else
-        print(TAG .. "/sst reset | defaults | week | pause | lock | hide | show | options | runs | sources | days | goal | report [say|party|raid|guild] | minimap | scale <0.5-2>")
+        print(TAG .. "/sst reset | defaults | week | pause | endrun | lock | hide | show | options | runs | sources | days | goal | report [say|party|raid|guild] | minimap | scale <0.5-2>")
     end
     Render()
 end

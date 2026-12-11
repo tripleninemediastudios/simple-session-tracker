@@ -21,7 +21,7 @@ Four rows are on by default. Turn the others on in settings.
 | **Time** | How long the session has run. Click it to see the split: in combat, dead, flight paths, professions (click it for the time in each profession, crafting and gathering, like fishing and disenchanting), mounted, sleeping bag, campfire, eating and drinking, AFK, in town, out and about. Hover it for the time to level 60 at your recent, session, lifetime and goal pace |
 | **XP** | XP gained, XP per hour, time to next level (and to 60 when you hover) and a "rested" tag. Click it for XP by mob (with kill counts) and quest XP |
 | **Loot (vendor)** | Gold looted (from mobs, chests, group shares and quest rewards) plus the vendor value of looted items. Click it for gold by source and items with counts |
-| **Net gold** | Your real gold change: everything gained minus everything spent. Click it for Gained and Spent by type |
+| **Net gold** | Your real gold change: everything gained minus everything spent. Click it for Gained and Spent by type. Auction sales and Mail from players are separate lines; gold mailed between your own characters is a transfer and isn't counted unless you turn that on (gold to and from other players counts). Click Mail from players for gold by sender (your characters marked alt), items received, COD paid, gold sent and postage |
 | Loot (auction) *(extra)* | Gold looted plus what your loot is worth at the auction house, from TSM or Auctionator (pick which in settings, TSM by default). Turn it on next to Loot (vendor) to see both |
 | Quests *(extra)* | Quests turned in, with their XP and gold |
 | Expenses *(extra)* | Repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank and stable slots |
@@ -33,10 +33,12 @@ Four rows are on by default. Turn the others on in settings.
 | Combat *(extra)* | Share of time in combat, number of fights, average fight |
 | PvP *(extra)* | Pick any of honorable kills, honor, killing blows, deaths, wins and losses, rank |
 
+Hover a line in an opened row for more: items show the game's own item tooltip, and mobs and other sources show what they gave you (kills, XP, XP per kill, gold, gold per kill, value per kill).
+
 Hover any row for details, like XP per kill, kills to level, best drops and loot by quality.
 
 ### Dungeon runs, history and graphs
-- **Dungeon runs:** each dungeon or raid run is tracked on its own, and the session keeps counting too. The run timer starts with your first kill, not when you zone in. Inside, the window shows the run. When you leave, the run is saved. A corpse run keeps it open for 10 minutes.
+- **Dungeon runs:** each dungeon or raid run is tracked on its own, and the session keeps counting too. The run timer starts with your first kill, not when you zone in. Inside, the window shows the run. Leave and walk back in (corpse run, hearth to town, a quick repair) and the run pauses, then carries on where it was. It ends and is saved when you reset the dungeon, when you enter a different dungeon, after 90 minutes outside, or with `/sst endrun` (handy after a reset by the party leader).
 - **Battlegrounds:** each battleground or arena is saved like a run, with win or loss.
 - **History:** pressing reset keeps the old session. Click the window title to switch between the current session, past sessions, dungeon runs and single days. Everything is kept.
 - **Graph:** a resizable window with numbers and gridlines. Days, weeks or months over the last 7, 14, 30 or 90, or all time, for this character, another one or all of them (split into one line per character if you like). Pick from 16 stats, including XP, gold, net gold, income, expenses, auction house, time, kills, quests, deaths, levels and honor. Show it as a line or as bars, per hour or as a running total, with average and goal lines. Compare with the previous period or a second stat. Switch to **This session** to see the current session minute by minute. Hover anywhere for that point; click a day to open it in the main window.
@@ -44,7 +46,8 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 - **Sleeping bag and campfire timers:** in a sleeping bag, a bar counts down until your Well-Rested stacks are full. At a campfire, it counts down the minute until your camp buffs start.
 - **Eating & drinking timer:** while you eat or drink, a bar counts down the meal and shows your health and mana. It turns green with "you can get up" once there's nothing more to gain: you're full, and any Well Fed buff from buff food has landed. Getting attacked or standing up just ends it.
 - **AFK timer:** the moment you go AFK, a bar under the Time row counts up how long you've been away.
-- **Timer bars anywhere:** the flight, sleeping bag, campfire and eating bars show under the Time row, also in dungeon runs. Each can be turned off, and they can also be shown as their own small bars you drag anywhere.
+- **Crafting timer:** while you craft, a bar shows how many are done of how many you asked for (12/30 with Create All) and the time left for the whole batch.
+- **Timer bars anywhere:** the flight, sleeping bag, campfire, eating and crafting bars show under the Time row, also in dungeon runs. Each can be turned off, and they can also be shown as their own small bars you drag anywhere.
 - **Lifetime totals (optional):** a running total for this character and one for your whole account that never resets and keeps counting while the session is paused. You're asked once; change it any time in settings.
 - **Weekly summary:** the first time you log in on a new week, a one-line recap of last week in your chat (only you see it).
 - **Sources window:** bars showing which mobs give you the most XP or gold.
@@ -63,7 +66,7 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 **Minimap button:** left-click to show or hide, right-click for settings, shift-click to reset, drag to move.
 
 ### Settings
-Choose rows, what the PvP row shows, and where auction prices come from (TSM or Auctionator). Turn each timer bar on or off (flight, sleeping bag, campfire, eating & drinking, AFK) and choose to also show any of them as its own bar you can drag anywhere on screen. Also: per-hour rates, time to level, lock, minimap button, size, width and background opacity, recording dungeon runs and battlegrounds, pausing while AFK (the Time tooltip shows your AFK time either way), resetting on login, and gold and XP per hour goals: your rate turns green when you beat the goal and orange when you're under it. The XP goal rises as you level; set its pace with a slider from Relaxed to Top levelers, with a red Power farming end. It's on by default at the suggested pace. **Restore defaults** puts everything back to the recommended set and keeps your data.
+Choose rows, what the PvP row shows, and where auction prices come from (TSM or Auctionator). Turn each timer bar on or off (flight, sleeping bag, campfire, eating & drinking, crafting, AFK) and choose to also show any of them as its own bar you can drag anywhere on screen. Also: per-hour rates, time to level, hide copper (gold and silver only), counting gold mailed between your characters, lock, minimap button, size, width and background opacity, recording dungeon runs and battlegrounds, pausing while AFK (the Time tooltip shows your AFK time either way), resetting on login, and gold and XP per hour goals: your rate turns green when you beat the goal and orange when you're under it. The XP goal rises as you level; set its pace with a slider from Relaxed to Top levelers, with a red Power farming end. It's on by default at the suggested pace. **Restore defaults** puts everything back to the recommended set and keeps your data.
 
 ### Commands
 | Command | Does |
@@ -72,6 +75,7 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM or 
 | `/sst reset` | Start a new session (the old one is kept) |
 | `/sst defaults` | Put the settings back to the defaults |
 | `/sst pause` | Pause or resume the timer |
+| `/sst endrun` | End and save the dungeon run now |
 | `/sst lock` | Lock the window in place (toggle) |
 | `/sst hide` / `/sst show` | Hide or show the window |
 | `/sst options` | Open settings |
