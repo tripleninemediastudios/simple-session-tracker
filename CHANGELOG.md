@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.5.15
 
+- Flight times: 6 routes updated from real timed flights.
 - Fix: standing up in a sleeping bag without moving off it no longer keeps the sleeping bag timer counting. The bar shows "Stood up" and starts over when you lie back down (stacks only build lying down).
 - Fix: the sleeping bag timer counts the Well-Rested stacks you already have. With 1 stack it now shows 2 minutes (a minute per stack still needed) instead of a 1-minute "refresh", and the bar shows your real stacks (1/3, 2/3). Only with all 3 stacks is it a 1-minute refresh.
 - Fix: the window title's tooltip goes away when you click it and stays away while the session list is open.
