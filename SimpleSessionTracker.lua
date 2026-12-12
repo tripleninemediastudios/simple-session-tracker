@@ -3057,6 +3057,9 @@ local function BuildFrame()
     -- one click: the session / run list. Double-click: shrink to one line and back.
     tb:SetScript("OnClick", function(self)
         if self.dragging then self.dragging = nil; return end
+        -- a click hides the tooltip until the cursor leaves the title (the list it opens is in the way)
+        self.noTip = true
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
         if C_Timer and C_Timer.After then
             self.pending = true
             C_Timer.After(0.3, function()
@@ -3085,10 +3088,11 @@ local function BuildFrame()
         local left = titleText:GetLeft()
         local x = GetCursorPosition() / self:GetEffectiveScale()
         local over = left and x >= left - 2 and x <= left + titleText:GetStringWidth() + 2
+        if self.noTip or (menu and menu:IsShown()) then over = false end -- no tooltip while the list is open
         if over and not GameTooltip:IsOwned(self) then TitleTip(self)
         elseif not over and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
     end)
-    tb:SetScript("OnLeave", function(self) if GameTooltip:IsOwned(self) then GameTooltip:Hide() end end)
+    tb:SetScript("OnLeave", function(self) self.noTip = nil; if GameTooltip:IsOwned(self) then GameTooltip:Hide() end end)
 
     for _, def in ipairs(ROWS) do
         local r = CreateFrame("Frame", nil, frame)
