@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Dungeon runs: a reset by your party leader is now noticed too. SST reads which copy of the dungeon each enemy belongs to (a reset makes a new copy), so the first enemy you see in a new copy saves the old run (ended when you left) and starts a new one. Only enemies of that dungeon count, never pets, friendly NPCs or units from another map. Before, only your own reset was noticed, and a leader's reset kept the old run going for up to 90 minutes.
+
 ## 1.5.15
 
 - Flight times: 6 routes updated from real timed flights.
