@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Flight times: 4 more routes updated from real timed flights.
+
 ## 1.5.15
 
 - Flight times: 6 routes updated from real timed flights.
