@@ -4937,7 +4937,7 @@ local function BuildOptions()
         if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
         if not v and spend.campBar and not spend.CampCur() then spend.campBar:Hide() end
         Render()
-    end, "In a sleeping bag: counts down until your Well-Rested stacks are full. 3 minutes from nothing, 1 minute if you already have Well-Rested. Getting up just ends it.")
+    end, "In a sleeping bag: counts down until your Well-Rested stacks are full. A minute for each stack you still need (3 minutes from nothing), or 1 minute to refresh all 3. Getting up just ends it.")
     Box("Campfire", function() return db.fireTimer end, function(v)
         db.fireTimer = v
         if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
@@ -5569,8 +5569,8 @@ function spend.FlightResume()
 end
 
 -- Sleeping bag timer. Lying in a WoW Forever sleeping bag gives you the "Resting" buff, and each minute in it
--- adds a stack of Well-Rested (1% XP each, 3 max, lasts 2 hours). From nothing that takes 3 minutes; if you
--- already have Well-Rested, 1 minute refreshes all 3 stacks. Getting up early just ends the timer.
+-- adds a stack of Well-Rested (1% XP each, 3 max, lasts 2 hours): a minute per stack still needed (3 from
+-- nothing); with all 3 already, 1 minute refreshes them. Getting up early just ends the timer.
 spend.camp = {}
 spend.aura = aura -- the event handler reaches it through spend: it is at Lua's 60-upvalue limit
 
@@ -5611,7 +5611,7 @@ function spend.CampCur()
     return (db.campTimer and spend.camp.cur) or (db.fireTimer and spend.camp.fire) or nil
 end
 -- Standing up on the bag: the game can keep "Resting" while you stand on it without moving off, but the
--- stacks only build lying down. A stand-up (jump, the sit/stand key, /stand) holds the bar at "stood up";
+-- stacks only build lying down. A stand-up (a step, jump, the sit/stand key, /stand) holds the bar at "stood up";
 -- lying back down (the sit/stand key, /sit, /sleep, or the Resting buff renewed) starts a fresh timer.
 function spend.CampStand(up)
     local cur = spend.camp.cur
@@ -5624,6 +5624,11 @@ function spend.CampStand(up)
     end
 end
 spend.Hook("JumpOrAscendStart", function() pcall(spend.CampStand, true) end)
+-- a step, even one that stays on the bag, stands you up too (turning doesn't)
+for _, name in ipairs({ "MoveForwardStart", "MoveBackwardStart", "StrafeLeftStart", "StrafeRightStart",
+    "MoveAndSteerStart", "ToggleAutoRun" }) do
+    spend.Hook(name, function() pcall(spend.CampStand, true) end)
+end
 spend.Hook("SitStandOrDescendStart", function() -- toggles: stands you up, or sits / lies you back down
     local cur = spend.camp.cur
     pcall(spend.CampStand, not (cur and cur.standing))
@@ -5641,6 +5646,8 @@ function spend.CampCheck()
     local stacks, wrExp = b.wrStacks, b.wrExp
     -- stood up, then the game put Resting on again (clicked the bag to lie back down): start over
     if on and c.cur and c.cur.standing and expires and c.cur.restExp and expires ~= c.cur.restExp then c.cur = nil end
+    -- while lying down, follow the game's own renewals so only one after standing up counts
+    if on and c.cur and not c.cur.standing then c.cur.restExp = expires end
     if on and not c.cur then
         local now = GetTime()
         -- each minute lying down adds a stack, so the time is the stacks still needed: 1 stack = 2 minutes.
@@ -5697,7 +5704,10 @@ function spend.CampText()
     end
     if cur.done then return "|cff66ff66Well-Rested x3|r  |cff999999you can get up|r", "|cff66ff66done|r", 1 end
     if cur.standing then -- stood up on the bag: the timer starts over when you lie back down
-        return "|cffa0e0a0Stood up|r  |cff999999lie down to restart|r", string.format("|cff999999%d:%02d|r", math.floor(cur.len / 60), math.floor(cur.len % 60)), 0
+        -- what a fresh timer would be: a minute per stack still needed, or a 1-minute refresh at 3
+        local have = math.min(3, cur.stacks or 0)
+        local again = have >= 3 and 60 or (3 - have) * 60
+        return "|cffa0e0a0Stood up|r  |cff999999lie down to restart|r", string.format("|cff999999%d:%02d|r", math.floor(again / 60), again % 60), 0
     end
     local left = math.max(0, cur.len - t)
     local label = cur.refresh and "|cffa0e0a0Sleeping|r  |cff999999refreshing|r"
@@ -5714,7 +5724,7 @@ function spend.CampTip()
     end
     TipTitle("Sleeping bag", cur.done and "Your Well-Rested stacks are full (3% more XP for 2 hours). You can get up."
         or cur.standing and "You stood up, so the stacks stopped building. Lie back down and the timer starts over."
-        or cur.refresh and "You already had Well-Rested, so 1 minute in the bag refreshes all 3 stacks. Getting up early just stops the timer."
+        or cur.refresh and "You already had all 3 Well-Rested stacks, so 1 minute in the bag refreshes them. Getting up early just stops the timer."
         or "Each minute in the bag adds a stack of Well-Rested (1% more XP each, 3 max, lasts 2 hours). Getting up early just stops the timer.")
 end
 function spend.CampRow()
