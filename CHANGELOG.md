@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Net gold: gold paid at the transmogrifier now has its own "Transmog" line under Spent (it used to land in "Other").
+
 ## 1.5.15
 
 - Flight times: 6 routes updated from real timed flights.
