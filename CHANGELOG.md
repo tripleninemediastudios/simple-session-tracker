@@ -6,6 +6,8 @@
 
 - Flight times: 4 more routes updated from real timed flights.
 
+- New Bosses row for dungeon and raid runs (on by default; Settings > Extra rows). It shows bosses killed out of the total, like "4/20". Click it to see each boss: killed (green, with the run time at the kill) or still to go. Rare, summoned and event bosses show when you kill them but don't count. In dungeons with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme) only the wings you've killed a boss in count. When the last boss is down the run is cleared: it ends and is saved right away. Leftover trash in that copy starts no new run; your own reset, a boss kill (a reset copy or a wing you haven't done) or 90 minutes outside does. Saved runs keep their boss times. Boss lists come from the game's own encounter list.
+
 ## 1.5.15
 
 - Flight times: 6 routes updated from real timed flights.
