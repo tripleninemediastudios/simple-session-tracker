@@ -85,6 +85,7 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM or 
 | `/sst days` | Show or hide the graph |
 | `/sst week` | Show last week's and this week's summary |
 | `/sst goal gold 10` / `/sst goal xp 60000` / `/sst goal xp auto` / `/sst goal xp 120%` / `/sst goal off` | Set per-hour goals (auto or 120% = an XP goal that rises as you level, at that pace) |
+| `/sst bug` | Report a bug: the link, plus your version and last errors to copy |
 | `/sst report` (`say`, `party`, `raid`, `guild`) | Post a one-line summary to chat |
 | `/sst minimap` | Show or hide the minimap button |
 | `/sst scale 1.2` | Resize (0.5 to 2) |
@@ -100,7 +101,7 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM or 
 
 ### Feedback
 
-Found a bug, want a feature, or have an idea? Leave a comment here or open an issue on the Issues link. Every report is read.
+Found a bug, want a feature, or have an idea? Leave a comment here or open an issue on the Issues link. In game, **Report a bug** in settings (or `/sst bug`) gives you the link plus your version and last errors to paste in. Every report is read.
 
 ---
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- New "Report a bug" button in settings (or `/sst bug`): a small window with the link to report a bug or ask for a feature, and a line with your version, game build and last saved errors, each ready to copy.
+
 - Net gold: gold paid at the transmogrifier now has its own "Transmog" line under Spent (it used to land in "Other").
 
 - Flight times: 4 more routes updated from real timed flights.
