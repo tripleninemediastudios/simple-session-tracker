@@ -52,6 +52,10 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 - **Lifetime totals (optional):** a running total for this character and one for your whole account that never resets and keeps counting while the session is paused. You're asked once; change it any time in settings.
 - **Weekly summary:** the first time you log in on a new week, a one-line recap of last week in your chat (only you see it).
 - **Sources window:** bars showing which mobs give you the most XP or gold.
+- **Drop rates:** hover an item in an opened row to see how often it dropped from each source ("1 per 3.2 kills", "1.6 per node").
+- **Farm goals:** `/sst farm 40 Thorium Ore` tracks what you loot toward a target, with items per hour and the time left.
+- **Your characters:** every character's level, gold, rested XP and when you last played it, in one list (bottom of the window title's list).
+- **Best clears:** your fastest full clear of each dungeon, with "new best clear" when you beat it.
 
 ### Buttons
 **Title bar** (left to right)
@@ -85,6 +89,8 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM, Fo
 | `/sst days` | Show or hide the graph |
 | `/sst week` | Show last week's and this week's summary |
 | `/sst goal gold 10` / `/sst goal xp 60000` / `/sst goal xp auto` / `/sst goal xp 120%` / `/sst goal off` | Set per-hour goals (auto or 120% = an XP goal that rises as you level, at that pace) |
+| `/sst farm 40 Thorium Ore` / `/sst farm` / `/sst farm off` | Set a farm goal (or shift-click an item), see progress, clear goals |
+| `/sst alts` | Open the list to see your characters |
 | `/sst report` (`say`, `party`, `raid`, `guild`) | Post a one-line summary to chat |
 | `/sst minimap` | Show or hide the minimap button |
 | `/sst scale 1.2` | Resize (0.5 to 2) |

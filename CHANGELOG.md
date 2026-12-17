@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Auction prices can now come from Forever Profiteer too (its usual price), next to TSM and Auctionator. Pick which one is asked first under Settings > Extra rows (Prices); the others fill in items it doesn't know.
+
+- Drop rates: hover an item in an opened row (Loot, Professions) to see how often it came from each source: "1 per 3.2 kills" for mobs, "1.6 per node" for mining and herbs, per catch for fishing.
+
+- Farm goals: `/sst farm 40 Thorium Ore` (or shift-click the item) counts what you loot from then on, with items per hour and the time left. Progress shows when you hover the Loot rows or the item, and a chat line tells you when it's reached. `/sst farm` shows progress, `/sst farm off` clears them.
+
+- Your characters: hover "Your characters" at the bottom of the window title's list (or `/sst alts`) for each character's level, gold, rested XP (estimated while logged out) and when you last played it, plus your gold on all of them. Each character shows after its next login.
+
+- Best clear: a dungeon run with every boss down that beats your fastest one says "new best clear" in chat, and the run's hover shows your best time.
+
+- XP tooltip: under Rested XP, where your rested XP runs out (the level and how far into it) and how big the pool is in levels.
+
 - Net gold: gold paid at the transmogrifier now has its own "Transmog" line under Spent (it used to land in "Other").
 
 - Flight times: 4 more routes updated from real timed flights.
