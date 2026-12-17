@@ -97,6 +97,10 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM or 
 - Never gets in your way: if something goes wrong, it skips that step and keeps going. No error popups, at most one short line in chat.
 - Read-only: it listens to normal game events and draws text. It automates nothing.
 
+### Feedback
+
+Found a bug, want a feature, or have an idea? Leave a comment here or open an issue on the Issues link. Every report is read.
+
 ---
 
 ## Changelog
