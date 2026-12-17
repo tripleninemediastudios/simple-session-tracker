@@ -609,7 +609,7 @@ end
 ------------------------------------------------------------------------
 -- real gold in and out (from the game's money total), sorted by where you were
 ------------------------------------------------------------------------
-local EXP_LABEL = { merchant = "Vendor purchases", trainer = "Training", taxi = "Flight paths", mail = "Mail postage", auction = "Auction house" }
+local EXP_LABEL = { merchant = "Vendor purchases", trainer = "Training", taxi = "Flight paths", mail = "Mail postage", auction = "Auction house", transmog = "Transmog" }
 
 -- exact spends: the game function that costs gold is watched (hooksecurefunc never taints),
 -- and the next drop in gold is filed under it. amount = nil takes whatever is left.
@@ -4869,7 +4869,7 @@ local function BuildOptions()
         value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted and vendor value at the top, then items by where they dropped.",
         lootah = "Gold looted plus what your looted items are worth at the auction house, from TSM (or Auctionator if TSM doesn't know the item). Items neither knows count at vendor price. Needs TSM or Auctionator; turn it on next to Loot (vendor) to see both.",
         net = "Your real gold change: all income minus all expenses. Hover for the breakdown.",
-        exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots.",
+        exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots, transmog.",
         zones = "Time in each zone with XP and gold per hour there, to find the best place to level or farm.",
         ah = "Auction house trading: gold made and spent per item, deposits, and expired or cancelled auctions. Click the row for the lists.",
         gather = "Your professions: what you gathered and what it's worth, and what you crafted: time, mats used vs what you made is worth, profit. Uses TSM (or Auctionator) prices when you have them, else vendor prices. Click a profession for details.",
@@ -5199,6 +5199,7 @@ for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "
     "CHAT_MSG_COMBAT_FACTION_CHANGE", "PLAYER_MONEY", "QUEST_TURNED_IN", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ACCEPTED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
     "MAIL_SHOW", "MAIL_CLOSED", "MAIL_INBOX_UPDATE", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "UPDATE_INVENTORY_DURABILITY",
+    "TRANSMOGRIFY_OPEN", "TRANSMOGRIFY_CLOSE",
     "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "UNIT_AURA" }) do
     -- some events only exist on some clients (CRAFT_SHOW is gone on newer ones). Unit events are only wanted
     -- for you: registered for "player" alone, so other players' and mobs' buffs and casts (lots in groups) never reach us
@@ -6607,6 +6608,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
         SetMoneyContext("mail", event == "MAIL_SHOW")
     elseif event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then
         SetMoneyContext("auction", event == "AUCTION_HOUSE_SHOW")
+    elseif event == "TRANSMOGRIFY_OPEN" or event == "TRANSMOGRIFY_CLOSE" then
+        SetMoneyContext("transmog", event == "TRANSMOGRIFY_OPEN")
     elseif event == "UPDATE_INVENTORY_DURABILITY" then
         if ctxOpen and moneyCtx == "merchant" and GetRepairAllCost and lastRepairCost == nil then lastRepairCost = GetRepairAllCost() or 0 end
     elseif event == "CHAT_MSG_COMBAT_FACTION_CHANGE" then
