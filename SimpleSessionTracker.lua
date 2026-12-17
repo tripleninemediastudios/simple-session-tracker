@@ -1224,8 +1224,8 @@ function spend.CraftOpen(kind)
     if kind then c.closedAt = nil end
     if c.prof == "UNKNOWN" or c.prof == "" then c.prof = nil end
 end
--- What an item is worth, in copper each: the auction price from TSM or Auctionator (both optional; the
--- "Auction prices from" setting picks which is asked first, TSM by default, the other fills gaps),
+-- What an item is worth, in copper each: the auction price from TSM, Forever Profiteer or Auctionator (all optional;
+-- the "Prices" setting picks which is asked first, TSM by default, the others fill gaps),
 -- otherwise what a vendor pays. Second value: the vendor price; third: true if AH.
 spend.priceFrom = {
     tsm = function(id)
@@ -1239,7 +1239,22 @@ spend.priceFrom = {
         local ok, v = pcall(api.GetAuctionPriceByItemID, "SimpleSessionTracker", id) -- last-scanned price
         if ok and type(v) == "number" and v > 0 then return v end
     end,
+    -- Forever Profiteer has no public price API: its global table (ForeverProfiteer) is read gently, every step
+    -- checked, so a change on its side just means no price from it. Its "usual price" (median of recent daily
+    -- lows), else the lowest listing now.
+    profiteer = function(id)
+        local fp = ForeverProfiteer
+        local m = type(fp) == "table" and type(fp.Market) == "table" and fp.Market
+        if not m then return nil end
+        for _, fn in ipairs({ m.Reference, m.Current }) do
+            if type(fn) == "function" then
+                local ok, v = pcall(fn, id)
+                if ok and type(v) == "number" and v > 0 then return math.floor(v + 0.5) end
+            end
+        end
+    end,
 }
+spend.PRICE_ORDER = { "tsm", "profiteer", "auctionator" } -- the chosen source first, then these fill gaps
 -- item name -> item ID, so a list line can show the real item tooltip (lists keep names only).
 -- One small entry per item ever seen, account-wide: an item one character saw works for all of them.
 function spend.ItemIDs()
@@ -1265,8 +1280,14 @@ function spend.ItemValue(link)
     local iname, _, _, _, _, _, _, _, _, _, vend = GetInfo(link)
     vend = vend or 0
     spend.NoteItem(iname, id)
-    local first = (db and db.ahSource == "auctionator") and "auctionator" or "tsm"
-    local ah = spend.priceFrom[first](id) or spend.priceFrom[first == "tsm" and "auctionator" or "tsm"](id)
+    local first = db and spend.priceFrom[db.ahSource or ""] and db.ahSource or "tsm"
+    local ah = spend.priceFrom[first](id)
+    if not ah then
+        for _, k in ipairs(spend.PRICE_ORDER) do
+            if k ~= first then ah = spend.priceFrom[k](id) end
+            if ah then break end
+        end
+    end
     return ah or vend, vend, ah ~= nil
 end
 
@@ -1963,7 +1984,7 @@ end
 
 function spend.ProfTip(seg)
     TipTitle("Professions", "What you gathered and what it's worth, and what you crafted: time, mats used vs what you made is worth, and the profit. "
-        .. "Prices are auction prices from TSM (or Auctionator if TSM doesn't know the item), marked AH, otherwise vendor prices. Click a profession to open it.")
+        .. "Prices are auction prices from TSM, Forever Profiteer or Auctionator (pick which in settings), marked AH, otherwise vendor prices. Click a profession to open it.")
     local list = spend.ProfData(seg)
     if #list == 0 then GameTooltip:AddLine("None yet.", 0.6, 0.6, 0.6) end
     for _, d in ipairs(list) do
@@ -2205,8 +2226,8 @@ local function RowTip(r)
     elseif k == "lootah" then
         local tsm = TSM_API and TSM_API.GetCustomPriceValue
         local atr = Auctionator and Auctionator.API and Auctionator.API.v1
-        TipTitle("Loot (auction)", "Gold you looted plus what your looted items are worth at the auction house: " .. (db.ahSource == "auctionator" and "Auctionator's last scan, or TSM's market value if Auctionator doesn't know the item" or "TSM's market value, or Auctionator's last scan if TSM doesn't know the item") .. " (change it in settings). Items neither knows count at vendor price. Quest reward items stay at vendor price. Prices are taken when you loot. Loot from before this row existed counts at vendor price.")
-        if not (tsm or atr) then GameTooltip:AddLine("TSM or Auctionator isn't loaded, so this matches the vendor value.", 1, 0.5, 0.3, true) end
+        TipTitle("Loot (auction)", "Gold you looted plus what your looted items are worth at the auction house: " .. (db.ahSource == "auctionator" and "Auctionator's last scan" or db.ahSource == "profiteer" and "Forever Profiteer's usual price" or "TSM's market value") .. ", or another installed price addon (TSM, Forever Profiteer, Auctionator) if that one doesn't know the item" .. " (change it in settings). Items neither knows count at vendor price. Quest reward items stay at vendor price. Prices are taken when you loot. Loot from before this row existed counts at vendor price.")
+        if not (tsm or atr or type(ForeverProfiteer) == "table") then GameTooltip:AddLine("No price addon (TSM, Forever Profiteer or Auctionator) is loaded, so this matches the vendor value.", 1, 0.5, 0.3, true) end
         local t = s.coin + (s.lootAH or s.loot)
         TipLine("Per hour", Money(PerHour(t)))
         local qGold, qLoot = s.src.coin[SRC_QUEST] or 0, s.src.loot[SRC_QUEST] or 0
@@ -5026,12 +5047,12 @@ local function BuildOptions()
         xp = "XP gained, per hour and time to level. Hover for kills, quest vs kill XP and rested XP.",
         quests = "Quests turned in with their XP and gold rewards.",
         value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted and vendor value at the top, then items by where they dropped.",
-        lootah = "Gold looted plus what your looted items are worth at the auction house, from TSM (or Auctionator if TSM doesn't know the item). Items neither knows count at vendor price. Needs TSM or Auctionator; turn it on next to Loot (vendor) to see both.",
+        lootah = "Gold looted plus what your looted items are worth at the auction house, from TSM, Forever Profiteer or Auctionator (pick which in settings; the others fill gaps). Items none of them knows count at vendor price. Needs one of them; turn it on next to Loot (vendor) to see both.",
         net = "Your real gold change: all income minus all expenses. Hover for the breakdown.",
         exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots, transmog.",
         zones = "Time in each zone with XP and gold per hour there, to find the best place to level or farm.",
         ah = "Auction house trading: gold made and spent per item, deposits, and expired or cancelled auctions. Click the row for the lists.",
-        gather = "Your professions: what you gathered and what it's worth, and what you crafted: time, mats used vs what you made is worth, profit. Uses TSM (or Auctionator) prices when you have them, else vendor prices. Click a profession for details.",
+        gather = "Your professions: what you gathered and what it's worth, and what you crafted: time, mats used vs what you made is worth, profit. Uses TSM, Forever Profiteer or Auctionator prices when you have one, else vendor prices. Click a profession for details.",
         skills = "Skill points gained in professions and weapon skills.",
         rep = "Reputation gained per faction.",
         combat = "Share of time spent in combat, and number of fights.",
@@ -5060,8 +5081,8 @@ local function BuildOptions()
         if def.key == "lootah" then
             -- where auction prices come from: pick one (radio buttons), TSM by default
             local radios = {}
-            local tip = "Where auction prices come from, for Loot (auction) and Professions. The other addon only fills in items the chosen one doesn't know. Prices are taken when you loot, so a change counts for new loot only."
-            for _, opt in ipairs({ { "tsm", "Prices: TSM" }, { "auctionator", "Prices: Auctionator" } }) do
+            local tip = "Where auction prices come from, for Loot (auction) and Professions. The others only fill in items the chosen one doesn't know. Prices are taken when you loot, so a change counts for new loot only."
+            for _, opt in ipairs({ { "tsm", "Prices: TSM" }, { "profiteer", "Prices: Forever Profiteer" }, { "auctionator", "Prices: Auctionator" } }) do
                 local key = opt[1]
                 local cb = Box(opt[2], function() return (db.ahSource or "tsm") == key end, function()
                     db.ahSource = key
@@ -6451,7 +6472,7 @@ local function OnLoot(msg)
     local src, prof
     if quest then src = SRC_QUEST else src, prof = CurrentLootSource() end
     itemName = itemName or link:match("%[(.-)%]") or link
-    -- every item is also valued at its auction price when TSM or Auctionator knows it (else vendor price),
+    -- every item is also valued at its auction price when TSM, Forever Profiteer or Auctionator knows it (else vendor price),
     -- for the Loot (auction) row and gathering; quest rewards keep their vendor value
     local p, _, isAH = spend.ItemValue(link)
     local aval = quest and value or p * count
