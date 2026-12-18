@@ -1029,15 +1029,24 @@ function spend.Install()
         end)
     end
     local function COD(i)
-        local cod = GetInboxHeaderInfo and select(6, GetInboxHeaderInfo(i)) or 0
-        if (cod or 0) > 0 then
+        if not GetInboxHeaderInfo then return end
+        local _, _, _, subject, _, cod = GetInboxHeaderInfo(i)
+        cod = spend.Seen(cod) and tonumber(cod) or 0
+        local snap = spend.mail.codAt and spend.mail.codAt[i]
+        if cod <= 0 and snap then cod = snap.cod end -- already reads 0: the price the inbox showed before
+        if cod > 0 then
+            -- one payment seen by two hooks (Open All takes the item and the mail): tagged once
+            local key = i .. "|" .. tostring(spend.Seen(subject) and subject or (snap and snap.subject))
+            spend.codSeen = spend.codSeen or {}
+            if spend.codSeen[key] and GetTime() - spend.codSeen[key] < 5 then return end
+            spend.codSeen[key] = GetTime()
             -- written only when the gold really leaves your bags (a COD you can't afford is refused)
             local ok, what = pcall(spend.MailCODName, i)
             spend.Tag("COD payments", cod, function(take) pcall(spend.MailCOD, ok and what or "COD item", take) end)
         end
     end
-    spend.Hook("TakeInboxItem", function(i, a) COD(i); ah.Mail(i); pcall(spend.MailIn, i, a, false) end)
-    spend.Hook("AutoLootMailItem", function(i) COD(i); ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
+    spend.Hook("TakeInboxItem", function(i, a) spend.Try("mail", COD, i); ah.Mail(i); pcall(spend.MailIn, i, a, false) end)
+    spend.Hook("AutoLootMailItem", function(i) spend.Try("mail", COD, i); ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
     -- gold only: items still attached are counted when they are taken
     spend.Hook("TakeInboxMoney", function(i) ah.Mail(i); pcall(spend.MailIn, i, nil, true, true) end)
     -- a returned mail's gold leaves the inbox but never reaches you: the inbox check skips it
@@ -1115,8 +1124,10 @@ do
     function spend.MailSnap()
         if not (GetInboxNumItems and GetInboxHeaderInfo) then return end
         local cur, now = {}, GetTime()
+        m.codAt = {} -- each place's COD price, in case it reads 0 once you pay it
         for i = 1, (GetInboxNumItems() or 0) do
-            local _, _, sender, subject, money = GetInboxHeaderInfo(i)
+            local _, _, sender, subject, money, cod = GetInboxHeaderInfo(i)
+            if Visible(cod) and (tonumber(cod) or 0) > 0 then m.codAt[i] = { cod = tonumber(cod), subject = subject } end
             money = Visible(money) and tonumber(money) or 0
             if money > 0 and Visible(sender) and Visible(subject) then
                 local sig = tostring(sender) .. "|" .. tostring(subject) .. "|" .. money
