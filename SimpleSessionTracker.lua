@@ -609,7 +609,7 @@ end
 ------------------------------------------------------------------------
 -- real gold in and out (from the game's money total), sorted by where you were
 ------------------------------------------------------------------------
-local EXP_LABEL = { merchant = "Vendor purchases", trainer = "Training", taxi = "Flight paths", mail = "Mail postage", auction = "Auction house", transmog = "Transmog" }
+local EXP_LABEL = { merchant = "Vendor purchases", trainer = "Training", taxi = "Flight paths", mail = "Mail postage", auction = "Auction house", transmog = "Transmog", trade = "Trades" }
 
 -- exact spends: the game function that costs gold is watched (hooksecurefunc never taints),
 -- and the next drop in gold is filed under it. amount = nil takes whatever is left.
@@ -661,6 +661,176 @@ end
 function spend.HookIn(tbl, name, fn)
     if type(tbl) == "table" and type(tbl[name]) == "function" then hooksecurefunc(tbl, name, fn) end
 end
+
+-- Net gold details: what's inside each Gained / Spent line (items sold and bought, skills trained,
+-- flight routes, quests, repairs by zone, auction deposits). seg.det[line][name] = copper, seg.detN = how many.
+-- Written only when the gold really moves (a tag's onTake, or a sale matched to the gold that came in).
+function spend.Seen(v) return v ~= nil and not (issecretvalue and issecretvalue(v)) end
+-- run fn; an error is saved quietly (spend.Oops) and never stops what called it
+function spend.Try(where, fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok and spend.Oops then pcall(spend.Oops, where, err) end
+end
+function spend.Det(line, name, v, n)
+    if type(name) ~= "string" or name == "" or not spend.Seen(name) then return end
+    v = tonumber(v) or 0
+    if v <= 0 then return end
+    Each(function(t)
+        t.det, t.detN = t.det or {}, t.detN or {}
+        t.det[line] = t.det[line] or {}
+        AddTo(t.det[line], name, v)
+        if n then t.detN[line] = t.detN[line] or {}; AddTo(t.detN[line], name, n) end
+    end)
+end
+-- the last 300 gold changes, kept to check the Net gold lines against the game's own gold:
+-- "time,change,window,line=amount;line=amount" (quest gold as Quest rewards)
+function spend.Ledger(delta, ctx, q, parts, note)
+    if not db then return end
+    db.goldLog = db.goldLog or {}
+    local out = {}
+    if q and q > 0 then out[#out + 1] = "Quest rewards=" .. q end
+    for _, p in ipairs(parts or {}) do out[#out + 1] = tostring(p[1]) .. "=" .. tostring(p[2]) end
+    table.insert(db.goldLog, time() .. "," .. delta .. "," .. tostring(ctx or "-") .. "," .. table.concat(out, ";") .. (note and ("," .. note) or ""))
+    while #db.goldLog > 300 do table.remove(db.goldLog, 1) end
+end
+-- gold that only the open window explains: trades by who you traded with; unknown gold by zone
+function spend.CtxDet(ctx, v, spent)
+    if ctx == "trade" then
+        local who = spend.tradeWith
+        spend.Det("Trades", (spend.Seen(who) and type(who) == "string" and who ~= "" and who) or "Unknown player", v, 1)
+    elseif ctx == nil and spent then
+        spend.Det("Other", spend.ZoneName(), v, 1)
+    end
+end
+-- this character's key in the account data: "Name-Realm". This client has no realm name and gives characters
+-- a second name instead ("Ann Smith", "Ann Jones"): then "Name-Second", so two characters with one
+-- first name keep their own records.
+function spend.MyKey()
+    local name, realm = UnitName("player") or "?", GetRealmName and GetRealmName() or ""
+    if (realm == "" or realm == nil) and GetUnitName then
+        local full = GetUnitName("player", true)
+        if type(full) == "string" and spend.Seen(full) and full:sub(1, #name) == name then
+            local second = full:sub(#name + 1):match("^[%s%-]+(.+)$")
+            if second and second ~= "" then realm = second end
+        end
+    end
+    local key = name .. "-" .. ((realm ~= "" and realm) or "?")
+    -- saved before: "Name-" (no realm). Moved to the new key when it is this character's record.
+    local acct = SimpleSessionTrackerAccountDB
+    local old = acct and acct.chars and acct.chars[name .. "-"]
+    if key ~= name .. "-" and old and not acct.chars[key] and (old.second == nil or old.second == realm) then
+        acct.chars[key], acct.chars[name .. "-"] = old, nil
+    end
+    return key
+end
+function spend.ZoneName()
+    local z = GetRealZoneText and GetRealZoneText()
+    return (spend.Seen(z) and z ~= "" and z) or "Unknown"
+end
+-- buying from a vendor: the item and its cost, filed when the gold leaves
+function spend.VendorBuy(index, qty)
+    local name, price, stack
+    if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+        local info = C_MerchantFrame.GetItemInfo(index)
+        if type(info) == "table" then name, price, stack = info.name, info.price, info.stackCount end
+    end
+    if not name and GetMerchantItemInfo then
+        local r = { GetMerchantItemInfo(index) }
+        name, price, stack = r[1], r[3], r[4]
+    end
+    if not (spend.Seen(name) and spend.Seen(price)) then return end
+    price, stack, qty = tonumber(price) or 0, math.max(1, tonumber(stack) or 1), tonumber(qty)
+    if price <= 0 then return end -- bought with tokens or items: no gold
+    local n = qty or stack
+    local cost = qty and math.floor(price / stack * qty + 0.5) or price
+    spend.Tag("Vendor purchases", cost, function(take) spend.Det("Vendor purchases", name, take, n) end)
+end
+function spend.VendorBuyback(index)
+    if not GetBuybackItemInfo then return end
+    local name, _, price, n = GetBuybackItemInfo(index)
+    if not (spend.Seen(name) and spend.Seen(price)) or (tonumber(price) or 0) <= 0 then return end
+    spend.Tag("Vendor purchases", tonumber(price), function(take) spend.Det("Vendor purchases", name .. "  (buyback)", take, tonumber(n) or 1) end)
+end
+-- selling to a vendor: each item waits (10 s) for its gold to come in, then is filed under Vendor sales
+spend.sales = {}
+function spend.SaleQueue(bag, slot)
+    local link, count
+    if C_Container and C_Container.GetContainerItemInfo then
+        local info = C_Container.GetContainerItemInfo(bag, slot)
+        if type(info) == "table" then link, count = info.hyperlink, info.stackCount end
+    elseif GetContainerItemInfo then
+        local r = { GetContainerItemInfo(bag, slot) }
+        count, link = r[2], r[7]
+    end
+    if not (spend.Seen(link) and link) then return end
+    local name, _, _, _, _, _, _, _, _, _, sell = GetInfo(link)
+    sell, count = tonumber(sell) or 0, tonumber(count) or 1
+    if not name or sell <= 0 then return end
+    local now, key = GetTime(), tostring(bag) .. ":" .. tostring(slot)
+    for i = #spend.sales, 1, -1 do
+        local e = spend.sales[i]
+        if now - e.t > 10 then table.remove(spend.sales, i)
+        elseif e.key == key and now - e.t < 1 then return end -- one click seen by two hooks
+    end
+    spend.sales[#spend.sales + 1] = { name = name, n = count, v = sell * count, t = now, key = key }
+end
+function spend.VendorSell(bag, slot)
+    if MerchantFrame and MerchantFrame:IsShown() then spend.SaleQueue(bag, slot) end
+end
+function spend.SellJunk() -- the "sell all junk" button: every gray item in the bags
+    if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemInfo) then return end
+    for bag = 0, (NUM_BAG_SLOTS or 4) do
+        for slot = 1, (C_Container.GetContainerNumSlots(bag) or 0) do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            if type(info) == "table" and info.quality == 0 and not info.hasNoValue then spend.SaleQueue(bag, slot) end
+        end
+    end
+end
+-- gold from a vendor: the waiting sales it pays for, oldest first
+-- (an item whose price doesn't match is skipped, so one odd sale can't hold up the rest)
+function spend.SaleIncome(gold)
+    local now = GetTime()
+    for i = #spend.sales, 1, -1 do if now - spend.sales[i].t > 10 then table.remove(spend.sales, i) end end
+    for _, exact in ipairs({ true, false }) do
+        local i = 1
+        while spend.sales[i] and gold > 0 do
+            local e = spend.sales[i]
+            if (exact and e.v == gold) or (not exact and e.v <= gold) then
+                table.remove(spend.sales, i)
+                spend.Det("Vendor sales", e.name, e.v, e.n)
+                gold = gold - e.v
+            else
+                i = i + 1
+            end
+        end
+    end
+end
+function spend.TrainerBuy(index)
+    if not GetTrainerServiceInfo then return end
+    local name, rank = GetTrainerServiceInfo(index)
+    if not spend.Seen(name) or not name then return end
+    if spend.Seen(rank) and type(rank) == "string" and rank ~= "" then name = name .. "  |cff999999" .. rank .. "|r" end
+    local cost = GetTrainerServiceCost and GetTrainerServiceCost(index)
+    cost = spend.Seen(cost) and tonumber(cost) or nil
+    if cost and cost <= 0 then return end
+    spend.Tag("Training", cost, function(take) spend.Det("Training", name, take, 1) end)
+end
+function spend.FlightRoute(index)
+    local from
+    for i = 1, (NumTaxiNodes and NumTaxiNodes() or 0) do
+        if TaxiNodeGetType(i) == "CURRENT" then from = spend.FlightName(i) end
+    end
+    local to = spend.FlightName(index)
+    if spend.Seen(from) and spend.Seen(to) and from and to then return from .. " > " .. to end
+end
+function spend.QuestDet(questID, money)
+    money = tonumber(money) or 0
+    if money <= 0 then return end
+    local title = C_QuestLog and C_QuestLog.GetTitleForQuestID and C_QuestLog.GetTitleForQuestID(questID)
+    if not (spend.Seen(title) and type(title) == "string" and title ~= "") then title = GetTitleText and GetTitleText() end
+    if not (spend.Seen(title) and type(title) == "string" and title ~= "") then title = "Quest " .. tostring(questID or "?") end
+    spend.Det("Quest rewards", title, money, 1)
+end
 -- auction house row: sales (from the mailbox), buys, deposits, expired / cancelled auctions, per item
 spend.ah = { seen = {} }
 do
@@ -695,7 +865,7 @@ do
     function ah.Posted(name, stacks)
         name = Name(name or (GetAuctionSellItemInfo and GetAuctionSellItemInfo()) or ah.sellName)
         Add("ahPost", name, math.max(1, tonumber(stacks) or 1))
-        spend.Tag("Auction deposits", nil, function(amt) Add("ahDep", name, amt) end)
+        spend.Tag("Auction deposits", nil, function(amt) Add("ahDep", name, amt); spend.Det("Auction deposits", name, amt, 1) end)
     end
     function ah.Bought(name, count)
         name = Name(name)
@@ -726,7 +896,7 @@ do
     function ah.Cancelled(name)
         name = Name(name)
         Add("ahCan", name, 1)
-        spend.Tag("Auction cancel fees", nil, function(amt) Add("ahDep", name, amt) end)
+        spend.Tag("Auction cancel fees", nil, function(amt) Add("ahDep", name, amt); spend.Det("Auction cancel fees", name, amt, 1) end)
     end
     local function PopBid(name)
         for i, b in ipairs(db.ahBids) do
@@ -740,7 +910,8 @@ do
         if type(subject) ~= "string" then return end
         -- the same mail seen twice (two hooks for one take) counts once; two identical mails (same item
         -- expiring together) are told apart by their place in the inbox, which is only reused after it updates
-        local key = i .. "|" .. subject .. "|" .. tostring(money) .. "|" .. tostring(daysLeft)
+        -- (not by its gold: that can already read 0 on the second call)
+        local key = i .. "|" .. subject .. "|" .. tostring(math.floor(tonumber(daysLeft) or 0))
         local now = GetTime()
         if ah.seen[key] and now - ah.seen[key] < 5 then return end
         ah.seen[key] = now
@@ -750,6 +921,7 @@ do
             if GetInboxInvoiceInfo then itype, iname, _, _, _, _, cut = GetInboxInvoiceInfo(i) end
             local name = Name(itype == "seller" and iname or item)
             money = tonumber(money) or 0
+            if money <= 0 then money = spend.SnapMoney(subject, i) or 0 end -- read after the take: the inbox seen before it
             Each(function(t)
                 AddTo(t.ahSold, name, money)
                 AddTo(t.ahSoldN, name, 1)
@@ -816,11 +988,19 @@ function spend.Install()
     spend.HookIn(C_AuctionHouse, "CancelAuction", function(id) ah.Cancelled(ah.IDName(id)) end)
     -- mail: postage, gold sent to someone, and paying for COD items
     spend.sendN = 0
+    -- the gold put on a mail: the mailbox (or a mail addon) sets it just before sending, and after the send the game
+    -- can already read 0, so the amount set is remembered too
+    spend.Hook("SetSendMailMoney", function(c)
+        if spend.Seen(c) then spend.sendMoney, spend.sendMoneyAt = tonumber(c), GetTime() end
+    end)
     spend.Hook("SendMail", function(to)
         spend.sendN = spend.sendN + 1 -- each send's tags carry its number: a failure drops only its own
         -- "Bob " and "Bob" are the same character: trimmed once, so the alt check and "Gold sent to" agree
         if type(to) == "string" and not (issecretvalue and issecretvalue(to)) then to = (to:gsub("^%s+", ""):gsub("%s+$", "")) end
-        local sent = GetSendMailMoney and GetSendMailMoney() or 0
+        local sent = GetSendMailMoney and GetSendMailMoney()
+        sent = spend.Seen(sent) and tonumber(sent) or 0
+        if sent <= 0 and spend.sendMoney and GetTime() - (spend.sendMoneyAt or 0) < 10 then sent = spend.sendMoney end
+        spend.sendMoney = nil
         if sent > 0 then
             -- "Gold sent to" is written only when the gold really leaves your bags: a send that
             -- fails (wrong name, full mailbox) costs nothing and leaves no line behind
@@ -854,21 +1034,40 @@ function spend.Install()
         end)
     end
     local function COD(i)
-        local cod = GetInboxHeaderInfo and select(6, GetInboxHeaderInfo(i)) or 0
-        if (cod or 0) > 0 then
+        if not GetInboxHeaderInfo then return end
+        local _, _, _, subject, _, cod = GetInboxHeaderInfo(i)
+        cod = spend.Seen(cod) and tonumber(cod) or 0
+        local snap = spend.mail.codAt and spend.mail.codAt[i]
+        if cod <= 0 and snap then cod = snap.cod end -- already reads 0: the price the inbox showed before
+        if cod > 0 then
+            -- one payment seen by two hooks (Open All takes the item and the mail): tagged once
+            local key = i .. "|" .. tostring(spend.Seen(subject) and subject or (snap and snap.subject))
+            spend.codSeen = spend.codSeen or {}
+            if spend.codSeen[key] and GetTime() - spend.codSeen[key] < 5 then return end
+            spend.codSeen[key] = GetTime()
             -- written only when the gold really leaves your bags (a COD you can't afford is refused)
             local ok, what = pcall(spend.MailCODName, i)
             spend.Tag("COD payments", cod, function(take) pcall(spend.MailCOD, ok and what or "COD item", take) end)
         end
     end
-    spend.Hook("TakeInboxItem", function(i, a) COD(i); ah.Mail(i); pcall(spend.MailIn, i, a, false) end)
-    spend.Hook("AutoLootMailItem", function(i) COD(i); ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
+    spend.Hook("TakeInboxItem", function(i, a) spend.Try("mail", COD, i); ah.Mail(i); pcall(spend.MailIn, i, a, false) end)
+    spend.Hook("AutoLootMailItem", function(i) spend.Try("mail", COD, i); ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
     -- gold only: items still attached are counted when they are taken
     spend.Hook("TakeInboxMoney", function(i) ah.Mail(i); pcall(spend.MailIn, i, nil, true, true) end)
     -- a returned mail's gold leaves the inbox but never reaches you: the inbox check skips it
     spend.Hook("ReturnInboxItem", function(i) pcall(spend.MailReturned, i) end)
     -- flights, bank and stable slots
-    spend.Hook("TakeTaxiNode", function() spend.Tag("Flight paths") end)
+    spend.Hook("TakeTaxiNode", function(i)
+        local ok, route = pcall(spend.FlightRoute, i)
+        spend.Tag("Flight paths", nil, function(take) if ok and route then spend.Det("Flight paths", route, take, 1) end end)
+    end)
+    -- vendors and trainers: what each gold change bought or sold (Net gold details)
+    spend.Hook("BuyMerchantItem", function(i, n) spend.Try("net gold", spend.VendorBuy, i, n) end)
+    spend.Hook("BuybackItem", function(i) spend.Try("net gold", spend.VendorBuyback, i) end)
+    spend.Hook("UseContainerItem", function(b, sl) spend.Try("net gold", spend.VendorSell, b, sl) end)
+    spend.HookIn(C_Container, "UseContainerItem", function(b, sl) spend.Try("net gold", spend.VendorSell, b, sl) end)
+    spend.HookIn(C_MerchantFrame, "SellAllJunkItems", function() pcall(spend.SellJunk) end)
+    spend.Hook("BuyTrainerService", function(i) spend.Try("net gold", spend.TrainerBuy, i) end)
     spend.Hook("PurchaseSlot", function() spend.Tag("Bank slots") end)
     spend.Hook("BuyStableSlot", function() spend.Tag("Stable slots") end)
     spend.Hook("ConfirmTalentWipe", function() spend.Tag("Talent resets") end)
@@ -930,13 +1129,16 @@ do
     function spend.MailSnap()
         if not (GetInboxNumItems and GetInboxHeaderInfo) then return end
         local cur, now = {}, GetTime()
+        m.codAt = {} -- each place's COD price, in case it reads 0 once you pay it
         for i = 1, (GetInboxNumItems() or 0) do
-            local _, _, sender, subject, money = GetInboxHeaderInfo(i)
+            local _, _, sender, subject, money, cod = GetInboxHeaderInfo(i)
+            if Visible(cod) and (tonumber(cod) or 0) > 0 then m.codAt[i] = { cod = tonumber(cod), subject = subject } end
             money = Visible(money) and tonumber(money) or 0
             if money > 0 and Visible(sender) and Visible(subject) then
                 local sig = tostring(sender) .. "|" .. tostring(subject) .. "|" .. money
-                local e = cur[sig] or { n = 0, v = money, kind = spend.MailKind(i, sender, subject, money) }
+                local e = cur[sig] or { n = 0, v = money, kind = spend.MailKind(i, sender, subject, money), who = sender, subject = subject }
                 e.n = e.n + 1
+                e.at = e.at or {}; e.at[i] = true -- where it sits in the inbox
                 cur[sig] = e
             end
         end
@@ -950,7 +1152,7 @@ do
         for sig, e in pairs(m.snap or {}) do
             for _ = 1, e.n - (cur[sig] and cur[sig].n or 0) do
                 if not (Used(m.returned, "sig", sig) or Used(m.booked, "v", e.v)) then
-                    m.left[#m.left + 1] = { v = e.v, kind = e.kind, t = now }
+                    m.left[#m.left + 1] = { v = e.v, kind = e.kind, t = now, who = e.who }
                 end
             end
         end
@@ -965,6 +1167,17 @@ do
         end
     end
     function spend.MailSnapReset() m.snap = nil end -- mailbox opened or closed: the next update is a fresh start
+    -- a mail's gold as the inbox showed it before it was taken: by its subject and place, else its subject
+    function spend.SnapMoney(subject, i)
+        local any
+        for _, e in pairs(m.snap or {}) do
+            if e.subject == subject then
+                if e.at and e.at[i] then return e.v end
+                any = any or e.v
+            end
+        end
+        return any
+    end
     -- takeMoney: this call also takes the gold (TakeInboxMoney, or AutoLootMailItem taking everything).
     -- noItems: gold only (TakeInboxMoney), so items still attached aren't counted twice.
     function spend.MailIn(i, attach, takeMoney, noItems)
@@ -973,14 +1186,19 @@ do
         if not Visible(subject) or not Visible(money) then return end
         local ahMail = IsAH(i, subject)
         m.kind, m.kindAt = spend.MailKind(i, sender, subject, money), GetTime() -- names the gold that lands next
+        m.who = Visible(sender) and sender or nil
         if not ((tonumber(money) or 0) > 0) then m.kind = nil end -- a mail with no gold can't name any
         -- remember each mail's gold and kind: with Open All the next mail is taken before this gold
         -- lands, so the gold is matched by its amount, not by whichever mail was touched last
         local amount = tonumber(money) or 0
         if takeMoney and amount > 0 then
-            local now = GetTime()
-            for n = #m.pending, 1, -1 do if now - m.pending[n].t > 30 then table.remove(m.pending, n) end end
-            m.pending[#m.pending + 1] = { v = amount, kind = m.kind, t = now }
+            local now, dup = GetTime(), false
+            for n = #m.pending, 1, -1 do
+                local p = m.pending[n]
+                if now - p.t > 30 then table.remove(m.pending, n)
+                elseif p.i == i and p.v == amount and now - p.t < 2 then dup = true end -- one take seen by two hooks
+            end
+            if not dup then m.pending[#m.pending + 1] = { v = amount, kind = m.kind, t = now, who = m.who, i = i } end
         end
         if ahMail then return end
         sender = Visible(sender) and sender or "Unknown"
@@ -1004,7 +1222,6 @@ do
             end
         end
         Each(function(t)
-            if takeMoney and money > 0 then AddTo(Tbl(t, "mailGold"), sender, money) end
             for _, it in ipairs(items) do
                 AddTo(Tbl(t, "mailItemN"), it[1], it[2])
                 AddTo(Tbl(t, "mailItemV"), it[1], it[3])
@@ -1028,7 +1245,16 @@ do
     -- touched (a player's within 5 seconds), else auction sales
     local function Label(kind)
         return (kind == "player" and "Mail from players") or (kind == "alt" and "Mail from your characters")
-            or (kind == "refund" and "Outbid refunds") or "Auction sales" -- a refund evens out the bid's cost
+            or (kind == "refund" and "Outbid refunds") or (kind == "ah" and "Auction sales") -- a refund evens out the bid's cost
+            or "Other mail" -- gold from a mail SST couldn't place
+    end
+    -- gold from a player's (or your own character's) mail, by sender: written once the gold has landed
+    local function GoldIn(kind, who, v)
+        if (kind == "player" or kind == "alt") and Visible(who) and type(who) == "string" and who ~= "" then
+            Each(function(t) AddTo(Tbl(t, "mailGold"), who, v) end)
+        elseif kind == nil then
+            spend.Det("Other mail", (Visible(who) and type(who) == "string" and who ~= "" and who) or "Unknown sender", v, 1)
+        end
     end
     -- the parts of one money change from the mailbox, as { label, amount } pairs: the mail whose gold
     -- matches it; or several mails whose gold adds up to it (Open All can land two at once); else the
@@ -1042,6 +1268,7 @@ do
         for n, p in ipairs(list) do
             if p.v == delta then
                 table.remove(list, n); Drop(other, p.v)
+                GoldIn(p.kind, p.who, delta)
                 return { { Label(p.kind), delta } }
             end
         end
@@ -1060,6 +1287,7 @@ do
                 for j = #pick, 1, -1 do
                     local p = table.remove(list, pick[j])
                     Drop(other, p.v)
+                    GoldIn(p.kind, p.who, p.v)
                     table.insert(parts, 1, { Label(p.kind), p.v })
                 end
                 return parts
@@ -1070,20 +1298,21 @@ do
     -- Not final and nothing matched: nil, and the caller asks again once the inbox has updated.
     function spend.MailIncomeParts(delta, final, guessOnly)
         local now = GetTime()
-        if guessOnly then
-            if (m.kind == "player" or m.kind == "alt") and now - m.kindAt < 5 then return { { Label(m.kind), delta } } end
-            return { { "Auction sales", delta } }
+        if guessOnly then -- no details written: the real answer comes a moment later
+            if m.kind and now - m.kindAt < 5 then return { { Label(m.kind), delta } } end
+            return { { "Other mail", delta } }
         end
         for n = #m.pending, 1, -1 do if now - m.pending[n].t > 30 then table.remove(m.pending, n) end end
         for n = #m.left, 1, -1 do if now - m.left[n].t > 30 then table.remove(m.left, n) end end
         local parts = Match(m.left, m.pending, delta) or Match(m.pending, m.left, delta)
         if parts then return parts end
         if not final and C_Timer and C_Timer.After then return nil end
-        if (m.kind == "player" or m.kind == "alt") and now - m.kindAt < 5 then return { { Label(m.kind), delta } } end
-        return { { "Auction sales", delta } }
+        local kind = m.kind and now - m.kindAt < 5 and m.kind or nil
+        GoldIn(kind, kind and m.who, delta)
+        return { { Label(kind), delta } }
     end
 end
-local INC_LABEL = { merchant = "Vendor sales", auction = "Auction house" }
+local INC_LABEL = { merchant = "Vendor sales", auction = "Auction house", trade = "Trades" }
 local lastMoney, lastRepairCost, questPending = nil, nil, 0
 local moneyCtx, ctxOpen, ctxUntil = nil, false, 0
 local combatStart
@@ -1658,6 +1887,7 @@ function spend.LifePrune(seg)
     Trim(seg.itemV, seg.itemV, seg.itemN, seg.itemQ)
     Trim(seg.src.xp, seg.src.xp, seg.src.kills, seg.src.coin, seg.src.loot)
     Trim(seg.zones, seg.zones)
+    for line, t in pairs(seg.det or {}) do Trim(t, t, (seg.detN or {})[line] or {}) end
 end
 
 -- turn on / set up: the first time, fill the totals from the history that's already saved
@@ -1677,7 +1907,7 @@ function spend.LifeSetup()
         local seg = NewSegment("Lifetime (account)")
         for _, d in pairs(db.days) do spend.Merge(seg, d, true) end
         -- other characters only have day summaries here: their totals count, their item and mob lists can't
-        local mine = (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?")
+        local mine = spend.MyKey()
         local EARLIER = "Other characters (before lifetime)"
         for key, ch in pairs(acct.chars or {}) do
             if key ~= mine then
@@ -1767,6 +1997,7 @@ local function OnMoneyChanged()
                 local tables = {}
                 Each(function(t) tables[#tables + 1] = t end)
                 Book(q, guess)
+                spend.Try("net gold", spend.Ledger, delta, ctx, q, guess, "guess")
                 C_Timer.After(1.5, function()
                     local ok2, r2 = pcall(spend.MailIncomeParts, rest)
                     if not (db and ok2 and r2) then return end
@@ -1786,8 +2017,10 @@ local function OnMoneyChanged()
             end
         elseif rest > 0 then
             parts = { { INC_LABEL[ctx] or "Looted coin & other", rest } }
+            if ctx == "merchant" then spend.Try("net gold", spend.SaleIncome, rest) end
+            spend.Try("net gold", spend.CtxDet, ctx, rest)
         end
-        if parts or rest == 0 then Book(q, parts or {}) end
+        if parts or rest == 0 then Book(q, parts or {}); spend.Try("net gold", spend.Ledger, delta, ctx, q, parts or {}) end
     else
         local cost, repair = -delta, 0
         if ctx == "merchant" and GetRepairAllCost then
@@ -1797,8 +2030,15 @@ local function OnMoneyChanged()
         end
         local rest = cost - repair
         local parts = {}
-        if repair > 0 then parts[#parts + 1] = { "Repairs", repair } end
+        if repair > 0 then
+            parts[#parts + 1] = { "Repairs", repair }
+            spend.Try("net gold", spend.Det, "Repairs", spend.ZoneName(), repair, 1)
+        end
         local now, keep = GetTime(), {}
+        -- a waiting tag for exactly this amount goes first (a buy that failed can't take the next one's gold)
+        for n, tag in ipairs(spend.tags) do
+            if tag.amount == rest and now <= tag.untilT then table.insert(spend.tags, 1, table.remove(spend.tags, n)) break end
+        end
         for _, tag in ipairs(spend.tags) do
             if rest > 0 and now <= tag.untilT then
                 local take = tag.amount and math.min(tag.amount, rest) or rest
@@ -1811,7 +2051,11 @@ local function OnMoneyChanged()
             end
         end
         spend.tags = keep
-        if rest > 0 then parts[#parts + 1] = { EXP_LABEL[ctx] or "Other", rest } end
+        if rest > 0 then
+            parts[#parts + 1] = { EXP_LABEL[ctx] or "Other", rest }
+            spend.Try("net gold", spend.CtxDet, ctx, rest, true)
+        end
+        spend.Try("net gold", spend.Ledger, delta, ctx, 0, parts)
         Each(function(t)
             for _, p in ipairs(parts) do
                 -- gold you mail to your own characters is a transfer: not counted unless you turn it on
@@ -2320,6 +2564,51 @@ end
 local subRows, laidOutSubs = {}, 0
 local Layout
 
+-- one Gained / Spent line under Net gold. With details (seg.det, or the auction, mail and loot lists that
+-- already hold them) it opens on click: biggest first, and what no detail covers as "Not itemized".
+spend.NET_ITEMS = { ["Vendor sales"] = true, ["Vendor purchases"] = true, ["Auction deposits"] = true,
+    ["Auction cancel fees"] = true, ["Auction sales"] = true, ["Auction purchases"] = true, ["COD payments"] = true }
+function spend.NetDetail(seg, line)
+    if line == "Auction sales" then return seg.ahSold, seg.ahSoldN end
+    if line == "Auction purchases" then return seg.ahBuy, seg.ahBuyN end
+    if line == "COD payments" then return seg.mailCOD end
+    if line == "Gold mailed" or line == "Gold mailed to your characters" then
+        local t, alt = {}, line ~= "Gold mailed"
+        for who, v in pairs(seg.mailSent or {}) do if spend.IsAlt(who) == alt then t[who] = v end end
+        return t
+    end
+    if line == "Looted coin & other" then
+        local t = {}
+        for k, v in pairs(seg.src and seg.src.coin or {}) do if k ~= SRC_QUEST then t[k] = v end end
+        return t, nil, true
+    end
+    return (seg.det or {})[line], (seg.detN or {})[line]
+end
+function spend.NetLine(list, seg, e, sign, side)
+    local tbl, nTbl, isSrc = spend.NetDetail(seg, e.name)
+    if not (tbl and next(tbl)) then
+        list[#list + 1] = { name = "     " .. e.name, v = e.v, sv = sign * e.v, signed = true, child = true }
+        return
+    end
+    local key = side .. ":" .. e.name
+    local open = db.lootOpen[key]
+    local n = 0
+    for _, c in pairs(nTbl or {}) do n = n + c end
+    local count = n > 0 and ("  |cff999999(" .. n .. ")|r") or ""
+    list[#list + 1] = { name = "     " .. (open and "- " or "+ ") .. e.name .. count, v = e.v, sv = sign * e.v, signed = true, child = true, header = key }
+    if not open then return end
+    local item = spend.NET_ITEMS[e.name]
+    for _, x in ipairs(Top(tbl, SUB_MAX)) do
+        local c = nTbl and nTbl[x.name]
+        list[#list + 1] = { name = "          " .. x.name .. ((c and c > 1) and ("  |cff999999x" .. c .. "|r") or ""),
+            v = x.v, sv = sign * x.v, signed = true, child = true, item = item and x.name or nil, src = isSrc and x.name or nil }
+    end
+    local rest = e.v - SumTbl(tbl)
+    if rest > 0 then
+        list[#list + 1] = { name = "          |cff999999Not itemized|r", v = rest, sv = sign * rest, signed = true, child = true }
+    end
+end
+
 local function SubList()
     local k = db.expanded
     if db.collapsed or not k or not spend.RowOn(k) or not s then return {} end
@@ -2454,7 +2743,7 @@ local function SubList()
                     end
                     mailShown = true
                 else
-                    list[#list + 1] = { name = "     " .. e.name, v = e.v, sv = e.v, signed = true, child = true }
+                    spend.NetLine(list, s, e, 1, "g")
                 end
             end
             local function Has(t) return t and next(t) ~= nil end
@@ -2466,9 +2755,7 @@ local function SubList()
         end
         list[#list + 1] = { name = (open.spent and "- " or "+ ") .. "|cffff6666Spent|r", v = spent, sv = -spent, signed = true, header = "spent" }
         if open.spent then
-            for _, e in ipairs(Top(s.exp, SUB_MAX)) do
-                list[#list + 1] = { name = "     " .. e.name, v = e.v, sv = -e.v, signed = true, child = true }
-            end
+            for _, e in ipairs(Top(s.exp, SUB_MAX)) do spend.NetLine(list, s, e, -1, "s") end
         end
         return list
     end
@@ -3782,7 +4069,7 @@ end
 do -- own scope: keeps its helpers out of the file's 200-local limit
 
 -- account-wide daily summaries, so every character can be graphed from any character
-local function MyKey() return (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?") end
+local function MyKey() return spend.MyKey() end
 
 local function Summary(d)
     local sold, bought, dep = spend.ah.Totals(d)
@@ -3869,7 +4156,15 @@ end
 local function CharLabel(c)
     if c == "me" then return "Me" end
     if c == "all" then return "All" end
-    return (c:match("^([^-]+)") or c)
+    local rec = SimpleSessionTrackerAccountDB and SimpleSessionTrackerAccountDB.chars and SimpleSessionTrackerAccountDB.chars[c]
+    local first = c:match("^([^-]+)") or c
+    -- two characters with one first name: their second names tell them apart
+    if type(rec) == "table" and rec.second then
+        for k, o in pairs(SimpleSessionTrackerAccountDB.chars) do
+            if k ~= c and (k:match("^([^-]+)") or k) == first then return first .. " " .. rec.second end
+        end
+    end
+    return first
 end
 
 -- day records for one calendar day under the chosen character(s)
@@ -5027,7 +5322,7 @@ local function BuildOptions()
         quests = "Quests turned in with their XP and gold rewards.",
         value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted and vendor value at the top, then items by where they dropped.",
         lootah = "Gold looted plus what your looted items are worth at the auction house, from TSM (or Auctionator if TSM doesn't know the item). Items neither knows count at vendor price. Needs TSM or Auctionator; turn it on next to Loot (vendor) to see both.",
-        net = "Your real gold change: all income minus all expenses. Hover for the breakdown.",
+        net = "Your real gold change: all income minus all expenses. Hover for the breakdown; click it, then Gained or Spent, then a line (+) to see what's in it: items sold and bought, skills trained, flights, quests, repairs by zone.",
         exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots, transmog.",
         zones = "Time in each zone with XP and gold per hour there, to find the best place to level or farm.",
         ah = "Auction house trading: gold made and spent per item, deposits, and expired or cancelled auctions. Click the row for the lists.",
@@ -5359,7 +5654,7 @@ for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "
     "CHAT_MSG_COMBAT_FACTION_CHANGE", "PLAYER_MONEY", "QUEST_TURNED_IN", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ACCEPTED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
     "MAIL_SHOW", "MAIL_CLOSED", "MAIL_INBOX_UPDATE", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "UPDATE_INVENTORY_DURABILITY",
-    "TRANSMOGRIFY_OPEN", "TRANSMOGRIFY_CLOSE",
+    "TRANSMOGRIFY_OPEN", "TRANSMOGRIFY_CLOSE", "TRADE_SHOW", "TRADE_CLOSED",
     "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN", "UNIT_AURA" }) do
     -- some events only exist on some clients (CRAFT_SHOW is gone on newer ones). Unit events are only wanted
     -- for you: registered for "player" alone, so other players' and mobs' buffs and casts (lots in groups) never reach us
@@ -6714,7 +7009,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_MONEY" then
         OnMoneyChanged()
     elseif event == "QUEST_TURNED_IN" then
-        local _, xp, money = ...
+        local qid, xp, money = ...
+        spend.Try("net gold", spend.QuestDet, qid, money)
         xp, money = tonumber(xp) or 0, tonumber(money) or 0
         questPending = questPending + money
         questItemsUntil = GetTime() + 3 -- reward items can land just after the turn-in
@@ -6768,6 +7064,9 @@ ev:SetScript("OnEvent", function(_, event, ...)
         SetMoneyContext("mail", event == "MAIL_SHOW")
     elseif event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then
         SetMoneyContext("auction", event == "AUCTION_HOUSE_SHOW")
+    elseif event == "TRADE_SHOW" or event == "TRADE_CLOSED" then
+        if event == "TRADE_SHOW" then spend.tradeWith = UnitName("NPC") end -- who you trade with
+        SetMoneyContext("trade", event == "TRADE_SHOW")
     elseif event == "TRANSMOGRIFY_OPEN" or event == "TRANSMOGRIFY_CLOSE" then
         SetMoneyContext("transmog", event == "TRANSMOGRIFY_OPEN")
     elseif event == "UPDATE_INVENTORY_DURABILITY" then
