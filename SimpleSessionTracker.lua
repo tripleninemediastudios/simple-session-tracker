@@ -26,7 +26,7 @@ local DEFAULTS = {
     goals = { gold = 0, xp = 0, xpAuto = true, xpPace = 1 }, -- XP goal on at the suggested pace (xpPace: the slider, 1 = 100%)
     lootOpen = { craftTime = false, coin = false, items = false, quest = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
     ahBids = {}, -- bids placed and not yet won or outbid
-    pvpShow = { hk = true, honor = true, kb = true, deaths = false, wl = false, rank = false },
+    pvpShow = { hk = true, nhk = true, honor = true, kb = true, deaths = false, wl = false, rank = false },
     perHour = true, locked = false, hidden = false, scale = 1, alpha = 0.75,
     minimap = { show = true, angle = 220 },
     resetOnLogin = false,
@@ -180,7 +180,7 @@ end
 local SEGMENT = {
     elapsed = 0, xp = 0, coin = 0, loot = 0, items = 0, kills = 0, killXP = 0,
     q = {}, qn = {}, best = {}, skills = {}, levels = 0, gather = {},
-    hk = 0, honor = 0, kb = 0, deaths = 0, wins = 0, losses = 0, rep = {},
+    hk = 0, nhk = 0, honor = 0, kb = 0, deaths = 0, wins = 0, losses = 0, rep = {},
     itemV = {}, itemN = {}, itemQ = {}, qItemV = {}, qItemN = {},
     ahSold = {}, ahSoldN = {}, ahBuy = {}, ahBuyN = {}, ahDep = {}, ahPost = {}, ahExp = {}, ahCan = {}, ahCut = 0, ahOutbid = 0,
     zones = {}, crafts = {},
@@ -547,7 +547,7 @@ local function CurrentLootSource()
 end
 
 local function HasPvP(seg)
-    return seg.hk + seg.honor + seg.kb + seg.deaths + seg.wins + seg.losses > 0
+    return seg.hk + (seg.nhk or 0) + seg.honor + seg.kb + seg.deaths + seg.wins + seg.losses > 0
 end
 
 -- PvP rank: WoW Forever keeps it as a renown track (faction 2800); older clients use the Classic rank API.
@@ -593,6 +593,7 @@ end
 local function PvPText(seg, live)
     local o, parts = db.pvpShow, {}
     if o.hk then parts[#parts + 1] = seg.hk .. " HK" end
+    if o.nhk and (seg.nhk or 0) > 0 then parts[#parts + 1] = seg.nhk .. " no-hon" end
     if o.honor then parts[#parts + 1] = Comma(seg.honor) .. " hon" end
     if o.kb then parts[#parts + 1] = seg.kb .. " KB" end
     if o.deaths then parts[#parts + 1] = seg.deaths .. " D" end
@@ -2101,6 +2102,7 @@ local function SegmentTip(seg)
     if HasPvP(seg) then
         GameTooltip:AddLine(" "); GameTooltip:AddLine("PvP", 0.9, 0.25, 0.25)
         TipLine("HK / honor", seg.hk .. " / " .. Comma(seg.honor))
+        TipLine("Kills with no honor", seg.nhk or 0)
         TipLine("Killing blows / deaths", seg.kb .. " / " .. seg.deaths)
         if seg.result then TipLine("Result", seg.result) end
     end
@@ -5219,8 +5221,9 @@ local function BuildOptions()
         Box(label, function() return db.pvpShow[key] end, function(v) db.pvpShow[key] = v; Render() end, tip, 18)
     end
     PvPOpt("Honorable kills", "hk", "Kills that gave honor (HK), in the world and in battlegrounds.")
+    PvPOpt("Kills with no honor", "nhk", "Players you killed that gave no honor (too low level, or killed too often). Shown once you have one.")
     PvPOpt("Honor", "honor", "Honor you earned: from kills, objectives and bonus honor.")
-    PvPOpt("Killing blows", "kb", "Players you landed the killing blow on in battlegrounds (KB), read from the scoreboard.")
+    PvPOpt("Killing blows", "kb", "Players you landed the killing blow on (KB), in the world and in battlegrounds.")
     PvPOpt("Deaths", "deaths", "How many times you died (D).")
     PvPOpt("Battlegrounds won / lost", "wl", "Shown as wins-losses, e.g. 3-1.")
     PvPOpt("Rank", "rank", "Your current PvP rank. Hover the row for progress to the next one.")
@@ -6450,6 +6453,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         spend.FlightTick()
         spend.CampTick()
         spend.KillCheck()
+        spend.PvPTick()
         spend.ZoneTick(1)
         spend.BrokerText()
         syncAcc = syncAcc + 1
@@ -6532,7 +6536,8 @@ local recentEvents = { t = {} }
 -- so kills come from the game's own HK counter and honor from the Honor currency. Older clients keep the
 -- Classic chat lines as a fallback.
 ------------------------------------------------------------------------
-spend.pvp = { hk = nil, hkOk = false, honor = nil, honorOk = false, HONOR_CURRENCY = 1792 }
+spend.pvp = { hk = nil, hkOk = false, honor = nil, honorOk = false, HONOR_CURRENCY = 1792,
+    kb = nil, kbOk = false, KB_STAT = 1487, kbPend = 0, hkRecent = 0 }
 
 -- a game value addons may not read (hidden "secret" values on newer clients) counts as unknown
 function spend.Num(v)
@@ -6546,6 +6551,15 @@ function spend.LifetimeHK()
     v = ok and spend.Num(v) or nil
     if not v or v < 0 or v ~= v or v == math.huge then return nil end
     return math.floor(v)
+end
+
+-- your lifetime killing blows on players: the "Total Killing Blows" statistic (counts kills with no honor too)
+function spend.TotalKB()
+    if type(GetAchievementCriteriaInfo) ~= "function" then return nil end
+    local ok, _, _, _, q = pcall(GetAchievementCriteriaInfo, spend.pvp.KB_STAT, 1)
+    q = ok and spend.Num(q) or nil
+    if not q or q < 0 or q ~= q or q == math.huge then return nil end
+    return math.floor(q)
 end
 
 function spend.TodayHK()
@@ -6568,6 +6582,8 @@ function spend.PvPBaseline()
     local p = spend.pvp
     local hk = spend.LifetimeHK()
     if hk and (p.hk == nil or p.hkFresh) then p.hkOk = true; p.hk = hk; p.hkFresh = (hk == 0) or nil end
+    local kb = spend.TotalKB()
+    if kb and (p.kb == nil or p.kb == 0) then p.kbOk = true; p.kb = kb end
     local h = spend.HonorAmount()
     if h and (p.honor == nil or p.honorFresh) then p.honorOk = true; p.honor = h; p.honorFresh = (h == 0) or nil end
 end
@@ -6591,6 +6607,34 @@ function spend.PvPKills()
         return
     end
     Each(function(t) t.hk = t.hk + d end)
+    p.hkRecent = p.hkRecent + d; p.hkAt = GetTime()
+    spend.PvPTick()
+end
+
+-- every second: new killing blows count at once; a few seconds later, the ones no honorable kill came
+-- with are kills that gave no honor
+function spend.PvPTick()
+    local p = spend.pvp
+    local now = spend.TotalKB()
+    if now then
+        p.kbOk = true
+        local before = p.kb
+        p.kb = now
+        if before and before > 0 and now > before and now - before <= 20 then
+            local d = now - before
+            Each(function(t) t.kb = t.kb + d end)
+            p.kbPend = p.kbPend + d; p.kbAt = p.kbAt or GetTime()
+        end
+    end
+    local t0 = GetTime()
+    if p.kbPend > 0 and t0 - p.kbAt >= 4 then
+        local n = math.max(0, p.kbPend - p.hkRecent)
+        p.hkRecent = math.max(0, p.hkRecent - p.kbPend)
+        p.kbPend, p.kbAt = 0, nil
+        if n > 0 then Each(function(t) t.nhk = (t.nhk or 0) + n end) end
+    elseif p.kbPend == 0 and p.hkRecent > 0 and t0 - (p.hkAt or 0) > 8 then
+        p.hkRecent = 0 -- honorable kills from your group's blows: nothing of yours to pair them with
+    end
 end
 
 function spend.HonorCurrency()
@@ -6875,7 +6919,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         -- killing blows come from the battleground scoreboard (this client doesn't let addons read the combat log)
         local kb = spend.MyKillingBlows()
         if kb then
-            if bgKB and kb > bgKB then
+            if bgKB and kb > bgKB and not spend.pvp.kbOk then -- the game's own KB counter, when readable, already counted them
                 local d = kb - bgKB
                 Each(function(t) t.kb = t.kb + d end)
             end

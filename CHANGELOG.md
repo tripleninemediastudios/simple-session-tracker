@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Fix: PvP on WoW Forever. Honorable kills now count (world PvP and battlegrounds), read from the game's own kill counter instead of chat lines this client no longer gives addons. Honor is read from your Honor currency, so kills, objectives and bonus honor all count, and spending honor doesn't take any away. The Rank stat and its tooltip show your Forever rank and progress to the next one (they said "no rank" before). Battleground killing blows and wins/losses use the newer scoreboard and match-result calls, with the old ones as a fallback.
+- Fix: PvP on WoW Forever. Honorable kills now count (world PvP and battlegrounds), read from the game's own kill counter instead of chat lines this client no longer gives addons. Honor is read from your Honor currency, so kills, objectives and bonus honor all count, and spending honor doesn't take any away. The Rank stat and its tooltip show your Forever rank and progress to the next one (they said "no rank" before). Killing blows now count in world PvP too (from the game's Total Killing Blows statistic), and wins/losses use the newer match-result call.
+- New PvP stat: Kills with no honor (players you killed that gave no honor, like ones too low level or killed too often). On by default; shown in the PvP row once you have one, and always in its tooltip.
 
 - Net gold: gold paid at the transmogrifier now has its own "Transmog" line under Spent (it used to land in "Other").
 
