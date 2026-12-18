@@ -666,6 +666,11 @@ end
 -- flight routes, quests, repairs by zone, auction deposits). seg.det[line][name] = copper, seg.detN = how many.
 -- Written only when the gold really moves (a tag's onTake, or a sale matched to the gold that came in).
 function spend.Seen(v) return v ~= nil and not (issecretvalue and issecretvalue(v)) end
+-- run fn; an error is saved quietly (spend.Oops) and never stops what called it
+function spend.Try(where, fn, ...)
+    local ok, err = pcall(fn, ...)
+    if not ok and spend.Oops then pcall(spend.Oops, where, err) end
+end
 function spend.Det(line, name, v, n)
     if type(name) ~= "string" or name == "" or not spend.Seen(name) then return end
     v = tonumber(v) or 0
@@ -900,7 +905,8 @@ do
         if type(subject) ~= "string" then return end
         -- the same mail seen twice (two hooks for one take) counts once; two identical mails (same item
         -- expiring together) are told apart by their place in the inbox, which is only reused after it updates
-        local key = i .. "|" .. subject .. "|" .. tostring(money) .. "|" .. tostring(math.floor(tonumber(daysLeft) or 0))
+        -- (not by its gold: that can already read 0 on the second call)
+        local key = i .. "|" .. subject .. "|" .. tostring(math.floor(tonumber(daysLeft) or 0))
         local now = GetTime()
         if ah.seen[key] and now - ah.seen[key] < 5 then return end
         ah.seen[key] = now
@@ -910,6 +916,7 @@ do
             if GetInboxInvoiceInfo then itype, iname, _, _, _, _, cut = GetInboxInvoiceInfo(i) end
             local name = Name(itype == "seller" and iname or item)
             money = tonumber(money) or 0
+            if money <= 0 then money = spend.SnapMoney(subject, i) or 0 end -- read after the take: the inbox seen before it
             Each(function(t)
                 AddTo(t.ahSold, name, money)
                 AddTo(t.ahSoldN, name, 1)
@@ -1041,12 +1048,12 @@ function spend.Install()
         spend.Tag("Flight paths", nil, function(take) if ok and route then spend.Det("Flight paths", route, take, 1) end end)
     end)
     -- vendors and trainers: what each gold change bought or sold (Net gold details)
-    spend.Hook("BuyMerchantItem", function(i, n) pcall(spend.VendorBuy, i, n) end)
-    spend.Hook("BuybackItem", function(i) pcall(spend.VendorBuyback, i) end)
-    spend.Hook("UseContainerItem", function(b, sl) pcall(spend.VendorSell, b, sl) end)
-    spend.HookIn(C_Container, "UseContainerItem", function(b, sl) pcall(spend.VendorSell, b, sl) end)
+    spend.Hook("BuyMerchantItem", function(i, n) spend.Try("net gold", spend.VendorBuy, i, n) end)
+    spend.Hook("BuybackItem", function(i) spend.Try("net gold", spend.VendorBuyback, i) end)
+    spend.Hook("UseContainerItem", function(b, sl) spend.Try("net gold", spend.VendorSell, b, sl) end)
+    spend.HookIn(C_Container, "UseContainerItem", function(b, sl) spend.Try("net gold", spend.VendorSell, b, sl) end)
     spend.HookIn(C_MerchantFrame, "SellAllJunkItems", function() pcall(spend.SellJunk) end)
-    spend.Hook("BuyTrainerService", function(i) pcall(spend.TrainerBuy, i) end)
+    spend.Hook("BuyTrainerService", function(i) spend.Try("net gold", spend.TrainerBuy, i) end)
     spend.Hook("PurchaseSlot", function() spend.Tag("Bank slots") end)
     spend.Hook("BuyStableSlot", function() spend.Tag("Stable slots") end)
     spend.Hook("ConfirmTalentWipe", function() spend.Tag("Talent resets") end)
@@ -1113,8 +1120,9 @@ do
             money = Visible(money) and tonumber(money) or 0
             if money > 0 and Visible(sender) and Visible(subject) then
                 local sig = tostring(sender) .. "|" .. tostring(subject) .. "|" .. money
-                local e = cur[sig] or { n = 0, v = money, kind = spend.MailKind(i, sender, subject, money), who = sender }
+                local e = cur[sig] or { n = 0, v = money, kind = spend.MailKind(i, sender, subject, money), who = sender, subject = subject }
                 e.n = e.n + 1
+                e.at = e.at or {}; e.at[i] = true -- where it sits in the inbox
                 cur[sig] = e
             end
         end
@@ -1143,6 +1151,17 @@ do
         end
     end
     function spend.MailSnapReset() m.snap = nil end -- mailbox opened or closed: the next update is a fresh start
+    -- a mail's gold as the inbox showed it before it was taken: by its subject and place, else its subject
+    function spend.SnapMoney(subject, i)
+        local any
+        for _, e in pairs(m.snap or {}) do
+            if e.subject == subject then
+                if e.at and e.at[i] then return e.v end
+                any = any or e.v
+            end
+        end
+        return any
+    end
     -- takeMoney: this call also takes the gold (TakeInboxMoney, or AutoLootMailItem taking everything).
     -- noItems: gold only (TakeInboxMoney), so items still attached aren't counted twice.
     function spend.MailIn(i, attach, takeMoney, noItems)
@@ -1217,7 +1236,7 @@ do
     local function GoldIn(kind, who, v)
         if (kind == "player" or kind == "alt") and Visible(who) and type(who) == "string" and who ~= "" then
             Each(function(t) AddTo(Tbl(t, "mailGold"), who, v) end)
-        elseif kind ~= "ah" and kind ~= "refund" then
+        elseif kind == nil then
             spend.Det("Other mail", (Visible(who) and type(who) == "string" and who ~= "" and who) or "Unknown sender", v, 1)
         end
     end
@@ -1962,7 +1981,7 @@ local function OnMoneyChanged()
                 local tables = {}
                 Each(function(t) tables[#tables + 1] = t end)
                 Book(q, guess)
-                pcall(spend.Ledger, delta, ctx, q, guess, "guess")
+                spend.Try("net gold", spend.Ledger, delta, ctx, q, guess, "guess")
                 C_Timer.After(1.5, function()
                     local ok2, r2 = pcall(spend.MailIncomeParts, rest)
                     if not (db and ok2 and r2) then return end
@@ -1982,10 +2001,10 @@ local function OnMoneyChanged()
             end
         elseif rest > 0 then
             parts = { { INC_LABEL[ctx] or "Looted coin & other", rest } }
-            if ctx == "merchant" then pcall(spend.SaleIncome, rest) end
-            pcall(spend.CtxDet, ctx, rest)
+            if ctx == "merchant" then spend.Try("net gold", spend.SaleIncome, rest) end
+            spend.Try("net gold", spend.CtxDet, ctx, rest)
         end
-        if parts or rest == 0 then Book(q, parts or {}); pcall(spend.Ledger, delta, ctx, q, parts or {}) end
+        if parts or rest == 0 then Book(q, parts or {}); spend.Try("net gold", spend.Ledger, delta, ctx, q, parts or {}) end
     else
         local cost, repair = -delta, 0
         if ctx == "merchant" and GetRepairAllCost then
@@ -1997,7 +2016,7 @@ local function OnMoneyChanged()
         local parts = {}
         if repair > 0 then
             parts[#parts + 1] = { "Repairs", repair }
-            pcall(spend.Det, "Repairs", spend.ZoneName(), repair, 1)
+            spend.Try("net gold", spend.Det, "Repairs", spend.ZoneName(), repair, 1)
         end
         local now, keep = GetTime(), {}
         for _, tag in ipairs(spend.tags) do
@@ -2014,9 +2033,9 @@ local function OnMoneyChanged()
         spend.tags = keep
         if rest > 0 then
             parts[#parts + 1] = { EXP_LABEL[ctx] or "Other", rest }
-            pcall(spend.CtxDet, ctx, rest, true)
+            spend.Try("net gold", spend.CtxDet, ctx, rest, true)
         end
-        pcall(spend.Ledger, delta, ctx, 0, parts)
+        spend.Try("net gold", spend.Ledger, delta, ctx, 0, parts)
         Each(function(t)
             for _, p in ipairs(parts) do
                 -- gold you mail to your own characters is a transfer: not counted unless you turn it on
@@ -6971,7 +6990,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         OnMoneyChanged()
     elseif event == "QUEST_TURNED_IN" then
         local qid, xp, money = ...
-        pcall(spend.QuestDet, qid, money)
+        spend.Try("net gold", spend.QuestDet, qid, money)
         xp, money = tonumber(xp) or 0, tonumber(money) or 0
         questPending = questPending + money
         questItemsUntil = GetTime() + 3 -- reward items can land just after the turn-in
