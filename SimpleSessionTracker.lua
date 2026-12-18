@@ -2035,6 +2035,10 @@ local function OnMoneyChanged()
             spend.Try("net gold", spend.Det, "Repairs", spend.ZoneName(), repair, 1)
         end
         local now, keep = GetTime(), {}
+        -- a waiting tag for exactly this amount goes first (a buy that failed can't take the next one's gold)
+        for n, tag in ipairs(spend.tags) do
+            if tag.amount == rest and now <= tag.untilT then table.insert(spend.tags, 1, table.remove(spend.tags, n)) break end
+        end
         for _, tag in ipairs(spend.tags) do
             if rest > 0 and now <= tag.untilT then
                 local take = tag.amount and math.min(tag.amount, rest) or rest
