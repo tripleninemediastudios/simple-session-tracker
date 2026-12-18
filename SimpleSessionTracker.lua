@@ -26,7 +26,7 @@ local DEFAULTS = {
     goals = { gold = 0, xp = 0, xpAuto = true, xpPace = 1 }, -- XP goal on at the suggested pace (xpPace: the slider, 1 = 100%)
     lootOpen = { craftTime = false, coin = false, items = false, quest = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
     ahBids = {}, -- bids placed and not yet won or outbid
-    pvpShow = { hk = true, honor = true, kb = true, deaths = false, wl = false, rank = false },
+    pvpShow = { hk = true, nhk = true, honor = true, kb = true, deaths = false, wl = false, rank = false },
     perHour = true, locked = false, hidden = false, scale = 1, alpha = 0.75,
     minimap = { show = true, angle = 220 },
     resetOnLogin = false,
@@ -180,7 +180,7 @@ end
 local SEGMENT = {
     elapsed = 0, xp = 0, coin = 0, loot = 0, items = 0, kills = 0, killXP = 0,
     q = {}, qn = {}, best = {}, skills = {}, levels = 0, gather = {},
-    hk = 0, honor = 0, kb = 0, deaths = 0, wins = 0, losses = 0, rep = {},
+    hk = 0, nhk = 0, honor = 0, kb = 0, deaths = 0, wins = 0, losses = 0, rep = {},
     itemV = {}, itemN = {}, itemQ = {}, qItemV = {}, qItemN = {},
     ahSold = {}, ahSoldN = {}, ahBuy = {}, ahBuyN = {}, ahDep = {}, ahPost = {}, ahExp = {}, ahCan = {}, ahCut = 0, ahOutbid = 0,
     zones = {}, crafts = {},
@@ -547,19 +547,53 @@ local function CurrentLootSource()
 end
 
 local function HasPvP(seg)
-    return seg.hk + seg.honor + seg.kb + seg.deaths + seg.wins + seg.losses > 0
+    return seg.hk + (seg.nhk or 0) + seg.honor + seg.kb + seg.deaths + seg.wins + seg.losses > 0
 end
 
+-- PvP rank: WoW Forever keeps it as a renown track (faction 2800); older clients use the Classic rank API.
+-- Returns name, progress to the next rank (0-1, or nil), or nil when you have no rank.
+-- (Helpers live inside: the main chunk is at Lua's 200-local limit.)
 local function RankName()
-    local rank = UnitPVPRank and UnitPVPRank("player") or 0
+    -- a game value addons may not read (hidden "secret" values on newer clients) counts as unknown
+    local function PvPNum(v)
+        if v == nil or (issecretvalue and issecretvalue(v)) then return nil end
+        return tonumber(v)
+    end
+    local FOREVER_RANK_FACTION = 2800
+    local mf = C_MajorFactions
+    if mf and type(mf.GetMajorFactionProgressionInfo) == "function" then
+        local ok, info = pcall(mf.GetMajorFactionProgressionInfo, FOREVER_RANK_FACTION)
+        if ok and type(info) == "table" then
+            local level = PvPNum(info.renownLevel)
+            if level and level > 0 then
+                local title
+                local base = Enum and Enum.PvPRanks and PvPNum(Enum.PvPRanks.Rank_1)
+                if base and type(GetText) == "function" then
+                    local okF, faction = pcall(UnitFactionGroup, "player")
+                    local okS, sex = pcall(UnitSex, "player")
+                    local key = "PVP_RANK_" .. (base + level - 1) .. "_" .. ((okF and faction == "Alliance") and 1 or 0)
+                    local okT, t = pcall(GetText, key, okS and PvPNum(sex) or 2)
+                    if okT and type(t) == "string" and t ~= "" and t ~= key and not (issecretvalue and issecretvalue(t)) then title = t end
+                end
+                local earned, need = PvPNum(info.renownReputationEarned), PvPNum(info.renownLevelThreshold)
+                local progress = (earned and need and need > 0) and math.max(0, math.min(1, earned / need)) or nil
+                return (title and (title .. " (Rank " .. level .. ")") or ("Rank " .. level)), progress
+            end
+            if level then return nil end -- the Forever track exists and you have no rank yet
+        end
+    end
+    local rank = UnitPVPRank and PvPNum(select(2, pcall(UnitPVPRank, "player"))) or 0
     if rank < 5 then return nil end -- ranks start at 5 in the Classic numbering
-    return (GetPVPRankInfo and GetPVPRankInfo(rank)) or ("Rank " .. (rank - 4))
+    local name = GetPVPRankInfo and GetPVPRankInfo(rank) or ("Rank " .. (rank - 4))
+    local progress = GetPVPRankProgress and PvPNum(select(2, pcall(GetPVPRankProgress)))
+    return name, progress
 end
 
 -- the PvP row, built from the stats ticked in settings
 local function PvPText(seg, live)
     local o, parts = db.pvpShow, {}
     if o.hk then parts[#parts + 1] = seg.hk .. " HK" end
+    if o.nhk and (seg.nhk or 0) > 0 then parts[#parts + 1] = seg.nhk .. " no-hon" end
     if o.honor then parts[#parts + 1] = Comma(seg.honor) .. " hon" end
     if o.kb then parts[#parts + 1] = seg.kb .. " KB" end
     if o.deaths then parts[#parts + 1] = seg.deaths .. " D" end
@@ -1837,10 +1871,8 @@ local function GoalRate(text, value, goal)
 end
 
 local function RankText()
-    local rank = UnitPVPRank and UnitPVPRank("player") or 0
-    if rank < 5 then return "No rank yet" end -- ranks start at 5 in the Classic numbering
-    local name = GetPVPRankInfo and GetPVPRankInfo(rank) or ("Rank " .. (rank - 4))
-    local progress = GetPVPRankProgress and GetPVPRankProgress()
+    local name, progress = RankName()
+    if not name then return "No rank yet" end
     return name .. (progress and string.format("  |cff999999(%d%% to next)|r", progress * 100) or "")
 end
 
@@ -2070,6 +2102,7 @@ local function SegmentTip(seg)
     if HasPvP(seg) then
         GameTooltip:AddLine(" "); GameTooltip:AddLine("PvP", 0.9, 0.25, 0.25)
         TipLine("HK / honor", seg.hk .. " / " .. Comma(seg.honor))
+        TipLine("Kills with no honor", seg.nhk or 0)
         TipLine("Killing blows / deaths", seg.kb .. " / " .. seg.deaths)
         if seg.result then TipLine("Result", seg.result) end
     end
@@ -5187,9 +5220,10 @@ local function BuildOptions()
     local function PvPOpt(label, key, tip)
         Box(label, function() return db.pvpShow[key] end, function(v) db.pvpShow[key] = v; Render() end, tip, 18)
     end
-    PvPOpt("Honorable kills", "hk", "Kills that gave honor (HK).")
-    PvPOpt("Honor", "honor", "Estimated honor from kills and bonus honor. The final weekly honor can differ.")
-    PvPOpt("Killing blows", "kb", "Players you landed the killing blow on in battlegrounds (KB), read from the scoreboard.")
+    PvPOpt("Honorable kills", "hk", "Kills that gave honor (HK), in the world and in battlegrounds.")
+    PvPOpt("Kills with no honor", "nhk", "Players you killed that gave no honor (too low level, or killed too often). Shown once you have one.")
+    PvPOpt("Honor", "honor", "Honor you earned: from kills, objectives and bonus honor.")
+    PvPOpt("Killing blows", "kb", "Players you landed the killing blow on (KB), in the world and in battlegrounds.")
     PvPOpt("Deaths", "deaths", "How many times you died (D).")
     PvPOpt("Battlegrounds won / lost", "wl", "Shown as wins-losses, e.g. 3-1.")
     PvPOpt("Rank", "rank", "Your current PvP rank. Hover the row for progress to the next one.")
@@ -5356,6 +5390,7 @@ for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_LOGOUT", "PLAYER_ENTERING_WORLD", "
     "LOOT_OPENED", "LOOT_CLOSED", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "PLAYER_FLAGS_CHANGED", "TIME_PLAYED_MSG",
     "CHAT_MSG_SKILL", "PLAYER_LEVEL_UP", "UNIT_SPELLCAST_SUCCEEDED", "UNIT_SPELLCAST_CHANNEL_START", "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE", "CRAFT_SHOW", "CRAFT_CLOSE",
     "CHAT_MSG_COMBAT_HONOR_GAIN", "PLAYER_DEAD", "UPDATE_BATTLEFIELD_SCORE", "UPDATE_BATTLEFIELD_STATUS",
+    "PLAYER_PVP_KILLS_CHANGED", "CURRENCY_DISPLAY_UPDATE", "PVP_MATCH_COMPLETE",
     "CHAT_MSG_COMBAT_FACTION_CHANGE", "PLAYER_MONEY", "QUEST_TURNED_IN", "QUEST_COMPLETE", "QUEST_FINISHED", "QUEST_ACCEPTED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "MERCHANT_SHOW", "MERCHANT_CLOSED", "TRAINER_SHOW", "TRAINER_CLOSED", "TAXIMAP_OPENED", "TAXIMAP_CLOSED",
     "MAIL_SHOW", "MAIL_CLOSED", "MAIL_INBOX_UPDATE", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "UPDATE_INVENTORY_DURABILITY",
@@ -6418,6 +6453,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         spend.FlightTick()
         spend.CampTick()
         spend.KillCheck()
+        spend.PvPTick()
         spend.ZoneTick(1)
         spend.BrokerText()
         syncAcc = syncAcc + 1
@@ -6494,6 +6530,257 @@ end
 
 -- diagnostics: when the game blocks something and blames this addon, keep a note of what and when
 local recentEvents = { t = {} }
+------------------------------------------------------------------------
+-- PvP: honorable kills, honor, scoreboard killing blows, battleground results.
+-- WoW Forever runs a newer client: the combat log is closed to addons and the honor chat line can't be trusted,
+-- so kills come from the game's own HK counter and honor from the Honor currency. Older clients keep the
+-- Classic chat lines as a fallback.
+------------------------------------------------------------------------
+spend.pvp = { hk = nil, hkOk = false, honor = nil, honorOk = false, HONOR_CURRENCY = 1792,
+    kb = nil, kbOk = false, KB_STAT = 1487, kbPend = 0, hkRecent = 0 }
+
+-- a game value addons may not read (hidden "secret" values on newer clients) counts as unknown
+function spend.Num(v)
+    if v == nil or (issecretvalue and issecretvalue(v)) then return nil end
+    return tonumber(v)
+end
+
+function spend.LifetimeHK()
+    if type(GetPVPLifetimeStats) ~= "function" then return nil end
+    local ok, v = pcall(GetPVPLifetimeStats)
+    v = ok and spend.Num(v) or nil
+    if not v or v < 0 or v ~= v or v == math.huge then return nil end
+    return math.floor(v)
+end
+
+-- your lifetime killing blows on players: the "Total Killing Blows" statistic (counts kills with no honor too)
+function spend.TotalKB()
+    if type(GetAchievementCriteriaInfo) ~= "function" then return nil end
+    local ok, _, _, _, q = pcall(GetAchievementCriteriaInfo, spend.pvp.KB_STAT, 1)
+    q = ok and spend.Num(q) or nil
+    if not q or q < 0 or q ~= q or q == math.huge then return nil end
+    return math.floor(q)
+end
+
+function spend.TodayHK()
+    if type(GetPVPSessionStats) ~= "function" then return nil end
+    local ok, v = pcall(GetPVPSessionStats)
+    return ok and spend.Num(v) or nil
+end
+
+function spend.HonorAmount()
+    local cc = C_CurrencyInfo
+    if not (cc and type(cc.GetCurrencyInfo) == "function") then return nil end
+    local ok, info = pcall(cc.GetCurrencyInfo, spend.pvp.HONOR_CURRENCY)
+    if not ok or type(info) ~= "table" then return nil end
+    return spend.Num(info.quantity)
+end
+
+-- once: the first test build counted mob killing blows as kills with no honor. Those move back to kills.
+function spend.PvPFix1()
+    if not db or db.pvpFix1 then return end
+    db.pvpFix1 = true
+    local function Fix(t)
+        if type(t) ~= "table" or (tonumber(t.nhk) or 0) <= 0 then return end
+        local n = t.nhk
+        t.kb = math.max(0, (t.kb or 0) - n)
+        t.kills = (t.kills or 0) + n
+        t.nhk = 0
+    end
+    Fix(db.session); Fix(db.run); Fix(db.life)
+    for _, list in ipairs({ db.days or {}, db.sessions or {}, db.history or {} }) do for _, t in pairs(list) do Fix(t) end end
+    local acct = SimpleSessionTrackerAccountDB
+    if acct then Fix(acct.life) end
+end
+-- read the starting counts once (login or reload): nothing before this point is counted. Later loading
+-- screens keep them, so honor that lands while you zone out of a battleground still counts.
+function spend.PvPBaseline()
+    pcall(spend.PvPFix1)
+    local p = spend.pvp
+    local hk = spend.LifetimeHK()
+    if hk and (p.hk == nil or p.hkFresh) then p.hkOk = true; p.hk = hk; p.hkFresh = (hk == 0) or nil end
+    local kb = spend.TotalKB()
+    if kb and (p.kb == nil or p.kb == 0) then p.kbOk = true; p.kb = kb end
+    local h = spend.HonorAmount()
+    if h and (p.honor == nil or p.honorFresh) then p.honorOk = true; p.honor = h; p.honorFresh = (h == 0) or nil end
+end
+
+function spend.PvPKills()
+    local p = spend.pvp
+    local now = spend.LifetimeHK()
+    if not now then return end
+    p.hkOk = true
+    local before = p.hk
+    p.hk = now
+    if not before or now <= before then return end
+    local d = now - before
+    -- right after login the counter can read 0 before the real total arrives: a big first jump is
+    -- old kills catching up, not new ones (never more than today's kills, plus a little slack)
+    if p.hkFresh then
+        p.hkFresh = nil
+        local today = spend.TodayHK()
+        if d > (today and today + 10 or 1) then return end
+    elseif d > 50 then
+        return
+    end
+    Each(function(t) t.hk = t.hk + d end)
+    p.hkRecent = p.hkRecent + d; p.hkAt = GetTime()
+    spend.PvPTick()
+end
+
+-- a hostile player in your target: killing blows around now are on players
+function spend.FoeTargeted()
+    local ok, yes = pcall(function()
+        return UnitExists("target") and UnitIsPlayer("target") and UnitCanAttack("player", "target")
+    end)
+    return ok and yes == true
+end
+function spend.InPvPZone()
+    local ok, inside, kind = pcall(IsInInstance)
+    return ok and inside and (kind == "pvp" or kind == "arena") or false
+end
+-- every second: the game's killing blow total is read. That statistic also counts the killing blows on mobs,
+-- so a few seconds later each new one is sorted: on a player (in a battleground or arena, with an honorable
+-- kill, or with a hostile player targeted in the last 20 s) it's a killing blow, and the ones no honorable
+-- kill came with gave no honor; otherwise it was a mob (spend.MobKills)
+function spend.PvPTick()
+    local p = spend.pvp
+    local t0 = GetTime()
+    if spend.FoeTargeted() then p.foeAt = t0 end
+    local now = spend.TotalKB()
+    if now then
+        p.kbOk = true
+        local before = p.kb
+        p.kb = now
+        if before and before > 0 and now > before and now - before <= 20 then
+            p.kbPend = p.kbPend + (now - before); p.kbAt = p.kbAt or t0
+        end
+    end
+    if p.kbPend > 0 and t0 - p.kbAt >= 4 then
+        local d = p.kbPend
+        p.kbPend, p.kbAt = 0, nil
+        if spend.InPvPZone() or p.hkRecent > 0 or (p.foeAt and t0 - p.foeAt < 20) then
+            local n = math.max(0, d - p.hkRecent)
+            p.hkRecent = math.max(0, p.hkRecent - d)
+            Each(function(t) t.kb = t.kb + d; if n > 0 then t.nhk = (t.nhk or 0) + n end end)
+        else
+            spend.MobKills(d)
+        end
+    elseif p.kbPend == 0 and p.hkRecent > 0 and t0 - (p.hkAt or 0) > 8 then
+        p.hkRecent = 0 -- honorable kills from your group's blows: nothing of yours to pair them with
+    end
+end
+
+-- mobs you landed the killing blow on. Kills that gave XP are already counted from the XP line
+-- (spend.pvp.xpk, the last 10 s); the rest (max level, gray mobs) count here, named by your dead target.
+function spend.MobKills(d)
+    local p = spend.pvp
+    if p.xpkAt and GetTime() - p.xpkAt > 10 then p.xpk = 0 end
+    local had = math.min(d, p.xpk or 0)
+    p.xpk = (p.xpk or 0) - had
+    local extra = d - had
+    if extra <= 0 then return end
+    local name
+    pcall(function()
+        if UnitExists("target") and UnitIsDead("target") and not UnitIsPlayer("target") then
+            local n = UnitName("target")
+            if type(n) == "string" and not (issecretvalue and issecretvalue(n)) and n ~= "" then name = n end
+        end
+    end)
+    Each(function(t)
+        t.kills = t.kills + extra
+        if name then t.src.kills[name] = (t.src.kills[name] or 0) + extra end
+    end)
+end
+
+function spend.HonorCurrency()
+    local p = spend.pvp
+    local now = spend.HonorAmount()
+    if not now then return end
+    p.honorOk = true
+    local before = p.honor
+    p.honor = now
+    if before and now > before then
+        local d = now - before
+        -- a 0 read at login can be the currency not loaded yet: a big first jump is your old honor arriving
+        if p.honorFresh then p.honorFresh = nil; if d > 300 then return end end
+        Each(function(t) t.honor = t.honor + d end)
+    end
+end
+
+-- the honor chat lines: only used when the client has no HK counter or Honor currency to read
+function spend.HonorChat(msg)
+    if type(msg) ~= "string" or (issecretvalue and issecretvalue(msg)) then return end
+    local p = spend.pvp
+    if p.honorOk and p.hkOk then return end
+    local award = tonumber(msg:match(HONOR_AWARD_P))
+    if award then
+        if not p.honorOk then Each(function(t) t.honor = t.honor + award end) end
+        return
+    end
+    local pts
+    if HONOR_KILL_P then pts = select(3, msg:match(HONOR_KILL_P)) end
+    if not pts and HONOR_KILL_NR_P then pts = select(2, msg:match(HONOR_KILL_NR_P)) end
+    pts = tonumber(pts) or tonumber(msg:match("(%d+)%D*$")) or 0
+    Each(function(t)
+        if not p.hkOk then t.hk = t.hk + 1 end
+        if not p.honorOk then t.honor = t.honor + pts end
+    end)
+end
+
+-- your killing blows on the battleground scoreboard, or nil if you aren't on it
+function spend.MyKillingBlows()
+    if type(GetNumBattlefieldScores) ~= "function" then return nil end
+    local okN, n = pcall(GetNumBattlefieldScores)
+    n = okN and spend.Num(n) or 0
+    local me = UnitName("player")
+    local myGuid = UnitGUID and UnitGUID("player")
+    local pvpApi = C_PvP
+    for i = 1, n do
+        local name, kb
+        if pvpApi and type(pvpApi.GetScoreInfo) == "function" then
+            local ok, info = pcall(pvpApi.GetScoreInfo, i)
+            if ok and type(info) == "table" then
+                local guid = info.guid
+                if guid and myGuid and not (issecretvalue and (issecretvalue(guid) or issecretvalue(myGuid))) and guid == myGuid then
+                    name = me
+                else
+                    name = info.name
+                end
+                kb = info.killingBlows
+            end
+        end
+        if name == nil and type(GetBattlefieldScore) == "function" then
+            local ok, n1, k1 = pcall(GetBattlefieldScore, i)
+            if ok then name, kb = n1, k1 end
+        end
+        if type(name) == "string" and not (issecretvalue and issecretvalue(name))
+            and (name == me or name:match("^([^-]+)") == me) then
+            return spend.Num(kb) or 0
+        end
+    end
+    return nil
+end
+
+-- a finished battleground: record the win or loss once
+function spend.BGResult(winnerArg)
+    local run = db.run
+    if not (run and run.pvp and not run.result) then return end
+    local winner = spend.Num(winnerArg)
+    if winner == nil and type(GetBattlefieldWinner) == "function" then
+        local ok, w = pcall(GetBattlefieldWinner); winner = ok and spend.Num(w) or nil
+    end
+    if winner == nil and C_PvP and type(C_PvP.GetActiveMatchWinner) == "function" then
+        local ok, w = pcall(C_PvP.GetActiveMatchWinner); winner = ok and spend.Num(w) or nil
+    end
+    if winner == nil or winner > 1 then return end -- unknown or a draw
+    local mine = UnitFactionGroup("player") == "Alliance" and 1 or 0
+    local won = winner == mine
+    run.result = won and "Win" or "Loss"
+    local function Count(t) if won then t.wins = t.wins + 1 else t.losses = t.losses + 1 end end
+    Count(db.session); Count(Today()); Count(run)
+end
+
 ev:SetScript("OnEvent", function(_, event, ...)
     -- the game can hide event details (chat lines, units) as "secret" values the addon may not read: skip those events
     if issecretvalue then
@@ -6621,6 +6908,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         CheckZone()
         local _, kind = IsInInstance()
         bgKB = (kind == "pvp") and 0 or nil -- a new battleground starts at 0 killing blows
+        spend.PvPBaseline()
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         CheckZone()
     elseif event == "PLAYER_LOGOUT" then
@@ -6639,6 +6927,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         local mob, amount = (...):match(KILL_P)
         amount = tonumber(amount)
         if mob and amount then
+            spend.pvp.xpk, spend.pvp.xpkAt = (spend.pvp.xpk or 0) + 1, GetTime() -- this kill is counted: the killing blow check skips it
             spend.RunStart()
             Each(function(t)
                 t.kills = t.kills + 1
@@ -6685,32 +6974,22 @@ ev:SetScript("OnEvent", function(_, event, ...)
         spend.CraftOpen(nil)
     elseif event == "UPDATE_BATTLEFIELD_SCORE" then
         -- killing blows come from the battleground scoreboard (this client doesn't let addons read the combat log)
-        if not (GetNumBattlefieldScores and GetBattlefieldScore) then return end
-        local me = UnitName("player")
-        for i = 1, GetNumBattlefieldScores() do
-            local name, kb = GetBattlefieldScore(i)
-            if name and (name == me or name:match("^([^-]+)") == me) then
-                kb = tonumber(kb) or 0
-                if bgKB and kb > bgKB then
-                    local d = kb - bgKB
-                    Each(function(t) t.kb = t.kb + d end)
-                end
-                bgKB = kb
-                break
+        local kb = spend.MyKillingBlows()
+        if kb then
+            if bgKB and kb > bgKB and not spend.pvp.kbOk then -- the game's own KB counter, when readable, already counted them
+                local d = kb - bgKB
+                Each(function(t) t.kb = t.kb + d end)
             end
+            bgKB = kb
         end
     elseif event == "CHAT_MSG_COMBAT_HONOR_GAIN" then
-        local msg = ...
-        local award = tonumber(msg:match(HONOR_AWARD_P))
-        if award then
-            Each(function(t) t.honor = t.honor + award end)
-        else
-            local pts
-            if HONOR_KILL_P then pts = select(3, msg:match(HONOR_KILL_P)) end
-            if not pts and HONOR_KILL_NR_P then pts = select(2, msg:match(HONOR_KILL_NR_P)) end
-            pts = tonumber(pts) or tonumber(msg:match("(%d+)%D*$")) or 0
-            Each(function(t) t.hk = t.hk + 1; t.honor = t.honor + pts end)
-        end
+        spend.HonorChat(...)
+    elseif event == "PLAYER_PVP_KILLS_CHANGED" then
+        spend.PvPKills()
+    elseif event == "CURRENCY_DISPLAY_UPDATE" then
+        spend.HonorCurrency()
+    elseif event == "PVP_MATCH_COMPLETE" then
+        spend.BGResult(...)
     elseif event == "PLAYER_MONEY" then
         OnMoneyChanged()
     elseif event == "QUEST_TURNED_IN" then
@@ -6784,16 +7063,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_DEAD" then
         Each(function(t) t.deaths = t.deaths + 1 end)
     elseif event == "UPDATE_BATTLEFIELD_STATUS" then
-        -- a finished battleground: record win or loss once
-        local run = db.run
-        local winner = GetBattlefieldWinner and GetBattlefieldWinner()
-        if winner and run and run.pvp and not run.result then
-            local mine = UnitFactionGroup("player") == "Alliance" and 1 or 0
-            local won = winner == mine
-            run.result = won and "Win" or "Loss"
-            local function Count(t) if won then t.wins = t.wins + 1 else t.losses = t.losses + 1 end end
-            Count(db.session); Count(Today()); Count(run)
-        end
+        spend.BGResult()
     elseif event == "CHAT_MSG_SKILL" then
         local name, rank = (...):match(SKILL_P)
         rank = tonumber(rank)
