@@ -787,16 +787,21 @@ function spend.SellJunk() -- the "sell all junk" button: every gray item in the 
     end
 end
 -- gold from a vendor: the waiting sales it pays for, oldest first
+-- (an item whose price doesn't match is skipped, so one odd sale can't hold up the rest)
 function spend.SaleIncome(gold)
     local now = GetTime()
-    while spend.sales[1] and gold > 0 do
-        local e = spend.sales[1]
-        if now - e.t > 10 then table.remove(spend.sales, 1)
-        elseif e.v > gold then break
-        else
-            table.remove(spend.sales, 1)
-            spend.Det("Vendor sales", e.name, e.v, e.n)
-            gold = gold - e.v
+    for i = #spend.sales, 1, -1 do if now - spend.sales[i].t > 10 then table.remove(spend.sales, i) end end
+    for _, exact in ipairs({ true, false }) do
+        local i = 1
+        while spend.sales[i] and gold > 0 do
+            local e = spend.sales[i]
+            if (exact and e.v == gold) or (not exact and e.v <= gold) then
+                table.remove(spend.sales, i)
+                spend.Det("Vendor sales", e.name, e.v, e.n)
+                gold = gold - e.v
+            else
+                i = i + 1
+            end
         end
     end
 end
