@@ -3,6 +3,10 @@
 ## Unreleased
 
 - Net gold: the lines under Gained and Spent now open with a click (+) to show what's in them: items sold and bought at vendors (with counts, buybacks marked), skills trained, flight routes, quests that paid gold, repairs by zone, auction sales, purchases, deposits and cancel fees per item, COD payments, gold mailed per person, and looted coin by source. Gold no detail covers shows as "Not itemized". Item lines show the item's tooltip on hover.
+- New Net gold line: Trades (gold given or received in a trade, by player). It used to land in "Other"; what's left in "Other" now opens by zone.
+- Fix: auction sales collected with Open All were counted twice in the Auction house row.
+- Fix: gold you mail is seen again (it was counted as postage), COD payments are counted once, and "Gold from" in the Mail list now fills in, by sender. Mail gold SST can't place shows as "Other mail" (it used to say Auction sales).
+- Fix: two of your characters with the same first name keep their own records.
 
 - Net gold: gold paid at the transmogrifier now has its own "Transmog" line under Spent (it used to land in "Other").
 
