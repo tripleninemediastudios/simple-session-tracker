@@ -6578,7 +6578,24 @@ end
 
 -- read the starting counts once (login or reload): nothing before this point is counted. Later loading
 -- screens keep them, so honor that lands while you zone out of a battleground still counts.
+-- once: the first test build counted mob killing blows as kills with no honor. Those move back to kills.
+function spend.PvPFix1()
+    if not db or db.pvpFix1 then return end
+    db.pvpFix1 = true
+    local function Fix(t)
+        if type(t) ~= "table" or (tonumber(t.nhk) or 0) <= 0 then return end
+        local n = t.nhk
+        t.kb = math.max(0, (t.kb or 0) - n)
+        t.kills = (t.kills or 0) + n
+        t.nhk = nil
+    end
+    Fix(db.session); Fix(db.run); Fix(db.life)
+    for _, list in ipairs({ db.days or {}, db.sessions or {}, db.history or {} }) do for _, t in pairs(list) do Fix(t) end end
+    local acct = SimpleSessionTrackerAccountDB
+    if acct then Fix(acct.life) end
+end
 function spend.PvPBaseline()
+    pcall(spend.PvPFix1)
     local p = spend.pvp
     local hk = spend.LifetimeHK()
     if hk and (p.hk == nil or p.hkFresh) then p.hkOk = true; p.hk = hk; p.hkFresh = (hk == 0) or nil end
@@ -6611,30 +6628,69 @@ function spend.PvPKills()
     spend.PvPTick()
 end
 
--- every second: new killing blows count at once; a few seconds later, the ones no honorable kill came
--- with are kills that gave no honor
+-- a hostile player in your target: killing blows around now are on players
+function spend.FoeTargeted()
+    local ok, yes = pcall(function()
+        return UnitExists("target") and UnitIsPlayer("target") and UnitCanAttack("player", "target")
+    end)
+    return ok and yes == true
+end
+function spend.InPvPZone()
+    local ok, inside, kind = pcall(IsInInstance)
+    return ok and inside and (kind == "pvp" or kind == "arena") or false
+end
+-- every second: the game's killing blow total is read. That statistic also counts the killing blows on mobs,
+-- so a few seconds later each new one is sorted: on a player (in a battleground or arena, with an honorable
+-- kill, or with a hostile player targeted in the last 20 s) it's a killing blow, and the ones no honorable
+-- kill came with gave no honor; otherwise it was a mob (spend.MobKills)
 function spend.PvPTick()
     local p = spend.pvp
+    local t0 = GetTime()
+    if spend.FoeTargeted() then p.foeAt = t0 end
     local now = spend.TotalKB()
     if now then
         p.kbOk = true
         local before = p.kb
         p.kb = now
         if before and before > 0 and now > before and now - before <= 20 then
-            local d = now - before
-            Each(function(t) t.kb = t.kb + d end)
-            p.kbPend = p.kbPend + d; p.kbAt = p.kbAt or GetTime()
+            p.kbPend = p.kbPend + (now - before); p.kbAt = p.kbAt or t0
         end
     end
-    local t0 = GetTime()
     if p.kbPend > 0 and t0 - p.kbAt >= 4 then
-        local n = math.max(0, p.kbPend - p.hkRecent)
-        p.hkRecent = math.max(0, p.hkRecent - p.kbPend)
+        local d = p.kbPend
         p.kbPend, p.kbAt = 0, nil
-        if n > 0 then Each(function(t) t.nhk = (t.nhk or 0) + n end) end
+        if spend.InPvPZone() or p.hkRecent > 0 or (p.foeAt and t0 - p.foeAt < 20) then
+            local n = math.max(0, d - p.hkRecent)
+            p.hkRecent = math.max(0, p.hkRecent - d)
+            Each(function(t) t.kb = t.kb + d; if n > 0 then t.nhk = (t.nhk or 0) + n end end)
+        else
+            spend.MobKills(d)
+        end
     elseif p.kbPend == 0 and p.hkRecent > 0 and t0 - (p.hkAt or 0) > 8 then
         p.hkRecent = 0 -- honorable kills from your group's blows: nothing of yours to pair them with
     end
+end
+
+-- mobs you landed the killing blow on. Kills that gave XP are already counted from the XP line
+-- (spend.pvp.xpk, the last 10 s); the rest (max level, gray mobs) count here, named by your dead target.
+function spend.MobKills(d)
+    local p = spend.pvp
+    if p.xpkAt and GetTime() - p.xpkAt > 10 then p.xpk = 0 end
+    local had = math.min(d, p.xpk or 0)
+    p.xpk = (p.xpk or 0) - had
+    local extra = d - had
+    if extra <= 0 then return end
+    local name
+    pcall(function()
+        if UnitExists("target") and UnitIsDead("target") and not UnitIsPlayer("target") then
+            local n = UnitName("target")
+            if type(n) == "string" and not (issecretvalue and issecretvalue(n)) and n ~= "" then name = n end
+        end
+    end)
+    Each(function(t)
+        t.kills = t.kills + extra
+        if name then t.src.kills[name] = (t.src.kills[name] or 0) + extra end
+    end)
 end
 
 function spend.HonorCurrency()
@@ -6871,6 +6927,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         local mob, amount = (...):match(KILL_P)
         amount = tonumber(amount)
         if mob and amount then
+            spend.pvp.xpk, spend.pvp.xpkAt = (spend.pvp.xpk or 0) + 1, GetTime() -- this kill is counted: the killing blow check skips it
             spend.RunStart()
             Each(function(t)
                 t.kills = t.kills + 1
