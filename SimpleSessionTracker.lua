@@ -703,7 +703,7 @@ function spend.CtxDet(ctx, v, spent)
     end
 end
 -- this character's key in the account data: "Name-Realm". This client has no realm name and gives characters
--- a second name instead ("Jarate Frosty", "Jarate Drinker"): then "Name-Second", so two characters with one
+-- a second name instead ("Ann Smith", "Ann Jones"): then "Name-Second", so two characters with one
 -- first name keep their own records.
 function spend.MyKey()
     local name, realm = UnitName("player") or "?", GetRealmName and GetRealmName() or ""
@@ -988,7 +988,7 @@ function spend.Install()
     spend.HookIn(C_AuctionHouse, "CancelAuction", function(id) ah.Cancelled(ah.IDName(id)) end)
     -- mail: postage, gold sent to someone, and paying for COD items
     spend.sendN = 0
-    -- the gold put on a mail: the mailbox (and TSM) set it just before sending, and after the send the game
+    -- the gold put on a mail: the mailbox (or a mail addon) sets it just before sending, and after the send the game
     -- can already read 0, so the amount set is remembered too
     spend.Hook("SetSendMailMoney", function(c)
         if spend.Seen(c) then spend.sendMoney, spend.sendMoneyAt = tonumber(c), GetTime() end
