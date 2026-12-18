@@ -6576,8 +6576,6 @@ function spend.HonorAmount()
     return spend.Num(info.quantity)
 end
 
--- read the starting counts once (login or reload): nothing before this point is counted. Later loading
--- screens keep them, so honor that lands while you zone out of a battleground still counts.
 -- once: the first test build counted mob killing blows as kills with no honor. Those move back to kills.
 function spend.PvPFix1()
     if not db or db.pvpFix1 then return end
@@ -6587,13 +6585,15 @@ function spend.PvPFix1()
         local n = t.nhk
         t.kb = math.max(0, (t.kb or 0) - n)
         t.kills = (t.kills or 0) + n
-        t.nhk = nil
+        t.nhk = 0
     end
     Fix(db.session); Fix(db.run); Fix(db.life)
     for _, list in ipairs({ db.days or {}, db.sessions or {}, db.history or {} }) do for _, t in pairs(list) do Fix(t) end end
     local acct = SimpleSessionTrackerAccountDB
     if acct then Fix(acct.life) end
 end
+-- read the starting counts once (login or reload): nothing before this point is counted. Later loading
+-- screens keep them, so honor that lands while you zone out of a battleground still counts.
 function spend.PvPBaseline()
     pcall(spend.PvPFix1)
     local p = spend.pvp
