@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Net gold: the lines under Gained and Spent now open with a click (+) to show what's in them: items sold and bought at vendors (with counts, buybacks marked), skills trained, flight routes, quests that paid gold, repairs by zone, auction sales, purchases, deposits and cancel fees per item, COD payments, gold mailed per person, and looted coin by source. Gold no detail covers shows as "Not itemized". Item lines show the item's tooltip on hover.
+
 - Net gold: gold paid at the transmogrifier now has its own "Transmog" line under Spent (it used to land in "Other").
 
 - Flight times: 4 more routes updated from real timed flights.
