@@ -534,6 +534,18 @@ function spend.PickSeen(spellID)
 end
 function spend.Picking() return spend.pickAt and GetTime() - spend.pickAt < 1.5 end
 
+-- does the pocket hold coin? Only a loot window with nothing but items says no (a group share landing next isn't
+-- the pocket's gold then); slots already emptied by auto loot count as maybe.
+function spend.PocketCoin()
+    local n = GetNumLootItems and GetNumLootItems()
+    if not (GetLootSlotType and spend.Seen(n) and n > 0) then return true end
+    for slot = 1, n do
+        local kind = GetLootSlotType(slot)
+        if not spend.Seen(kind) or kind ~= 1 then return true end -- 1 = item
+    end
+    return false
+end
+
 local function FindLootSource()
     local src
     if spend.Picking() then
@@ -541,7 +553,7 @@ local function FindLootSource()
             local mob = SourceFromGUID((GetLootSourceInfo(1)))
             if mob and mob ~= "Unknown mob" then spend.pickMob = mob end
         end
-        spend.pickAt, spend.pickGold = nil, true
+        spend.pickAt, spend.pickGold = nil, spend.PocketCoin()
         lootSource, lootSourceTime, lootGather, gatherProf = spend.PICK, GetTime(), nil, nil
         return
     end
