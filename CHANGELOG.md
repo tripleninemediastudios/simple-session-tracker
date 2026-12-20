@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: battleground wins and losses now count in lifetime totals too (from now on).
+- Fix: two identical COD mails paid within a few seconds are both counted as COD payments (the second could land under postage).
 - Fix: tooltips and the graph's hover details no longer pop up when the window is under another one, like your bags. Scrolling over a window on top no longer scrolls the list under it.
 - New Pickpocketing line in Loot (vendor), Loot (auction) and Net gold > Gained. In Loot it opens to the gold and each item you picked; in Net gold it opens to the gold per mob. It shows once you've picked a pocket, and that gold and loot no longer mix with what you loot from kills. Picking a pocket also no longer starts a dungeon run's timer.
 - Fix: PvP on WoW Forever. Honorable kills now count (world PvP and battlegrounds), read from the game's own kill counter instead of chat lines this client no longer gives addons. Honor is read from your Honor currency, so kills, objectives and bonus honor all count, and spending honor doesn't take any away. The Rank stat and its tooltip show your Forever rank and progress to the next one (they said "no rank" before). Killing blows now count in world PvP too (from the game's Total Killing Blows statistic), and wins/losses use the newer match-result call.

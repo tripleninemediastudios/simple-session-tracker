@@ -182,7 +182,6 @@ local SEGMENT = {
     q = {}, qn = {}, best = {}, skills = {}, levels = 0, gather = {},
     hk = 0, nhk = 0, honor = 0, kb = 0, deaths = 0, wins = 0, losses = 0, rep = {},
     itemV = {}, itemN = {}, itemQ = {}, qItemV = {}, qItemN = {},
-    pItemV = {}, pItemN = {}, pItemAV = {}, pickN = 0, pickAV = 0, -- pickpocketed items: vendor value, count, auction value
     ahSold = {}, ahSoldN = {}, ahBuy = {}, ahBuyN = {}, ahDep = {}, ahPost = {}, ahExp = {}, ahCan = {}, ahCut = 0, ahOutbid = 0,
     zones = {}, crafts = {},
     inc = {}, exp = {}, quests = 0, questXP = 0, questGold = 0, combat = 0, fights = 0, tm = {},
@@ -549,7 +548,8 @@ end
 local function FindLootSource()
     local src
     if spend.Picking() then
-        if GetLootSourceInfo and GetNumLootItems and GetNumLootItems() > 0 then
+        local n = GetNumLootItems and GetNumLootItems()
+        if GetLootSourceInfo and spend.Seen(n) and n > 0 then
             local mob = SourceFromGUID((GetLootSourceInfo(1)))
             if mob and mob ~= "Unknown mob" then spend.pickMob = mob end
         end
@@ -2559,12 +2559,12 @@ local function RowTip(r)
         TipLine("Per hour", Money(PerHour(t)))
         local qGold, qLoot = s.src.coin[SRC_QUEST] or 0, s.src.loot[SRC_QUEST] or 0
         GameTooltip:AddLine(" ")
-        local pGold, pLoot = spend.PickTotals(s)
+        local pGold, pLoot, pN = spend.PickTotals(s)
         local pAH = s.pickAV or 0
         TipLine("|cffffd100Gold looted|r", Money(s.coin - qGold - pGold))
         TipLine("Items (auction value)", Money((s.lootAH or s.loot) - qLoot - pAH))
         TipLine("Items (vendor value)", Money(s.loot - qLoot - pLoot))
-        if pGold + pAH > 0 then TipLine("|cffcc99ffPickpocketing|r", Money(pGold + pAH)) end
+        if pGold + pAH + pN > 0 then TipLine("|cffcc99ffPickpocketing|r", Money(pGold + pAH) .. (pN > 0 and ("  |cff999999x" .. pN .. " items|r") or "")) end
         if qGold + qLoot > 0 then TipLine("|cffffe066Quest rewards|r", Money(qGold + qLoot)) end
     elseif k == "value" then
         TipTitle("Loot (vendor)", "Gold you looted plus what your looted items sell for at a vendor, plus quest rewards (gold and items, shown on their own). Sales and mail aren't included (see Net gold). Auction prices aren't used here: turn on the Loot (auction) row for those.")
@@ -6894,7 +6894,7 @@ local function OnLoot(msg)
         AddTo(t.itemV, itemName, value)
         AddTo(t.itemN, itemName, count)
         if quest then AddTo(t.qItemV, itemName, value); AddTo(t.qItemN, itemName, count) end
-        if src == spend.PICK then
+        if src == spend.PICK then -- pickpocketed items: vendor value, count, auction value (only saved once you've picked one)
             t.pItemV, t.pItemN, t.pItemAV = t.pItemV or {}, t.pItemN or {}, t.pItemAV or {}
             AddTo(t.pItemV, itemName, value); AddTo(t.pItemN, itemName, count); AddTo(t.pItemAV, itemName, aval)
             t.pickN, t.pickAV = (t.pickN or 0) + count, (t.pickAV or 0) + aval
@@ -7169,6 +7169,7 @@ function spend.BGResult(winnerArg)
     run.result = won and "Win" or "Loss"
     local function Count(t) if won then t.wins = t.wins + 1 else t.losses = t.losses + 1 end end
     Count(db.session); Count(Today()); Count(run)
+    for _, seg in ipairs(spend.lifeList) do Count(seg) end
 end
 
 ev:SetScript("OnEvent", function(_, event, ...)
@@ -7430,6 +7431,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         local n = GetInboxNumItems and GetInboxNumItems() or 0
         if spend.inboxN and n < spend.inboxN then
             if spend.ah and spend.ah.seen then wipe(spend.ah.seen) end
+            if spend.codSeen then wipe(spend.codSeen) end
             if spend.mail and spend.mail.seen then wipe(spend.mail.seen) end
         end
         spend.inboxN = n
