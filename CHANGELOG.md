@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Flight timer: the druid-only flights out of Moonglade (Nighthaven to Rut'theran Village or Thunder Bluff) are now tracked. They start from a talk option, not the flight map, so the timer used to show nothing. The first one is timed, then later ones count down. Any other flight a talk option starts is learned the same way: where it goes is saved when you land.
+
 - Net gold: gold paid at the transmogrifier now has its own "Transmog" line under Spent (it used to land in "Other").
 
 - Flight times: 4 more routes updated from real timed flights.
