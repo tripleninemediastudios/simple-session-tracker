@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Copper is now left out of amounts of 1 gold or more (12g 34s), and always shown under 1 gold. Turn on "Show copper" (Settings > Window) to see it everywhere. This replaces the "Hide copper" setting.
 - Fix: battleground wins and losses now count in lifetime totals too (from now on).
 - Fix: two identical COD mails paid within a few seconds are both counted as COD payments (the second could land under postage).
 - Fix: tooltips and the graph's hover details no longer pop up when the window is under another one, like your bags. Scrolling over a window on top no longer scrolls the list under it.

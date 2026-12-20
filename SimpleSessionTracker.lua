@@ -38,7 +38,7 @@ local DEFAULTS = {
     view = "session",
     afkPause = true,
     showETA = true,
-    hideCopper = false, -- money shows gold and silver only (copper still shows when that is all there is)
+    showCopper = false, -- copper on amounts of 1 gold or more (under 1 gold it always shows)
     flightTimer = true,
     flightBar = false,
     countAltMail = false, -- gold mailed between your own characters is a transfer: not in Net gold unless turned on
@@ -85,8 +85,8 @@ local function Money(c, short)
     local t = {}
     if g > 0 then t[#t + 1] = "|cffffd700" .. Comma(g) .. "g|r" end
     if g > 0 or sv > 0 then t[#t + 1] = "|cffc7c7cf" .. sv .. "s|r" end
-    -- copper: left out in short form once there is gold, or everywhere with "Hide copper" on (unless it is all there is)
-    local noCopper = (short and g > 0) or (db and db.hideCopper and (g > 0 or sv > 0))
+    -- copper: always shown under 1 gold; from 1 gold up only in the long form with "Show copper" on
+    local noCopper = g > 0 and (short or not (db and db.showCopper))
     if not noCopper then t[#t + 1] = "|cffeda55f" .. cp .. "c|r" end
     return table.concat(t, " ")
 end
@@ -303,7 +303,7 @@ local function PlainMoney(c)
     c = math.floor(math.max(0, c) + 0.5)
     local g, sv, cp = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
     if g > 0 then return g .. "g " .. sv .. "s" end
-    if sv > 0 then return (db and db.hideCopper) and (sv .. "s") or (sv .. "s " .. cp .. "c") end
+    if sv > 0 then return sv .. "s " .. cp .. "c" end
     return cp .. "c"
 end
 
@@ -3367,7 +3367,7 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "hideCopper" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -5554,8 +5554,8 @@ local function BuildOptions()
         "Adds rates like 87.0k/hr next to XP, gold and net gold.")
     Box("Show time to level", function() return db.showETA end, function(v) db.showETA = v; Render() end,
         "Adds \"lvl 42m\" to the XP row: how long to your next level at your current XP per hour.")
-    Box("Hide copper", function() return db.hideCopper end, function(v) db.hideCopper = v; Render() end,
-        "Shows gold and silver only (12g 34s instead of 12g 34s 56c) everywhere money is shown. Amounts under 1 silver still show their copper.")
+    Box("Show copper", function() return db.showCopper end, function(v) db.showCopper = v; Render() end,
+        "Shows copper on amounts of 1 gold or more too (12g 34s 56c instead of 12g 34s). Amounts under 1 gold always show it. Per-hour rates and other short amounts leave it out from 1 gold up.")
     lockCheck = Box("Lock window position", function() return db.locked end, SetLocked,
         "Stops the windows being dragged by accident. Same as the padlock in the title bar.")
     Box("Show minimap button", function() return db.minimap.show end, function(v)
