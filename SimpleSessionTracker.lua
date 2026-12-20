@@ -2270,6 +2270,22 @@ local function Anchor(owner)
     GameTooltip:SetOwner(owner, (x and x > UIParent:GetWidth() / 2) and "ANCHOR_LEFT" or "ANCHOR_RIGHT")
 end
 
+-- is the cursor really on this frame? IsMouseOver only compares positions, so it also says yes when
+-- another window (bags, the map) covers the frame: the frame must be the one that gets the mouse too
+function spend.Hovered(f)
+    if not f:IsMouseOver() then return false end
+    if f.IsMouseMotionFocus then
+        local on = f:IsMouseMotionFocus()
+        return spend.Seen(on) and on and true or false
+    end
+    if GetMouseFoci then
+        for _, top in ipairs(GetMouseFoci() or {}) do if top == f then return true end end
+        return false
+    end
+    if GetMouseFocus then return GetMouseFocus() == f end
+    return true
+end
+
 local function TipTitle(text, desc)
     GameTooltip:AddLine(text, 1, 0.82, 0)
     if desc then GameTooltip:AddLine(desc, 0.8, 0.8, 0.8, true) end
@@ -3509,7 +3525,7 @@ local function BuildFrame()
         GameTooltip:Show()
     end
     tb:SetScript("OnUpdate", function(self)
-        if not self:IsMouseOver() then return end
+        if not spend.Hovered(self) then return end -- not through a window on top of this one
         local left = titleText:GetLeft()
         local x = GetCursorPosition() / self:GetEffectiveScale()
         local over = left and x >= left - 2 and x <= left + titleText:GetStringWidth() + 2
@@ -3581,9 +3597,10 @@ local function BuildFrame()
         sr:SetScript("OnEnter", SubTip)
         sr:SetScript("OnLeave", function() GameTooltip:Hide() end)
         sr:SetScript("OnMouseWheel", function(self, delta)
+            if not spend.Hovered(self) then return end -- scrolling over a window on top that doesn't use the wheel
             subRows.offset = (subRows.offset or 0) - delta
             Render()
-            if self:IsMouseOver() then SubTip(self) end -- the line under the mouse changed
+            SubTip(self) -- the line under the mouse changed
         end)
         sr:Hide()
         subRows[i] = sr
@@ -4791,7 +4808,7 @@ function G.Build()
     f.mark = f.hover:CreateTexture(nil, "OVERLAY")
     f.mark:SetSize(9, 9)
     f.hover:SetScript("OnUpdate", function(self)
-        if not self:IsMouseOver() or not f.data then return end
+        if not f.data or not spend.Hovered(self) then return end
         local x = select(1, GetCursorPosition()) / self:GetEffectiveScale() - self:GetLeft()
         local i = G.Nearest(f, x)
         if i and i ~= f.hoverI then f.hoverI = i; G.ShowHover(f, i) end
