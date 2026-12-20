@@ -788,7 +788,7 @@ function spend.Install()
     -- remember the item put in the auction slot (the slot can be empty again by the time the post goes through)
     spend.Hook("TakeTaxiNode", function(index) spend.FlightTaken(index) end)
     -- flights a talk option starts, not the flight map (druids in Moonglade): see spend.GossipPicked
-    local function Picked() pcall(spend.GossipPicked) end
+    local function Picked(opt) pcall(spend.GossipPicked, opt) end
     spend.Hook("SelectGossipOption", Picked)
     spend.HookIn(C_GossipInfo, "SelectOption", Picked)
     spend.HookIn(C_GossipInfo, "SelectOptionByIndex", Picked)
@@ -5390,6 +5390,7 @@ function spend.FlightName(i)
 end
 
 function spend.FlightTaken(index)
+    spend.flight.gossip = nil -- picked on the flight map: not a talk-option flight
     local from, fromFull
     for i = 1, (NumTaxiNodes and NumTaxiNodes() or 0) do
         if TaxiNodeGetType(i) == "CURRENT" then from, fromFull = spend.FlightName(i), TaxiNodeName(i) end
@@ -5420,19 +5421,21 @@ function spend.Place()
     if not (spend.Shown(s) and type(s) == "string" and s ~= "") then s = GetZoneText and GetZoneText() end
     if spend.Shown(s) and type(s) == "string" and s ~= "" then return s end
 end
-function spend.GossipPicked()
+function spend.GossipPicked(opt)
     local from = spend.Place()
     if not from then return end
     local guid = UnitGUID and UnitGUID("npc")
     local id = spend.Shown(guid) and type(guid) == "string" and tonumber(guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)")) or nil
-    spend.flight.gossip = { at = GetTime(), npc = id, from = from }
+    opt = spend.Shown(opt) and type(opt) == "number" and opt or nil
+    spend.flight.gossip = { at = GetTime(), npc = id, opt = opt, from = from }
 end
 -- the flight a talk option started, in the same shape as spend.flight.pending
 function spend.GossipFlight(gp)
-    local key = gp.npc and tostring(gp.npc) or ("@" .. gp.from)
+    -- learned per option (one NPC could offer more than one flight)
+    local key = (gp.npc and tostring(gp.npc) or ("@" .. gp.from)) .. ":" .. tostring(gp.opt or "?")
     local learned = SimpleSessionTrackerAccountDB.gossipTo
     local to = (gp.npc and spend.GOSSIP_TO[gp.npc]) or (learned and learned[key])
-    return { from = gp.from, to = to or "?", at = GetTime(), gossip = key, guess = not to or nil }
+    return { from = gp.from, to = to or "a new place", at = GetTime(), gossip = key, guess = not to or nil }
 end
 
 spend.FLIER = 1 / 1.2
