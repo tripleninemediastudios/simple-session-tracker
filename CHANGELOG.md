@@ -5,6 +5,11 @@
 - Fix: PvP on WoW Forever. Honorable kills now count (world PvP and battlegrounds), read from the game's own kill counter instead of chat lines this client no longer gives addons. Honor is read from your Honor currency, so kills, objectives and bonus honor all count, and spending honor doesn't take any away. The Rank stat and its tooltip show your Forever rank and progress to the next one (they said "no rank" before). Killing blows now count in world PvP too (from the game's Total Killing Blows statistic), and wins/losses use the newer match-result call.
 - New PvP stat: Kills with no honor (players you killed that gave no honor, like ones too low level or killed too often). On by default; shown in the PvP row once you have one, and always in its tooltip.
 - Kills now count at max level and for gray mobs (they used to come only from XP). The game's killing blow total also counts mobs, so a killing blow only counts as PvP in a battleground, with an honorable kill, or with a hostile player targeted.
+- Net gold: the lines under Gained and Spent now open with a click (+) to show what's in them: items sold and bought at vendors (with counts, buybacks marked), skills trained, flight routes, quests that paid gold, repairs by zone, auction sales, purchases, deposits and cancel fees per item, COD payments, gold mailed per person, and looted coin by source. Gold no detail covers shows as "Not itemized". Item lines show the item's tooltip on hover.
+- New Net gold line: Trades (gold given or received in a trade, by player). It used to land in "Other"; what's left in "Other" now opens by zone.
+- Fix: auction sales collected with Open All were counted twice in the Auction house row.
+- Fix: gold you mail is seen again (it was counted as postage), COD payments are counted once, and "Gold from" in the Mail list now fills in, by sender. Mail gold SST can't place shows as "Other mail" (it used to say Auction sales).
+- Fix: two of your characters with the same first name keep their own records.
 
 - Net gold: gold paid at the transmogrifier now has its own "Transmog" line under Spent (it used to land in "Other").
 
