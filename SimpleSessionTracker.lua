@@ -24,7 +24,7 @@ local DEFAULTS = {
     rows = { time = true, bosses = true, xp = true, value = true, lootah = false, net = true,
         skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, quests = false, combat = false },
     goals = { gold = 0, xp = 0, xpAuto = true, xpPace = 1 }, -- XP goal on at the suggested pace (xpPace: the slider, 1 = 100%)
-    lootOpen = { craftTime = false, coin = false, items = false, quest = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
+    lootOpen = { craftTime = false, coin = false, items = false, quest = false, pick = false, gain = false, spent = false, ahSold = false, ahBought = false, ahFees = false, ahFail = false },
     ahBids = {}, -- bids placed and not yet won or outbid
     pvpShow = { hk = true, nhk = true, honor = true, kb = true, deaths = false, wl = false, rank = false },
     perHour = true, locked = false, hidden = false, scale = 1, alpha = 0.75,
@@ -182,6 +182,7 @@ local SEGMENT = {
     q = {}, qn = {}, best = {}, skills = {}, levels = 0, gather = {},
     hk = 0, nhk = 0, honor = 0, kb = 0, deaths = 0, wins = 0, losses = 0, rep = {},
     itemV = {}, itemN = {}, itemQ = {}, qItemV = {}, qItemN = {},
+    pItemV = {}, pItemN = {}, pItemAV = {}, pickN = 0, pickAV = 0, -- pickpocketed items: vendor value, count, auction value
     ahSold = {}, ahSoldN = {}, ahBuy = {}, ahBuyN = {}, ahDep = {}, ahPost = {}, ahExp = {}, ahCan = {}, ahCut = 0, ahOutbid = 0,
     zones = {}, crafts = {},
     inc = {}, exp = {}, quests = 0, questXP = 0, questGold = 0, combat = 0, fights = 0, tm = {},
@@ -518,8 +519,33 @@ local function NoteGatherCast(spellID)
     if prof then gatherProf, gatherTime = prof, GetTime() end
 end
 
+local spend = {} -- shared helpers live in this one table (the main chunk is close to Lua's 200-local limit)
+
+-- pickpocketing: a Pick Pocket cast just before the loot window. It gets its own line in Loot and Net gold.
+spend.PICK = "Pickpocketing"
+function spend.PickSeen(spellID)
+    if spellID ~= 921 then
+        local name = SpellName(921) -- by name too, in case this client has another spell ID for it
+        if not (spend.Seen(name) and name ~= "" and SpellName(spellID) == name) then return end
+    end
+    spend.pickAt, spend.pickMob = GetTime(), nil
+    local mob = UnitName("target")
+    if spend.Seen(mob) then spend.pickMob = mob end
+end
+function spend.Picking() return spend.pickAt and GetTime() - spend.pickAt < 1.5 end
+
 local function FindLootSource()
     local src
+    if spend.Picking() then
+        if GetLootSourceInfo and GetNumLootItems and GetNumLootItems() > 0 then
+            local mob = SourceFromGUID((GetLootSourceInfo(1)))
+            if mob and mob ~= "Unknown mob" then spend.pickMob = mob end
+        end
+        spend.pickAt, spend.pickGold = nil, true
+        lootSource, lootSourceTime, lootGather, gatherProf = spend.PICK, GetTime(), nil, nil
+        return
+    end
+    spend.pickGold = nil
     -- fishing loot can come up to ~25 s after the cast, the others right after
     if gatherProf and GetTime() - gatherTime < 25 then
         lootSource, lootSourceTime, lootGather = gatherProf, GetTime(), gatherProf
@@ -542,6 +568,7 @@ local function FindLootSource()
 end
 
 local function CurrentLootSource()
+    if spend.Picking() then return spend.PICK, nil end -- the loot line came before the loot window
     if lootSource and GetTime() - lootSourceTime < 3 then return lootSource, lootGather end
     return SRC_OTHER, nil
 end
@@ -647,7 +674,7 @@ local EXP_LABEL = { merchant = "Vendor purchases", trainer = "Training", taxi = 
 
 -- exact spends: the game function that costs gold is watched (hooksecurefunc never taints),
 -- and the next drop in gold is filed under it. amount = nil takes whatever is left.
-local spend = { tags = {} }
+spend.tags = {}
 
 -- XP per hour goal. "Auto" picks a good pace for your level: 4,000 + 750 per level (rounded to 500),
 -- so about 13k at 12, 27.5k at 31, 38k at 45 and 48.5k at 59. That's about 118 hours (5 days) /played from 1 to 60,
@@ -726,6 +753,15 @@ function spend.Ledger(delta, ctx, q, parts, note)
     for _, p in ipairs(parts or {}) do out[#out + 1] = tostring(p[1]) .. "=" .. tostring(p[2]) end
     table.insert(db.goldLog, time() .. "," .. delta .. "," .. tostring(ctx or "-") .. "," .. table.concat(out, ";") .. (note and ("," .. note) or ""))
     while #db.goldLog > 300 do table.remove(db.goldLog, 1) end
+end
+-- gold that came in with no window open: from a pocket (each pick pays at most once), or looted
+function spend.LootLabel(v)
+    if CurrentLootSource() == spend.PICK and (spend.pickGold or spend.Picking()) then
+        spend.pickGold = nil
+        spend.Det(spend.PICK, spend.pickMob or "Unknown mob", v, 1)
+        return spend.PICK
+    end
+    return "Looted coin & other"
 end
 -- gold that only the open window explains: trades by who you traded with; unknown gold by zone
 function spend.CtxDet(ctx, v, spent)
@@ -1914,12 +1950,13 @@ function spend.LifePrune(seg)
         local list = {}
         for k, v in pairs(rank) do list[#list + 1] = { k = k, v = type(v) == "table" and (v.t or 0) or v } end
         table.sort(list, function(a, b) return a.v > b.v end)
-        local keep = { [SRC_QUEST] = true }
+        local keep = { [SRC_QUEST] = true, [spend.PICK] = true }
         for i = 1, 100 do keep[list[i].k] = true end
         for _, t in ipairs({ ... }) do for k in pairs(t) do if not keep[k] then t[k] = nil end end end
     end
     Trim(seg.itemV, seg.itemV, seg.itemN, seg.itemQ)
     Trim(seg.src.xp, seg.src.xp, seg.src.kills, seg.src.coin, seg.src.loot)
+    if seg.pItemV then Trim(seg.pItemV, seg.pItemV, seg.pItemN, seg.pItemAV) end
     Trim(seg.zones, seg.zones)
     for line, t in pairs(seg.det or {}) do Trim(t, t, (seg.detN or {})[line] or {}) end
 end
@@ -2050,7 +2087,7 @@ local function OnMoneyChanged()
                 parts = nil
             end
         elseif rest > 0 then
-            parts = { { INC_LABEL[ctx] or "Looted coin & other", rest } }
+            parts = { { INC_LABEL[ctx] or spend.LootLabel(rest), rest } }
             if ctx == "merchant" then spend.Try("net gold", spend.SaleIncome, rest) end
             spend.Try("net gold", spend.CtxDet, ctx, rest)
         end
@@ -2268,6 +2305,12 @@ function spend.SourceTip(seg, name)
     if kills > 0 and coin > 0 then TipLine("Gold per kill", Money(math.floor(coin / kills + 0.5), true)) end
     if kills > 0 and loot > 0 then TipLine("Value per kill  |cff999999(gold + items)|r", Money(math.floor((coin + loot) / kills + 0.5), true)) end
     if xp + coin + loot + kills == 0 then GameTooltip:AddLine("Nothing yet.", 0.6, 0.6, 0.6) end
+end
+
+-- pickpocketed so far: gold, items' vendor value, item count
+function spend.PickTotals(seg)
+    local src = seg.src or {}
+    return (src.coin or {})[spend.PICK] or 0, (src.loot or {})[spend.PICK] or 0, seg.pickN or 0
 end
 
 -- Hovering a line in an opened row: the real item tooltip for items, a summary for sources.
@@ -2488,9 +2531,12 @@ local function RowTip(r)
         TipLine("Per hour", Money(PerHour(t)))
         local qGold, qLoot = s.src.coin[SRC_QUEST] or 0, s.src.loot[SRC_QUEST] or 0
         GameTooltip:AddLine(" ")
-        TipLine("|cffffd100Gold looted|r", Money(s.coin - qGold))
-        TipLine("Items (auction value)", Money((s.lootAH or s.loot) - qLoot))
-        TipLine("Items (vendor value)", Money(s.loot - qLoot))
+        local pGold, pLoot = spend.PickTotals(s)
+        local pAH = s.pickAV or 0
+        TipLine("|cffffd100Gold looted|r", Money(s.coin - qGold - pGold))
+        TipLine("Items (auction value)", Money((s.lootAH or s.loot) - qLoot - pAH))
+        TipLine("Items (vendor value)", Money(s.loot - qLoot - pLoot))
+        if pGold + pAH > 0 then TipLine("|cffcc99ffPickpocketing|r", Money(pGold + pAH)) end
         if qGold + qLoot > 0 then TipLine("|cffffe066Quest rewards|r", Money(qGold + qLoot)) end
     elseif k == "value" then
         TipTitle("Loot (vendor)", "Gold you looted plus what your looted items sell for at a vendor, plus quest rewards (gold and items, shown on their own). Sales and mail aren't included (see Net gold). Auction prices aren't used here: turn on the Loot (auction) row for those.")
@@ -2499,8 +2545,10 @@ local function RowTip(r)
         GameTooltip:AddLine(" ")
         local qGold, qLoot = s.src.coin[SRC_QUEST] or 0, s.src.loot[SRC_QUEST] or 0
         local qN = SumTbl(s.qItemN or {})
-        TipLine("|cffffd100Gold looted|r", Money(s.coin - qGold))
-        TipLine("Items (vendor value)", Money(s.loot - qLoot) .. "  |cff999999x" .. Comma(s.items - qN) .. "|r")
+        local pGold, pLoot, pN = spend.PickTotals(s)
+        TipLine("|cffffd100Gold looted|r", Money(s.coin - qGold - pGold))
+        TipLine("Items (vendor value)", Money(s.loot - qLoot - pLoot) .. "  |cff999999x" .. Comma(s.items - qN - pN) .. "|r")
+        if pGold + pLoot + pN > 0 then TipLine("|cffcc99ffPickpocketing|r", Money(pGold + pLoot) .. (pN > 0 and ("  |cff999999x" .. pN .. " items|r") or "")) end
         if qGold + qLoot > 0 then TipLine("|cffffe066Quest rewards|r", Money(qGold + qLoot) .. (qN > 0 and ("  |cff999999x" .. qN .. " items|r") or "")) end
         for q = 0, 5 do
             if s.qn[q] then TipLine("  " .. QualityName(q) .. "  |cff999999x" .. s.qn[q] .. "|r", Money(s.q[q] or 0)) end
@@ -2612,7 +2660,7 @@ function spend.NetDetail(seg, line)
     end
     if line == "Looted coin & other" then
         local t = {}
-        for k, v in pairs(seg.src and seg.src.coin or {}) do if k ~= SRC_QUEST then t[k] = v end end
+        for k, v in pairs(seg.src and seg.src.coin or {}) do if k ~= SRC_QUEST and k ~= spend.PICK then t[k] = v end end
         return t, nil, true
     end
     return (seg.det or {})[line], (seg.detN or {})[line]
@@ -2680,12 +2728,15 @@ local function SubList()
         return list
     end
     if k == "value" or k == "lootah" then
-        -- up to three parts, each opens on click: gold looted (by source), vendor or auction value (by item),
-        -- and quest rewards (gold + items, only once you've had one)
+        -- up to four parts, each opens on click: gold looted (by source), vendor or auction value (by item),
+        -- pickpocketing and quest rewards (gold + items, only once you've had one)
         local ah = k == "lootah"
         local open = db.lootOpen
         local qGold, qLoot = s.src.coin[SRC_QUEST] or 0, s.src.loot[SRC_QUEST] or 0
         local qN = SumTbl(s.qItemN or {})
+        local pGold, pLoot, pN = spend.PickTotals(s)
+        if ah then pLoot = s.pickAV or 0 end
+        local pVals = (ah and s.pItemAV or s.pItemV) or {}
         local list
         local function ItemLines(names, vals)
             local items = {}
@@ -2698,23 +2749,31 @@ local function SubList()
                 list[#list + 1] = { name = "     " .. hex .. it.name .. "|r  |cff999999x" .. it.n .. "|r", v = it.v, child = true, item = it.name }
             end
         end
-        list = { { name = (open.coin and "- " or "+ ") .. "|cffffd100Gold looted|r", v = s.coin - qGold, header = "coin" } }
+        list = { { name = (open.coin and "- " or "+ ") .. "|cffffd100Gold looted|r", v = s.coin - qGold - pGold, header = "coin" } }
         if open.coin then
             local src = {}
-            for k2, v in pairs(s.src.coin) do if k2 ~= SRC_QUEST then src[k2] = v end end
+            for k2, v in pairs(s.src.coin) do if k2 ~= SRC_QUEST and k2 ~= spend.PICK then src[k2] = v end end
             for _, e in ipairs(Top(src, SUB_MAX)) do e.src = e.name; e.name = "     " .. e.name; e.child = true; list[#list + 1] = e end
         end
-        local looted = s.items - qN
+        local looted = s.items - qN - pN
         list[#list + 1] = { name = (open.items and "- " or "+ ") .. (ah and "|cff4dd959Auction value|r" or "|cff4dd959Vendor value|r") .. "  |cff999999("
-            .. looted .. (looted == 1 and " item)" or " items)") .. "|r", v = (ah and (s.lootAH or s.loot) or s.loot) - qLoot, header = "items" }
+            .. looted .. (looted == 1 and " item)" or " items)") .. "|r", v = (ah and (s.lootAH or s.loot) or s.loot) - qLoot - pLoot, header = "items" }
         if open.items then
             local names, vals = {}, {}
             local av = s.itemAV or {}
             for name, n in pairs(s.itemN) do
-                names[name] = n - ((s.qItemN or {})[name] or 0)
-                vals[name] = ((ah and av[name]) or s.itemV[name] or 0) - ((s.qItemV or {})[name] or 0)
+                names[name] = n - ((s.qItemN or {})[name] or 0) - ((s.pItemN or {})[name] or 0)
+                vals[name] = ((ah and av[name]) or s.itemV[name] or 0) - ((s.qItemV or {})[name] or 0) - (pVals[name] or 0)
             end
             ItemLines(names, vals)
+        end
+        if pGold > 0 or pLoot > 0 or pN > 0 then
+            list[#list + 1] = { name = (open.pick and "- " or "+ ") .. "|cffcc99ffPickpocketing|r"
+                .. (pN > 0 and ("  |cff999999(" .. pN .. (pN == 1 and " item)" or " items)") .. "|r") or ""), v = pGold + pLoot, header = "pick" }
+            if open.pick then
+                if pGold > 0 then list[#list + 1] = { name = "     Gold", v = pGold, child = true } end
+                ItemLines(s.pItemN or {}, pVals)
+            end
         end
         if qGold > 0 or qLoot > 0 or qN > 0 then
             list[#list + 1] = { name = (open.quest and "- " or "+ ") .. "|cffffe066Quest rewards|r  |cff999999("
@@ -3711,6 +3770,8 @@ local function BarTip(bar)
         GameTooltip:AddLine("Chests, mining and herb nodes, fishing and other world objects.", 0.8, 0.8, 0.8, true)
     elseif e.name == SRC_ITEM then
         GameTooltip:AddLine("Things you opened from your bags, like clams and lockboxes.", 0.8, 0.8, 0.8, true)
+    elseif e.name == spend.PICK then
+        GameTooltip:AddLine("Gold and items from pockets you picked. Lockboxes you open later count as opened containers.", 0.8, 0.8, 0.8, true)
     elseif e.name == SRC_OTHER then
         GameTooltip:AddLine("Loot whose source couldn't be told.", 0.8, 0.8, 0.8, true)
     end
@@ -5353,7 +5414,7 @@ local function BuildOptions()
         time = "Session time. Hover it for start time and combat time.",
         xp = "XP gained, per hour and time to level. Hover for kills, quest vs kill XP and rested XP.",
         quests = "Quests turned in with their XP and gold rewards.",
-        value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted and vendor value at the top, then items by where they dropped.",
+        value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted and vendor value at the top, then your items. Pickpocketing and quest rewards get their own lines.",
         lootah = "Gold looted plus what your looted items are worth at the auction house, from TSM (or Auctionator if TSM doesn't know the item). Items neither knows count at vendor price. Needs TSM or Auctionator; turn it on next to Loot (vendor) to see both.",
         net = "Your real gold change: all income minus all expenses. Hover for the breakdown; click it, then Gained or Spent, then a line (+) to see what's in it: items sold and bought, skills trained, flights, quests, repairs by zone.",
         exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots, transmog.",
@@ -6804,6 +6865,11 @@ local function OnLoot(msg)
         AddTo(t.itemV, itemName, value)
         AddTo(t.itemN, itemName, count)
         if quest then AddTo(t.qItemV, itemName, value); AddTo(t.qItemN, itemName, count) end
+        if src == spend.PICK then
+            t.pItemV, t.pItemN, t.pItemAV = t.pItemV or {}, t.pItemN or {}, t.pItemAV or {}
+            AddTo(t.pItemV, itemName, value); AddTo(t.pItemN, itemName, count); AddTo(t.pItemAV, itemName, aval)
+            t.pickN, t.pickAV = (t.pickN or 0) + count, (t.pickAV or 0) + aval
+        end
         if quality then t.itemQ[itemName] = quality end
         if prof then
             local g = t.gather[prof]
@@ -7247,7 +7313,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "CHAT_MSG_LOOT" then
         OnLoot((...))
     elseif event == "LOOT_OPENED" then
-        spend.RunStart() -- looting means something died: starts a dungeon run that is waiting for its first kill
+        -- looting means something died (unless it's a pocket): starts a dungeon run that is waiting for its first kill
+        if not spend.Picking() then spend.RunStart() end
         FindLootSource()
     elseif event == "LOOT_CLOSED" then
         if lootSource then lootSourceTime = GetTime() end -- chat lines can arrive just after the window closes
@@ -7258,7 +7325,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" or event == "UNIT_SPELLCAST_CHANNEL_START" then
         local unit, _, spellID = ...
         if unit == "player" then
-            NoteGatherCast(spellID); spend.GatherSeen(spellID); spend.CraftDone(spellID)
+            NoteGatherCast(spellID); spend.Try("pickpocket", spend.PickSeen, spellID); spend.GatherSeen(spellID); spend.CraftDone(spellID)
             pcall(spend.MealCastSeen, spellID) -- eating or drinking again: restarts that timer even with no end time
         end
     elseif event == "TRADE_SKILL_SHOW" then
