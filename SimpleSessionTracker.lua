@@ -5564,10 +5564,15 @@ local function BuildOptions()
     end
     local function Box(label, get, set, tip, indent)
         local cb = Checkbox(o, label, y, get, set, tip, x + (indent or 0))
-        -- a label too long for its column is cut short with "..." (the full name shows on hover), never over the next column
+        -- a label too long for its column wraps onto a second line (never over the next column); the rows below move down
         local room = (x >= COL3 and COL3 or x >= COL2 and COL2 or 14) + 262 - (x + (indent or 0) + 28)
-        if cb.label and cb.label:GetStringWidth() > room then cb.label:SetWidth(room); cb.label:SetWordWrap(false) end
-        y = y - 24
+        local extra = 0
+        if cb.label and cb.label:GetStringWidth() > room then
+            cb.label:ClearAllPoints(); cb.label:SetPoint("TOPLEFT", cb, "TOPRIGHT", 4, -5)
+            cb.label:SetWidth(room); cb.label:SetWordWrap(true); cb.label:SetJustifyH("LEFT")
+            extra = math.max(0, math.ceil(cb.label:GetStringHeight()) - 14)
+        end
+        y = y - 24 - extra
         return cb
     end
     local function RowBox(key, label, tip)
