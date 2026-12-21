@@ -5414,6 +5414,11 @@ end
 -- out of Moonglade, and any other. The option picked and the place are remembered here; if the taxi starts
 -- within 15 s it's that flight. Where it goes: the list below, else learned when you land (whole account).
 spend.GOSSIP_TO = { [11800] = "Rut'theran Village", [11798] = "Thunder Bluff" } -- Silva Fil'naveth, Bunthen Plainswind
+-- until they're timed: about as long as the flight-map route between the same places (built-in times)
+spend.GOSSIP_LIKE = {
+    [11800] = { "Alliance", "Nighthaven, Moonglade > Rut'theran Village, Teldrassil" },
+    [11798] = { "Horde", "Nighthaven, Moonglade > Thunder Bluff, Mulgore" },
+}
 -- a value the game hasn't hidden (hidden ones can't be compared or matched)
 function spend.Shown(v) return v ~= nil and not (issecretvalue and issecretvalue(v)) end
 function spend.Place()
@@ -5435,7 +5440,7 @@ function spend.GossipFlight(gp)
     local key = (gp.npc and tostring(gp.npc) or ("@" .. gp.from)) .. ":" .. tostring(gp.opt or "?")
     local learned = SimpleSessionTrackerAccountDB.gossipTo
     local to = (gp.npc and spend.GOSSIP_TO[gp.npc]) or (learned and learned[key])
-    return { from = gp.from, to = to or "a new place", at = GetTime(), gossip = key, guess = not to or nil }
+    return { from = gp.from, to = to or "a new place", at = GetTime(), gossip = key, guess = not to or nil, like = gp.npc and spend.GOSSIP_LIKE[gp.npc] }
 end
 
 spend.FLIER = 1 / 1.2
@@ -5485,6 +5490,7 @@ end
 function spend.FlightTipText(f)
     if f.known then return "This route takes about " .. Dur(f.len) .. "." end
     if f.len and f.old then return "Timed before an update: about " .. Dur(f.len) .. ". It's being timed again now, so next time it's exact." end
+    if f.len and f.like then return "First time on this route: about " .. Dur(f.len) .. ", from the flight-map route between the same places. It's being timed now, so next time it's exact." end
     if f.len and f.rev then return "First time on this route: about " .. Dur(f.len) .. ", from the flight back the other way. It's being timed now, so next time it's exact." end
     if f.len then return "First time on this route: about " .. Dur(f.len) .. ", estimated from its length on the flight map. It's being timed now, so next time it's exact." end
     return "First time on this route: it's being timed now, so next time you'll see a countdown."
@@ -5668,6 +5674,7 @@ function spend.FlightTick()
             elseif base then cur.len, cur.known = base * sc, true
             elseif old then cur.len, cur.old = old, true
             elseif est then cur.len, cur.rev = est * sc, true
+            elseif p.like and ft and ft[p.like[1]] and ft[p.like[1]][p.like[2]] then cur.len, cur.like = ft[p.like[1]][p.like[2]] * sc, true
             elseif p.dist then cur.len = p.dist * spend.FlightRate(p.map) * sc end
             fl.cur = cur
             if db.flightTimer and db.flightBar then
@@ -5710,7 +5717,7 @@ function spend.FlightTick()
                     local prev = db.flightMiss[route]
                     if prev and math.abs(t - prev) < prev * 0.1 then ok = true else db.flightMiss[route] = t end
                 end
-            elseif f.len and (f.known or f.rev or f.old) then
+            elseif f.len and (f.known or f.rev or f.old or f.like) then
                 ok = t > f.len * 0.4 and t < f.len * 2.5 -- a built-in or estimated time can be quite wrong
             elseif f.len then
                 local learned = f.map and select(2, spend.FlightRate(f.map))
