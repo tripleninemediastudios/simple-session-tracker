@@ -14,6 +14,8 @@ if not (spend and api) then return end
 
 local CUT = 0.05 -- the auction house keeps 5% of a sale (the deposit comes back when it sells)
 local MAX_SALES = 500 -- items kept in your sale history (oldest dropped)
+local MAX_COST = 1000 -- items kept in what you paid (oldest dropped)
+local STALE = 120 * 86400 -- what you paid for an item untouched this long is dropped (sold or used where SST couldn't see)
 local pr = {}
 spend.pr = pr
 
@@ -42,10 +44,22 @@ function pr.ID(x)
         if ok and type(v) == "number" then return v end
     end
 end
-local function Name(id)
+local function Info(id)
     local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-    local n = get and get(id)
+    if not get then return nil end
+    local ok, n, _, _, _, _, _, _, stack = pcall(get, id)
+    if ok then return n, stack end
+end
+local function Name(id)
+    local n = Info(id)
     return type(n) == "string" and n or ("item " .. id)
+end
+-- items used up rather than sold (food, water, potions, ammo): a vendor buy of one isn't stock to sell
+local function UsedUp(id)
+    local get = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    if not get then return false end
+    local ok, _, _, _, _, _, class = pcall(get, id)
+    return ok and (class == 0 or class == 6) or false
 end
 
 -- what one costs you: your average paid price while you hold some, else nil
@@ -78,13 +92,14 @@ function pr.UnitCost(id)
 end
 
 -- bought (auction, COD, vendor) or crafted: add to what you hold and what it cost
-function spend.PrBuy(x, n, amt)
+function spend.PrBuy(x, n, amt, vendor)
     local id, a = pr.ID(x), Acct()
     n, amt = Num(n) or 1, Num(amt) or 0
     if not (id and a) or n <= 0 or amt <= 0 then return end
-    local e = a.prCost[id] or { n = 0, c = 0 }
+    if vendor and UsedUp(id) then return end
+    local e = a.prCost[id]
+    if not e then e = { n = 0, c = 0, t = time() }; a.prCost[id] = e; pr.PruneCost(a) end
     e.n, e.c, e.t = e.n + n, e.c + amt, time()
-    a.prCost[id] = e
 end
 -- an auction deposit or cancel fee: part of what the items cost you (it comes back with the sale money if it sells)
 function spend.PrDeposit(x, amt)
@@ -107,15 +122,22 @@ end
 function spend.PrGone(x, n)
     pr.Take(pr.ID(x), Num(n) or 1)
 end
--- an auction sale (gold taken from the mail, after the cut): its real profit where the cost is known
-function spend.PrSold(x, cnt, money)
+-- an auction sale (gold taken from the mail, after the cut and with the deposit back): its real profit where
+-- the cost is known. How many sold comes from the mail; when it doesn't say, only an item that can't stack counts.
+function spend.PrSold(x, cnt, money, deposit)
     local id, a, db = pr.ID(x), Acct(), DB()
-    cnt, money = math.max(1, Num(cnt) or 1), Num(money) or 0
+    cnt, money = Num(cnt), Num(money) or 0
     if not (id and a and db) or money <= 0 then return end
+    if not cnt then
+        local _, stack = Info(id)
+        if stack ~= 1 then return end
+        cnt = 1
+    end
+    cnt = math.max(1, cnt)
     local cost, k = pr.Take(id, cnt)
     local name = type(x) == "string" and not x:find("item:", 1, true) and x or Name(id)
     local h = a.prSales[id] or { n = 0, sum = 0, p = 0, kn = 0 }
-    h.n, h.sum, h.t, h.name = h.n + cnt, h.sum + money, time(), name
+    h.n, h.sum, h.t, h.name = h.n + cnt, h.sum + math.max(0, money - (Num(deposit) or 0)), time(), name -- usual price: without the deposit
     if k > 0 then
         local got = money * k / cnt -- the part of the sale whose cost is known
         h.p, h.kn = h.p + got - cost, h.kn + k
@@ -145,15 +167,25 @@ function spend.PrCraft(r)
     local out = pr.ID(r.out)
     if out and total > 0 and made > 0 then spend.PrBuy(out, made, total) end
 end
--- keep the history small: the oldest sales go first
-function pr.Prune(a)
+-- keep the saved data small: the oldest entries go first
+local function Trim(tbl, max)
     local n = 0
-    for _ in pairs(a.prSales) do n = n + 1 end
-    if n <= MAX_SALES then return end
+    for _ in pairs(tbl) do n = n + 1 end
+    if n <= max then return end
     local list = {}
-    for id, h in pairs(a.prSales) do list[#list + 1] = { id = id, t = h.t or 0 } end
+    for id, h in pairs(tbl) do list[#list + 1] = { id = id, t = h.t or 0 } end
     table.sort(list, function(x, y) return x.t < y.t end)
-    for i = 1, n - MAX_SALES do a.prSales[list[i].id] = nil end
+    for i = 1, n - max do tbl[list[i].id] = nil end
+end
+function pr.Prune(a) Trim(a.prSales, MAX_SALES) end
+function pr.PruneCost(a) Trim(a.prCost, MAX_COST) end
+-- once a session: what you paid for items untouched for months goes (used, or sold where SST couldn't see it)
+function pr.DropStale()
+    local a = Acct()
+    if not a then return end
+    local old = time() - STALE
+    for id, e in pairs(a.prCost) do if (e.t or 0) < old then a.prCost[id] = nil end end
+    pr.PruneCost(a)
 end
 
 -- prices for a target margin: break-even (what it cost / what's left after the cut), and margin% above that
@@ -173,8 +205,8 @@ function pr.ItemTip(tt, id)
     if not (db and db.prTips and id) then return end
     local margin = Margin()
     local paid, held = pr.Paid(id)
-    local market = pr.Market(id)
     if paid then
+        local market = pr.Market(id)
         local be = BreakEven(paid)
         tt:AddDoubleLine(TAGL .. "Paid", M(paid) .. " each  |cff999999(" .. math.floor(held + 0.5) .. ")|r", 0.8, 0.8, 0.8, 1, 1, 1)
         tt:AddDoubleLine(TAGL .. "Break-even", M(be) .. "  |cff999999+" .. math.floor(margin * 100 + 0.5) .. "%:|r " .. M(be * (1 + margin)), 0.8, 0.8, 0.8, 1, 1, 1)
@@ -248,7 +280,7 @@ function pr.RecipeTip(tt, kind, key)
     if not r.out then return end
     local each = cost / made
     local margin = Margin()
-    tt:AddDoubleLine(TAGL .. "Break-even", M(BreakEven(each)) .. " each  |cff999999+" .. math.floor(margin * 100 + 0.5) .. "%:|r " .. M(BreakEven(each) * (1 + margin)), 0.8, 0.8, 0.8, 1, 1, 1)
+    tt:AddDoubleLine(TAGL .. "Craft break-even", M(BreakEven(each)) .. " each  |cff999999+" .. math.floor(margin * 100 + 0.5) .. "%:|r " .. M(BreakEven(each) * (1 + margin)), 0.8, 0.8, 0.8, 1, 1, 1)
     local usual = pr.Usual(r.out)
     if usual then
         local per = usual * made - cost
@@ -296,14 +328,20 @@ end
 function spend.PrRowTip(seg)
     local db = DB()
     local p, got, cost = pr.SegProfit(seg)
+    local a = Acct()
+    local life, kn = 0, 0
+    for _, h in pairs(a and a.prSales or {}) do life, kn = life + (h.p or 0), kn + (h.kn or 0) end
+    local n, paid, worth = pr.Open()
+    local bags, bn = pr.Bags()
+    if kn == 0 and n == 0 and bn == 0 then return end -- nothing bought, sold or priced yet: no lines
     GameTooltip:AddLine(" ")
     if cost > 0 then
         api.TipLine("Profit on sales", Signed(p) .. "  |cff999999(" .. math.floor(p / cost * 100 + 0.5) .. "% on what they cost)|r")
-    else
-        api.TipLine("Profit on sales", "|cff999999none with a known cost yet|r")
+    elseif kn > 0 then
+        api.TipLine("Profit on sales", "|cff999999none this time|r")
     end
     -- other periods, from the daily records
-    if db and db.days then
+    if kn > 0 and db and db.days then
         local today, week = 0, 0
         for i = 0, 6 do
             local d = db.days[date("%Y-%m-%d", time() - i * 86400)]
@@ -313,13 +351,8 @@ function spend.PrRowTip(seg)
         end
         api.TipLine("  Today  |cff999999·|r  last 7 days", Signed(today) .. "  |cff999999·|r  " .. Signed(week))
     end
-    local a = Acct()
-    local life, kn = 0, 0
-    for _, h in pairs(a and a.prSales or {}) do life, kn = life + (h.p or 0), kn + (h.kn or 0) end
     if kn > 0 then api.TipLine("  All your characters, so far", Signed(life)) end
-    local n, paid, worth = pr.Open()
     if n > 0 then api.TipLine("Bought or crafted, not sold", n .. " items  |cff999999paid|r " .. M(paid) .. "  |cff999999worth|r " .. M(worth)) end
-    local bags, bn = pr.Bags()
     if bn > 0 then api.TipLine("Your bags at market", M(bags) .. "  |cff999999(after the cut)|r") end
     -- best flips and crafts so far
     local best = {}
@@ -357,6 +390,7 @@ if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and
 elseif GameTooltip and GameTooltip.HookScript then
     GameTooltip:HookScript("OnTooltipSetItem", function(tt) ItemPost(tt) end)
 end
+spend.Try("profit", pr.DropStale)
 if GameTooltip then
     if GameTooltip.SetRecipeResultItem then
         hooksecurefunc(GameTooltip, "SetRecipeResultItem", function(tt, recipeID) spend.Try("profit", pr.RecipeTip, tt, "recipe", recipeID); tt:Show() end)

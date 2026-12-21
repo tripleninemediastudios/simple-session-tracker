@@ -850,7 +850,7 @@ function spend.VendorBuy(index, qty)
     local link = GetMerchantItemLink and GetMerchantItemLink(index)
     spend.Tag("Vendor purchases", cost, function(take)
         spend.Det("Vendor purchases", name, take, n)
-        spend.ah.Pr("PrBuy", spend.Seen(link) and link or name, n, take)
+        spend.ah.Pr("PrBuy", spend.Seen(link) and link or name, n, take, true)
     end)
 end
 function spend.VendorBuyback(index)
@@ -1078,10 +1078,10 @@ do
         ah.seen[key] = now
         local item = subject:match(ah.SOLD)
         if item then
-            local itype, iname, cut, cnt
+            local itype, iname, dep, cut, cnt
             if GetInboxInvoiceInfo then
                 local inv = { GetInboxInvoiceInfo(i) }
-                itype, iname, cut, cnt = inv[1], inv[2], inv[7], inv[11]
+                itype, iname, dep, cut, cnt = inv[1], inv[2], inv[6], inv[7], inv[11]
             end
             local name = Name(itype == "seller" and iname or item)
             money = tonumber(money) or 0
@@ -1091,7 +1091,7 @@ do
                 AddTo(t.ahSoldN, name, 1)
                 t.ahCut = (t.ahCut or 0) + (tonumber(cut) or 0)
             end)
-            Pr("PrSold", name, spend.Seen(cnt) and tonumber(cnt) or 1, money)
+            Pr("PrSold", name, spend.Seen(cnt) and tonumber(cnt) or nil, money, spend.Seen(dep) and tonumber(dep) or 0)
             return
         end
         item = subject:match(ah.EXPIRED)
@@ -1117,6 +1117,24 @@ do
     end
 end
 
+-- timer bars redraw 10 times a second, not every frame (true: skip this frame)
+function spend.Throttle(self, el)
+    if self.acc and self.acc + (el or 0) < 0.1 then self.acc = self.acc + (el or 0) return true end
+    self.acc = 0
+end
+-- a mail's attachments when they're all one kind of item: its ID and how many (else nil)
+function spend.MailOneItem(i)
+    if not GetInboxItem then return nil end
+    local id, n = nil, 0
+    for a = 1, ATTACHMENTS_MAX_RECEIVE or 16 do
+        local ok, _, aid, _, cnt = pcall(GetInboxItem, i, a)
+        if ok and aid and spend.Seen(aid) then
+            if id and aid ~= id then return nil end
+            id, n = aid, n + (spend.Seen(cnt) and tonumber(cnt) or 1)
+        end
+    end
+    if id then return id, math.max(1, n) end
+end
 function spend.Install()
     if spend.done then return end
     spend.done = true
@@ -1229,10 +1247,10 @@ function spend.Install()
             spend.codSeen[key] = GetTime()
             -- written only when the gold really leaves your bags (a COD you can't afford is refused)
             local ok, what = pcall(spend.MailCODName, i)
-            local okI, _, codID, _, codN = pcall(GetInboxItem, i, 1)
+            local codID, codN = spend.MailOneItem(i) -- what you paid for: only when it's one kind of item
             spend.Tag("COD payments", cod, function(take)
                 pcall(spend.MailCOD, ok and what or "COD item", take)
-                if okI and spend.Seen(codID) and codID then ah.Pr("PrBuy", codID, spend.Seen(codN) and tonumber(codN) or 1, take) end
+                if codID then ah.Pr("PrBuy", codID, codN, take) end
             end)
         end
     end
@@ -2112,6 +2130,20 @@ function spend.LifePrune(seg)
     Trim(seg.src.xp, seg.src.xp, seg.src.kills, seg.src.coin, seg.src.loot)
     if seg.pItemV then Trim(seg.pItemV, seg.pItemV, seg.pItemN, seg.pItemAV) end
     Trim(seg.zones, seg.zones)
+    if seg.prIn and Count(seg.prIn) > 120 then -- profit per item: the smallest are folded into one line, so the total stays right
+        local list = {}
+        for k, v in pairs(seg.prIn) do if k ~= "Other items" then list[#list + 1] = { k = k, v = v } end end
+        table.sort(list, function(a, b) return a.v > b.v end)
+        local pc, pn, OTHER = seg.prCost or {}, seg.prN or {}, "Other items"
+        for i = 101, #list do
+            local k = list[i].k
+            seg.prIn[OTHER] = (seg.prIn[OTHER] or 0) + (seg.prIn[k] or 0)
+            pc[OTHER] = (pc[OTHER] or 0) + (pc[k] or 0)
+            pn[OTHER] = (pn[OTHER] or 0) + (pn[k] or 0)
+            seg.prIn[k], pc[k], pn[k] = nil, nil, nil
+        end
+        seg.prCost, seg.prN = pc, pn
+    end
     for line, t in pairs(seg.det or {}) do Trim(t, t, (seg.detN or {})[line] or {}) end
     for k in pairs(seg.srcItems or {}) do -- drop-rate lists follow the sources that are kept
         if not seg.src.loot[k] and not (seg.nodes and seg.nodes[k]) then seg.srcItems[k] = nil end
@@ -6004,7 +6036,7 @@ local function BuildOptions()
     y = y - 6
     Section("Reminders")
     Box("Gathering tracking is off", function() return db.remindGather end, function(v) db.remindGather = v end,
-        "A short chat line when you know Find Herbs, Find Minerals or Find Treasure but none of them is on. Not in town, in a fight, dead, on a flight or AFK; again only after 15 minutes.")
+        "A short chat line when you know Find Herbs or Find Minerals but neither is on. Not in town, in a fight, dead, on a flight or AFK; again only after 15 minutes.")
     Box("Sleeping bag buff running out", function() return db.remindRest end, function(v) db.remindRest = v end,
         "A short chat line when the sleeping bag's Well-Rested buff is about to run out, and when it has run out.")
     Box("Well Fed running out (leveling)", function() return db.remindFed end, function(v) db.remindFed = v end,
@@ -6477,7 +6509,9 @@ function spend.FlightBar()
     b.text:SetPoint("TOPLEFT", 6, -4); b.text:SetPoint("TOPRIGHT", -46, -4); b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
     b.time = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     b.time:SetPoint("TOPRIGHT", -6, -4)
-    b:SetScript("OnUpdate", function(self)
+    b:HookScript("OnShow", function(self) self.acc = nil end) -- painted on its first frame
+    b:SetScript("OnUpdate", function(self, el)
+        if spend.Throttle(self, el) then return end
         local f = spend.flight.cur
         if not f then self:Hide(); return end
         local t = GetTime() - f.start
@@ -6935,7 +6969,9 @@ function spend.CampBar()
     b.text:SetPoint("TOPLEFT", 6, -4); b.text:SetPoint("TOPRIGHT", -46, -4); b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
     b.time = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     b.time:SetPoint("TOPRIGHT", -6, -4)
-    b:SetScript("OnUpdate", function(self)
+    b:HookScript("OnShow", function(self) self.acc = nil end)
+    b:SetScript("OnUpdate", function(self, el)
+        if spend.Throttle(self, el) then return end
         if not spend.CampCur() then self:Hide(); return end
         local label, value, pct = spend.CampText()
         self.text:SetText(label)
@@ -7041,7 +7077,9 @@ function spend.CraftBar()
     b.text:SetPoint("TOPLEFT", 6, -4); b.text:SetPoint("TOPRIGHT", -46, -4); b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
     b.time = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     b.time:SetPoint("TOPRIGHT", -6, -4)
-    b:SetScript("OnUpdate", function(self)
+    b:HookScript("OnShow", function(self) self.acc = nil end)
+    b:SetScript("OnUpdate", function(self, el)
+        if spend.Throttle(self, el) then return end
         local ok, err = pcall(function()
             local q = db.flightBar and spend.CraftNow(true)
             if not (db.flightBar and spend.craftQ) then self:Hide(); return end

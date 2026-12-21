@@ -1,5 +1,5 @@
 -- Simple Session Tracker: buff reminders, each optional and off by default (Settings > Reminders).
---  * Gathering tracking: you know Find Herbs, Find Minerals or Find Treasure but none of them is on.
+--  * Gathering tracking: you know Find Herbs or Find Minerals but neither is on.
 --  * Sleeping bag: the Well-Rested buff runs out soon, or just ran out.
 --  * Well Fed (while leveling): runs out soon, or just ran out.
 -- One short chat line, no popups or sounds. Checked only out of combat (this client hides buffs in a fight), and
@@ -11,7 +11,7 @@ if not (spend and api) then return end
 local rm = { said = {}, had = {} }
 spend.remind = rm
 rm.AGAIN = 15 * 60 -- the same reminder again only after this long
-rm.GATHER = { 2383, 2580, 2481 } -- Find Herbs, Find Minerals, Find Treasure
+rm.GATHER = { 2383, 2580 } -- Find Herbs, Find Minerals
 
 local function Known(id)
     if IsPlayerSpell and IsPlayerSpell(id) then return true end
@@ -55,7 +55,7 @@ function rm.GatherState()
     if not readable then return nil end
     for _, t in ipairs(on) do
         if t.tex then return known, true end -- the classic API shows only a texture: something's on, trust it
-        if (t.id and Known(t.id) and (t.id == 2383 or t.id == 2580 or t.id == 2481)) or (t.name and names[t.name]) then return known, true end
+        if (t.id and Known(t.id) and (t.id == 2383 or t.id == 2580)) or (t.name and names[t.name]) then return known, true end
     end
     return known, false
 end
@@ -95,7 +95,8 @@ function rm.Check()
     local db = api.DB()
     if not (db and (db.remindGather or db.remindRest or db.remindFed)) then return end
     if Quiet() then return end
-    local st = api.aura and api.aura.state or {}
+    local aura = api.aura
+    local st = aura and (aura.Get and aura.Get() or aura.state) or {} -- rescanned when a buff changed
     local soon = math.max(1, tonumber(db.remindMin) or 2) * 60
     if db.remindFed then
         local lvl = UnitLevel and UnitLevel("player")
