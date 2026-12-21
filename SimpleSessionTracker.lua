@@ -4203,11 +4203,12 @@ do
         if not (pat and db) then return end
         if type(msg) ~= "string" or (issecretvalue and issecretvalue(msg)) then return end
         local ok, name = pcall(string.match, msg, pat)
-        if ok and name and db.cleared and name == db.cleared.name then db.cleared = nil end -- the cleared copy is gone
+        local function Same(a, b) return type(a) == "string" and type(b) == "string" and a:lower():match("^%s*(.-)%s*$") == b:lower():match("^%s*(.-)%s*$") end
+        if ok and name and db.cleared and Same(name, db.cleared.name) then db.cleared = nil end -- the cleared copy is gone
         local run = db.run
         if not (run and run.outsideSince and not run.pvp) then return end
         -- only the paused run's own dungeon: a reset can name other instances too
-        if ok and name and name == run.name then
+        if ok and name and Same(name, run.name) then
             print(TAG .. name .. " was reset.")
             local done, err = pcall(FinishRun)
             if not done then spend.Oops("dungeon reset", err) end
@@ -4223,7 +4224,9 @@ end
 function spend.RunCopyCheck(unit)
     local function Plainly(ok, v) return ok and not (issecretvalue and issecretvalue(v)) and v end
     local run = db and db.run
-    if not run or run.pvp or run.outsideSince or not IsInInstance() then return end
+    -- after a clear there's no run: a mob from a new copy (you reset it) starts the next one at once
+    local cl = not run and db and db.cleared
+    if not (run or (cl and cl.copy)) or (run and (run.pvp or run.outsideSince)) or not IsInInstance() then return end
     local guid = UnitGUID(unit)
     if type(guid) ~= "string" or (issecretvalue and issecretvalue(guid)) then return end
     local kind, _, server, map, zone = strsplit("-", guid)
@@ -4233,6 +4236,14 @@ function spend.RunCopyCheck(unit)
     if Plainly(pcall(UnitPlayerControlled, unit)) then return end -- a pet or a mind-controlled mob
     if not Plainly(pcall(UnitCanAttack, "player", unit)) then return end -- friendly NPCs, or the game won't say
     local copy = tostring(server) .. ":" .. zone
+    if cl then
+        if cl.copy == copy or not (instMap and tonumber(cl.id) == tonumber(instMap)) then return end
+        db.cleared = nil
+        print(TAG .. "a new copy of " .. tostring(cl.name) .. ": a new run starts.")
+        CheckZone()
+        if db.run then db.run.copy = copy end
+        return
+    end
     if not run.copy then run.copy = copy; run.resumedFrom = nil return end
     if run.copy == copy then run.resumedFrom = nil return end
     print(TAG .. "a new copy of " .. run.name .. " (reset, or another wing): that run is saved, a new one starts.")
