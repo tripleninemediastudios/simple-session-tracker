@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Auction house undercut (on by default): when you place an item to sell on the default auction house, the price it fills in (the cheapest listing) is set 1 copper lower. Only that first fill changes; clicking a listing or typing a price is left alone, and nothing is added to the auction house window. Prefer round numbers? "By 1 silver instead" makes it a silver lower ending in 99 copper (5g 11s 99c). Both are under Tracking in settings.
 - Steadier: each job SST runs every second is now guarded on its own, so one error can't stop the others or freeze the window; a hidden loot count no longer causes an error.
 - Smaller saved data: past sessions keep a lighter graph (180 points, enough to draw it), and data an older version left behind is removed. Long sessions used to add ~130 KB each to the saved file. History now has generous limits so the file can't grow forever: the last 300 past sessions, the last 1,000 dungeon and battleground runs, and the last 2 years of daily records. Lifetime totals are kept separately and never shrink.
 - Copper is now left out of amounts of 1 gold or more (12g 34s), and always shown under 1 gold. Turn on "Show copper" (Settings > Window) to see it everywhere. This replaces the "Hide copper" setting.
