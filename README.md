@@ -9,10 +9,11 @@ A small World of Warcraft addon (Classic / WoW Forever) that tracks your play se
 - **History:** past sessions, runs and every day are kept. Click the window title to switch between them.
 - **Graph:** days, weeks or months, for one character or all of them. Pick from 16 stats and show them as a line or bars, per hour or as a running total.
 - **Sources window:** which mobs give the most XP or gold.
+- **Auction house undercut** (on by default): a price filled in from a listing on the default auction house goes 1 copper under it. A listing that's only yours and typed prices are left alone.
 
-Title bar: padlock (lock), gear (settings), pause/play, reset, hide. Minimap button: left-click show/hide, right-click settings, shift-click reset, drag to move. Commands: `/sst` lists them (`/sst defaults` resets the settings).
+Title bar: padlock (lock), gear (settings), pause/play, reset, hide. Minimap button: left-click show/hide, right-click settings, shift-click reset, drag to move. Commands: `/sst` opens settings, `/sst help` lists the rest (`/sst defaults` resets the settings).
 
-Read-only: it listens to game events and draws text. No automation, no libraries.
+Read-only: it listens to game events and draws text, no libraries. The one exception is the auction house undercut, which only changes the price in the box; it never posts or buys anything.
 
 The full player-facing description is in `curseforge-page.md`. Changes are listed in `CHANGELOG.md`.
 

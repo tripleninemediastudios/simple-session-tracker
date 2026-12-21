@@ -39,6 +39,7 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 
 ### Dungeon runs, history and graphs
 - **Dungeon runs:** each dungeon or raid run is tracked on its own, and the session keeps counting too. The run timer starts with your first kill, not when you zone in. Inside, the window shows the run. Leave and walk back in (corpse run, hearth to town, a quick repair) and the run pauses, then carries on where it was. It ends and is saved when you reset the dungeon, when you enter a different dungeon, after 90 minutes outside, or with `/sst endrun` (handy after a reset by the party leader).
+- **Bosses:** a Bosses row in dungeon and raid runs shows bosses killed out of the total ("4/20"). Click it for each boss: killed, with the run time at the kill, or still to go. Rare, summoned and event bosses show when killed but don't count, and in dungeons with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme) only the wings you've fought in count. Kill the last boss and the run is cleared: it ends and is saved right away (leftover trash starts no new run; a reset does).
 - **Battlegrounds:** each battleground or arena is saved like a run, with win or loss.
 - **History:** pressing reset keeps the old session. Click the window title to switch between the current session, past sessions, dungeon runs and single days. Everything is kept.
 - **Graph:** a resizable window with numbers and gridlines. Days, weeks or months over the last 7, 14, 30 or 90, or all time, for this character, another one or all of them (split into one line per character if you like). Pick from 16 stats, including XP, gold, net gold, income, expenses, auction house, time, kills, quests, deaths, levels and honor. Show it as a line or as bars, per hour or as a running total, with average and goal lines. Compare with the previous period or a second stat. Switch to **This session** to see the current session minute by minute. Hover anywhere for that point; click a day to open it in the main window.
@@ -46,6 +47,7 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 - **Sleeping bag and campfire timers:** in a sleeping bag, a bar counts down until your Well-Rested stacks are full. At a campfire, it counts down the minute until your camp buffs start.
 - **Eating & drinking timer:** while you eat or drink, a bar counts down the meal and shows your health and mana. It turns green with "you can get up" once there's nothing more to gain: you're full, and any Well Fed buff from buff food has landed. Getting attacked or standing up just ends it.
 - **AFK timer:** the moment you go AFK, a bar under the Time row counts up how long you've been away.
+- **Auction house undercut:** when you place an item to sell, or click a listing, the price filled in goes 1 copper under it, so you're the cheapest. A listing that's only yours and prices you type are left alone. On by default.
 - **Crafting timer:** while you craft, a bar shows how many are done of how many you asked for (12/30 with Create All) and the time left for the whole batch.
 - **Timer bars anywhere:** the flight, sleeping bag, campfire, eating and crafting bars show under the Time row, also in dungeon runs. Each can be turned off, and they can also be shown as their own small bars you drag anywhere.
 - **Lifetime totals (optional):** a running total for this character and one for your whole account that never resets and keeps counting while the session is paused. You're asked once; change it any time in settings.
@@ -66,12 +68,13 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 **Minimap button:** left-click to show or hide, right-click for settings, shift-click to reset, drag to move.
 
 ### Settings
-Choose rows, what the PvP row shows, and where auction prices come from (TSM or Auctionator). Turn each timer bar on or off (flight, sleeping bag, campfire, eating & drinking, crafting, AFK) and choose to also show any of them as its own bar you can drag anywhere on screen. Also: per-hour rates, time to level, hide copper (gold and silver only), counting gold mailed between your characters, lock, minimap button, size, width and background opacity, recording dungeon runs and battlegrounds, pausing while AFK (the Time tooltip shows your AFK time either way), resetting on login, and gold and XP per hour goals: your rate turns green when you beat the goal and orange when you're under it. The XP goal rises as you level; set its pace with a slider from Relaxed to Top levelers, with a red Power farming end. It's on by default at the suggested pace. **Restore defaults** puts everything back to the recommended set and keeps your data.
+Choose rows, what the PvP row shows, and where auction prices come from (TSM or Auctionator). Turn each timer bar on or off (flight, sleeping bag, campfire, eating & drinking, crafting, AFK) and choose to also show any of them as its own bar you can drag anywhere on screen. Also: per-hour rates, time to level, show copper on amounts of 1 gold or more, counting gold mailed between your characters, lock, minimap button, size, width and background opacity, recording dungeon runs and battlegrounds, pausing while AFK (the Time tooltip shows your AFK time either way), resetting on login, undercutting auction house prices, and gold and XP per hour goals: your rate turns green when you beat the goal and orange when you're under it. The XP goal rises as you level; set its pace with a slider from Relaxed to Top levelers, with a red Power farming end. It's on by default at the suggested pace. **Restore defaults** puts everything back to the recommended set and keeps your data.
 
 ### Commands
 | Command | Does |
 |---|---|
-| `/sst` | List the commands |
+| `/sst` | Open settings |
+| `/sst help` | List the commands |
 | `/sst reset` | Start a new session (the old one is kept) |
 | `/sst defaults` | Put the settings back to the defaults |
 | `/sst pause` | Pause or resume the timer |
@@ -95,7 +98,11 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM or 
 - Shows XP and gold per hour on data broker info bars if you use one.
 - Lightweight: no libraries and no dependencies. It only listens to your own buffs and casts, and only works out the rows you have turned on.
 - Never gets in your way: if something goes wrong, it skips that step and keeps going. No error popups, at most one short line in chat.
-- Read-only: it listens to normal game events and draws text. It automates nothing.
+- Read-only: it listens to normal game events and draws text. The one exception is the auction house undercut: it only changes the price in the box when you pick a listing (turn it off in settings). It never posts or buys anything.
+
+### Feedback
+
+Found a bug, want a feature, or have an idea? Leave a comment here or open an issue on the Issues link. Every report is read.
 
 ---
 
