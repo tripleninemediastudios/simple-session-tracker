@@ -788,10 +788,16 @@ function spend.Install()
     -- remember the item put in the auction slot (the slot can be empty again by the time the post goes through)
     spend.Hook("TakeTaxiNode", function(index) spend.FlightTaken(index) end)
     -- flights a talk option starts, not the flight map (druids in Moonglade): see spend.GossipPicked
-    local function Picked(opt) pcall(spend.GossipPicked, opt) end
-    spend.Hook("SelectGossipOption", Picked)
-    spend.HookIn(C_GossipInfo, "SelectOption", Picked)
-    spend.HookIn(C_GossipInfo, "SelectOptionByIndex", Picked)
+    -- an option ID and a place in the list are different numbers: kept apart ("o" / "i") so keys stay stable
+    local function ByID(opt) pcall(spend.GossipPicked, opt, "o") end
+    local function ByIndex(opt) pcall(spend.GossipPicked, opt, "i") end
+    spend.Hook("SelectGossipOption", ByIndex)
+    spend.HookIn(C_GossipInfo, "SelectOption", ByID)
+    spend.HookIn(C_GossipInfo, "SelectOptionByIndex", ByIndex)
+    -- who you're talking to, noted when the talk window opens (by the time an option is picked it may be closed)
+    local talk = CreateFrame("Frame")
+    pcall(talk.RegisterEvent, talk, "GOSSIP_SHOW")
+    talk:SetScript("OnEvent", function() pcall(spend.GossipShown) end)
     -- the second argument is how many you asked for (Create All, or the number box); it feeds the crafting bar
     spend.Hook("DoTradeSkill", function(index, n) spend.CraftStart(GetTradeSkillInfo and (GetTradeSkillInfo(index)), "trade", index, n) end)
     spend.Hook("DoCraft", function(index) spend.CraftStart(GetCraftInfo and (GetCraftInfo(index)), "craft", index) end)
@@ -5426,12 +5432,21 @@ function spend.Place()
     if not (spend.Seen(s) and type(s) == "string" and s ~= "") then s = GetZoneText and GetZoneText() end
     if spend.Seen(s) and type(s) == "string" and s ~= "" then return s end
 end
-function spend.GossipPicked(opt)
+function spend.NpcID()
+    local guid = UnitGUID and UnitGUID("npc")
+    return spend.Seen(guid) and type(guid) == "string" and tonumber(guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)")) or nil
+end
+function spend.GossipShown()
+    local id = spend.NpcID()
+    spend.flight.talk = id and { id = id, at = GetTime() } or nil
+end
+function spend.GossipPicked(opt, how)
     local from = spend.Place()
     if not from then return end
-    local guid = UnitGUID and UnitGUID("npc")
-    local id = spend.Seen(guid) and type(guid) == "string" and tonumber(guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)")) or nil
-    opt = spend.Seen(opt) and type(opt) == "number" and opt or nil
+    local id = spend.NpcID()
+    local talk = spend.flight.talk
+    if not id and talk and GetTime() - talk.at < 300 then id = talk.id end
+    opt = spend.Seen(opt) and type(opt) == "number" and ((how or "") .. opt) or nil
     spend.flight.gossip = { at = GetTime(), npc = id, opt = opt, from = from }
 end
 -- the flight a talk option started, in the same shape as spend.flight.pending
@@ -5439,8 +5454,11 @@ function spend.GossipFlight(gp)
     -- learned per option (one NPC could offer more than one flight)
     local key = (gp.npc and tostring(gp.npc) or ("@" .. gp.from)) .. ":" .. tostring(gp.opt or "?")
     local learned = SimpleSessionTrackerAccountDB.gossipTo
-    local to = (gp.npc and spend.GOSSIP_TO[gp.npc]) or (learned and learned[key])
-    return { from = gp.from, to = to or "a new place", at = GetTime(), gossip = key, guess = not to or nil, like = gp.npc and spend.GOSSIP_LIKE[gp.npc] }
+    local known = gp.npc and spend.GOSSIP_TO[gp.npc]
+    local to = known or (learned and learned[key])
+    -- guess: not known yet; relearn: learned before, so where you land this time can correct it
+    return { from = gp.from, to = to or "a new place", at = GetTime(), gossip = key, guess = not to or nil,
+             relearn = (to and not known) or nil, like = gp.npc and spend.GOSSIP_LIKE[gp.npc] }
 end
 
 spend.FLIER = 1 / 1.2
@@ -5652,7 +5670,7 @@ function spend.FlightTick()
             local sc = spend.FlightSpeed()
             -- timed from take-off, not from clicking the destination (the 2-3 s before it would make short flights
             -- look slower than they are)
-            local cur = { from = p.from, to = p.to, start = GetTime(), dist = p.dist, map = p.map, full = p.full, gossip = p.gossip, guess = p.guess }
+            local cur = { from = p.from, to = p.to, start = GetTime(), dist = p.dist, map = p.map, full = p.full, gossip = p.gossip, guess = p.guess, relearn = p.relearn }
             -- 1) this character's own time (its own speed, so exact)  2) the account's shared times and
             -- 3) the built-in times (both at normal speed: sped up for this character)  4) the flight back the other
             -- way  5) a time saved before 1.5.0 (speed unknown)  6) the route's length on the flight map
@@ -5693,9 +5711,10 @@ function spend.FlightTick()
         if not f.unknown and not f.resumed then
             local t = GetTime() - f.start
             local acct = SimpleSessionTrackerAccountDB
-            -- a talk-option flight to a place not known yet: where you landed is where it goes
-            if f.guess then
+            -- a talk-option flight to a place not known yet (or only learned): where you landed is where it goes
+            if f.guess or f.relearn then
                 local here = t > 10 and spend.Place()
+                if here and f.relearn and here ~= f.to then f.mine, f.known, f.len = nil, nil, nil end -- another place: start over
                 if here then
                     acct.gossipTo = acct.gossipTo or {}
                     acct.gossipTo[f.gossip] = here
