@@ -40,8 +40,7 @@ local DEFAULTS = {
     afkPause = true,
     showETA = true,
     showCopper = false, -- copper on amounts of 1 gold or more (under 1 gold it always shows)
-    ahUndercut = true, -- default auction house: the price it auto-fills when you place an item is put 1 copper under it
-    ahUndercutSilver = false, -- undercut by 1 silver ending in 99 copper instead of 1 copper
+    ahUndercut = true, -- default auction house: the price filled in from a listing (auto or clicked) is put 1 copper under it
     flightTimer = true,
     flightBar = false,
     countAltMail = false, -- gold mailed between your own characters is a transfer: not in Net gold unless turned on
@@ -930,52 +929,42 @@ function spend.QuestDet(questID, money)
     if not (spend.Seen(title) and type(title) == "string" and title ~= "") then title = "Quest " .. tostring(questID or "?") end
     spend.Det("Quest rewards", title, money, 1)
 end
--- Undercut (on by default, turn off in settings under Tracking). When you place an item to sell, the default
--- auction house fills the price box with the cheapest listing. Only that first fill is changed: 1 copper lower
--- (or 1 silver lower ending in 99 copper, if picked). Clicking a row later or typing a price is left alone, and
--- nothing is added to the auction house window. SetItem arms the frame for 5 s; the next SetSearchResultPrice(price)
--- that matches the box (Blizzard's auto-pick) uses it up. Forever's auction house takes copper prices.
+-- Undercut (on by default, turn off in settings under Tracking). On the default auction house, picking a listing
+-- fills the price box with that listing's price: Blizzard's own pick of the cheapest when you place an item, or a
+-- row you click. Either way the price goes 1 copper lower. Your
+-- own listings keep their price, a typed price is never changed, and nothing is added to the auction house window.
+-- Both picks run through the list's SetSelectedEntry, which keeps the row: hooked per list, it checks that the
+-- row was taken (it's the selected one) and the box still holds its price. Forever's auction house takes copper.
 do
-    local hooked
-    local function Fix(self, price)
-        if not self.sstArmed or GetTime() > self.sstArmed then self.sstArmed = nil; return end
-        if type(price) ~= "number" or not self.PriceInput then return end
-        self.sstArmed = nil
-        if not (db and db.ahUndercut) or price <= 1 then return end
-        if self.PriceInput:GetAmount() ~= price then return end
-        local new = price - 1
-        -- 1 silver mode: a silver lower, ending in 99 copper (5g 12s 34c -> 5g 11s 99c); too cheap for that: 1 copper
-        if db.ahUndercutSilver and price >= 200 then new = math.floor((price - 100) / 100) * 100 + 99 end
-        self.PriceInput:SetAmount(new)
-        self.sstDone = new
+    local hooked = {}
+    function spend.UndercutPrice(price)
+        if type(price) ~= "number" or price <= 1 then return nil end
+        return price - 1
+    end
+    local function Fix(f, list, row)
+        if not (db and db.ahUndercut) or type(row) ~= "table" or not f.PriceInput or not f:IsShown() then return end
+        if list.GetSelectedEntry and list:GetSelectedEntry() ~= row then return end -- not taken (e.g. a chat link click)
+        if row.containsOwnerItem then return end -- your own listing: keep its price
+        local price = row.unitPrice or row.buyoutAmount
+        local new = spend.UndercutPrice(price)
+        if not new or f.PriceInput:GetAmount() ~= price then return end
+        f.PriceInput:SetAmount(new)
+        -- a bid has to stay under the buyout
+        local bid = f.SecondaryPriceInput
+        if bid and bid:IsShown() and (bid:GetAmount() or 0) >= new then bid:SetAmount(0) end
     end
     function spend.UndercutHook()
         local ahf = AuctionHouseFrame
-        if hooked or type(ahf) ~= "table" then return end
-        hooked = true
-        for _, key in ipairs({ "CommoditiesSellFrame", "ItemSellFrame" }) do
+        if type(ahf) ~= "table" then return end
+        for key, getter in pairs({ CommoditiesSellFrame = "GetCommoditiesSellListFrames", ItemSellFrame = "GetItemSellList" }) do
             local f = ahf[key]
-            if type(f) == "table" and type(f.SetSearchResultPrice) == "function" and type(f.SetItem) == "function" and f.PriceInput then
-                -- a new item placed (not cleared): its first auto-filled price gets the undercut
-                hooksecurefunc(f, "SetItem", function(self, itemLocation)
-                    -- an arm left from an earlier item may already have fired inside this SetItem: then it's done
-                    local done = self.sstDone
-                    self.sstArmed, self.sstDone = nil, nil
-                    if itemLocation == nil then return end
-                    -- armed for the auto-pick only: it comes with the search results, or already happened inside
-                    -- SetItem (results cached), in which case the box no longer holds Blizzard's default price
-                    self.sstArmed = GetTime() + 5
-                    local ok, err = pcall(function()
-                        local cur = self.PriceInput:GetAmount()
-                        local def = self.GetDefaultPrice and self:GetDefaultPrice()
-                        if cur and cur == done then self.sstArmed = nil
-                        elseif def and cur and cur > 0 and cur ~= def then Fix(self, cur) end
-                    end)
-                    if not ok then self.sstArmed = nil; spend.Oops("undercut", err) end
-                end)
-                hooksecurefunc(f, "SetSearchResultPrice", function(self, price)
-                    local ok, err = pcall(Fix, self, price)
-                    if not ok then self.sstArmed = nil; spend.Oops("undercut", err) end
+            local list = type(ahf[getter]) == "function" and ahf[getter](ahf)
+            if type(f) == "table" and type(list) == "table" and type(list.SetSelectedEntry) == "function"
+                and f.PriceInput and not hooked[list] then
+                hooked[list] = true
+                hooksecurefunc(list, "SetSelectedEntry", function(self, row)
+                    local ok, err = pcall(Fix, f, self, row)
+                    if not ok then spend.Oops("undercut", err) end
                 end)
             end
         end
@@ -3448,7 +3437,7 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahUndercut", "ahUndercutSilver" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahUndercut" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -4490,6 +4479,7 @@ function spend.Cleanup()
     -- the window was showing a past session, run or day that's gone now: back to this session
     if type(db.view) == "string" and db.view:match("^[hpd]:") and not ViewSeg(db.view) then db.view = "session" end
     db.mealDebug, db.mealLog = nil, nil -- old meal timer diagnostics, no longer used
+    db.ahUndercutSilver = nil -- the 1 silver undercut option was dropped
 end
 
 -- the session's timeline: one sample a minute (thinned past 12 hours), drawn by the "This session" view
@@ -5622,7 +5612,7 @@ local function BuildOptions()
     for _, def in ipairs(ROWS) do
         if MAIN[def.key] then RowBox(def.key, def.label, ROW_TIPS[def.key]) end
         if def.key == "net" then
-            Box("Count gold mailed between my characters", function() return db.countAltMail end, function(v)
+            Box("Count mail to my alts", function() return db.countAltMail end, function(v)
                 db.countAltMail = v; Render()
             end, "Off: gold you mail to or get from your own characters is a transfer, so it isn't counted in Net gold or "
                 .. "your gold per hour (it shows in gray, marked alt, when you click Mail from players). On: it counts. "
@@ -5758,10 +5748,8 @@ local function BuildOptions()
         "Keeps a running total for this character and one for your whole account that never resets (open them from the list under the window title). The first time, it's filled in from the days already saved. It saves more data as you play. This setting is shared by all your characters; turning it off keeps what's saved.")
     Box("Weekly summary", function() return db.weeklyRecap end, function(v) db.weeklyRecap = v end,
         "The first time you log in on a new week, post a short recap of last week in your chat window (only you see it). /sst week shows it any time.")
-    Box("Undercut auction prices by 1c", function() return db.ahUndercut end, function(v) db.ahUndercut = v end,
-        "Default auction house: when you place an item to sell, the price it fills in (the cheapest listing) is set 1 copper lower. Only that first fill: clicking a listing or typing a price is left alone.")
-    Box("By 1 silver instead (ends in 99c)", function() return db.ahUndercutSilver end, function(v) db.ahUndercutSilver = v end,
-        "The filled-in price goes a silver lower and ends in 99 copper: 5g 12s 34c becomes 5g 11s 99c. Prices under 2 silver still drop by 1 copper.", 20)
+    Box("Auto undercut auction house prices (1c)", function() return db.ahUndercut end, function(v) db.ahUndercut = v end,
+        "Default auction house: when you place an item to sell, or click a listing, the price it fills in is set 1 copper lower. Your own listings keep their price, and a price you type is never changed.")
     y = y - 6
     Section("PvP")
     RowBox("pvp", "Show PvP row", "Adds a PvP row. Pick what it shows below; hovering the row always shows everything.")
