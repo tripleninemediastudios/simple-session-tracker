@@ -3471,6 +3471,74 @@ StaticPopupDialogs["SIMPLESESSIONTRACKER_DEFAULTS"] = {
     preferredIndex = 3,
 }
 
+-- Report a bug: addons can't open web pages, so a small window holds the link and a line of details
+-- (version, game build, the last saved errors), each ready to copy with Ctrl+C.
+do
+    local URL = "https://github.com/tripleninemediastudios/simple-session-tracker/issues"
+    local win
+    local function Details()
+        local v = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("SimpleSessionTracker", "Version"))
+            or (GetAddOnMetadata and GetAddOnMetadata("SimpleSessionTracker", "Version")) or "?"
+        local gv, build = GetBuildInfo()
+        local t = "Simple Session Tracker " .. v .. ", game " .. tostring(gv) .. " (" .. tostring(build) .. ")"
+        local errs = db and db.errors or {}
+        if #errs == 0 then return t .. ", no saved errors" end
+        for i = 1, math.min(3, #errs) do
+            local e = errs[i]
+            local brief = tostring(e.msg):gsub("^.-%.lua:(%d+):%s*", "line %1: ")
+            if #brief > 120 then brief = brief:sub(1, 117) .. "..." end
+            t = t .. " | " .. tostring(e.when) .. " " .. tostring(e.where) .. ": " .. brief
+        end
+        return t
+    end
+    local function CopyBox(parent, y)
+        local eb = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+        eb:SetPoint("TOPLEFT", 20, y); eb:SetPoint("TOPRIGHT", -16, y)
+        eb:SetHeight(22)
+        eb:SetAutoFocus(false)
+        eb:SetScript("OnEscapePressed", function() parent:Hide() end)
+        eb:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+        eb:SetScript("OnMouseUp", function(self) self:SetFocus(); self:HighlightText() end)
+        eb:SetScript("OnTextChanged", function(self, user) if user then self:SetText(self.value or ""); self:HighlightText() end end) -- read-only
+        return eb
+    end
+    function spend.ReportBug()
+        if not win then
+            win = CreateFrame("Frame", "SimpleSessionTrackerReportBug", UIParent)
+            win:SetSize(460, 178)
+            win:SetPoint("CENTER")
+            win:SetFrameStrata("DIALOG")
+            win:SetClampedToScreen(true)
+            win:EnableMouse(true); win:SetMovable(true)
+            win:RegisterForDrag("LeftButton")
+            win:SetScript("OnDragStart", win.StartMoving)
+            win:SetScript("OnDragStop", win.StopMovingOrSizing)
+            local bg = win:CreateTexture(nil, "BACKGROUND")
+            bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.05, 0.06, 0.95)
+            local title = win:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            title:SetPoint("TOPLEFT", 14, -12); title:SetText("Report a bug")
+            local close = CreateFrame("Button", nil, win, "UIPanelCloseButton")
+            close:SetPoint("TOPRIGHT", 2, 2)
+            local info = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            info:SetPoint("TOPLEFT", 14, -34); info:SetPoint("TOPRIGHT", -14, -34)
+            info:SetJustifyH("LEFT")
+            info:SetText("Click a box and press Ctrl+C to copy. Paste the link in your browser, then say what happened and paste the details too. Every report is read.")
+            local l1 = win:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            l1:SetPoint("TOPLEFT", 14, -68); l1:SetText("Link")
+            win.url = CopyBox(win, -82)
+            local l2 = win:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            l2:SetPoint("TOPLEFT", 14, -112); l2:SetText("Details (version, game, last errors)")
+            win.info = CopyBox(win, -126)
+            tinsert(UISpecialFrames, "SimpleSessionTrackerReportBug") -- Escape closes it
+        end
+        win.url.value = URL; win.url:SetText(URL); win.url:SetCursorPosition(0)
+        local d = Details()
+        win.info.value = d; win.info:SetText(d); win.info:SetCursorPosition(0)
+        win:Show()
+        win.url:SetFocus()
+    end
+end
+
 local function ConfirmReset()
     StaticPopup_Show("SIMPLESESSIONTRACKER_RESET")
 end
@@ -5893,6 +5961,17 @@ local function BuildOptions()
         GameTooltip:Show()
     end)
     defaults:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    local bug = CreateFrame("Button", nil, o, "UIPanelButtonTemplate")
+    bug:SetSize(160, 22); bug:SetPoint("TOPLEFT", reset, "BOTTOMLEFT", 0, -6)
+    bug:SetText("Report a bug")
+    bug:SetScript("OnClick", function() spend.ReportBug() end)
+    bug:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        TipTitle("Report a bug", "Shows the link to report a bug or ask for a feature, and your version and last errors to paste in (same as /sst bug).")
+        GameTooltip:Show()
+    end)
+    bug:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    y = y - 28
 
     o:SetHeight(-y + 34)
     o:HookScript("OnShow", function(self) spend.FitScreen(self) end)
@@ -7816,6 +7895,8 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         local xg = spend.XpGoal()
         print(TAG .. "goals: " .. (db.goals.gold > 0 and (db.goals.gold .. "g/hr") or "no gold goal") .. ", "
             .. (xg > 0 and (Comma(xg) .. " XP/hr" .. (db.goals.xpAuto and (" (" .. math.floor((db.goals.xpPace or 1) * 100 + 0.5) .. "% pace, rises as you level)") or "")) or (db.goals.xpAuto and "XP goal by pace (none at max level)" or "no XP goal")))
+    elseif cmd == "bug" then
+        spend.ReportBug()
     elseif cmd == "report" then
         Report(arg)
     elseif cmd == "minimap" then
@@ -7824,7 +7905,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "scale" and tonumber(arg) then
         db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
     else
-        print(TAG .. "/sst (settings) | help | reset | defaults | week | pause | endrun | lock | hide | show | runs | sources | days | goal | report [say|party|raid|guild] | minimap | scale <0.5-2>")
+        print(TAG .. "/sst (settings) | help | reset | defaults | week | pause | endrun | lock | hide | show | runs | sources | days | goal | bug | report [say|party|raid|guild] | minimap | scale <0.5-2>")
     end
     Render()
 end

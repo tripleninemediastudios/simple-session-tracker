@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New "Report a bug" button in settings (or `/sst bug`): a small window with the link to report a bug or ask for a feature, and a line with your version, game build and last saved errors, each ready to copy.
+
 ## 1.6.0
 
 - `/sst` on its own now opens settings; `/sst help` lists the commands (as `/sst` did before).
