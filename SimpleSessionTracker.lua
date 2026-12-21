@@ -4402,9 +4402,28 @@ function spend.Thin(tl, max)
     end
     return keep
 end
--- once at login: past sessions' graphs thinned (saved before this), data older versions left behind removed
+-- how much history is kept: high enough that nobody misses it, so the saved file can't grow forever
+-- (lifetime totals are kept on their own and never shrink)
+spend.KEEP = { sessions = 300, runs = 1000, days = 730 }
+-- once at login: past sessions' graphs thinned (saved before this), history past the limits dropped,
+-- data older versions left behind removed
 function spend.Cleanup()
     for _, p in ipairs(db.sessions or {}) do if type(p) == "table" then p.tl = spend.Thin(p.tl, spend.PAST_TL) end end
+    local K = spend.KEEP
+    for _, l in ipairs({ { db.sessions, K.sessions }, { db.history, K.runs } }) do
+        local t, max = l[1], l[2]
+        if type(t) == "table" then for i = #t, max + 1, -1 do t[i] = nil end end -- newest first: the oldest go
+    end
+    local cut = date("%Y-%m-%d", time() - K.days * 86400)
+    local function Trim(days)
+        if type(days) ~= "table" then return end
+        for k in pairs(days) do if type(k) == "string" and k < cut then days[k] = nil end end
+    end
+    Trim(db.days)
+    local acct = SimpleSessionTrackerAccountDB
+    for _, ch in pairs(acct and acct.chars or {}) do if type(ch) == "table" then Trim(ch.days) end end
+    -- the window was showing a past session, run or day that's gone now: back to this session
+    if type(db.view) == "string" and db.view:match("^[hpd]:") and not ViewSeg(db.view) then db.view = "session" end
     db.mealDebug, db.mealLog = nil, nil -- old meal timer diagnostics, no longer used
 end
 
