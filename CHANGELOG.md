@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Auction profit: SST now remembers what you paid for items (auction buys, COD, vendor buys, and crafted items at what their mats cost you), account-wide. Auction deposits and cancel fees add to it; selling, vendoring or crafting with the items takes from it.
+- Profit tracker: when an item sells at the auction house, its real profit (what you got after the cut, minus what it cost you) shows in the Auction house row: "Profit on sales" with the return on what they cost, today and the last 7 days, all your characters so far, what you hold that's not sold yet, your bags at market, and your best flips. Click the row for a Profit list per item.
+- Flip calculator: an item you bought or crafted shows in its tooltip what you paid, the break-even price after the 5% auction cut, a target price (10% margin, change it under Settings > Auction house) and the profit at the market price now.
+- Crafting calculator: a recipe's tooltip shows what its mats cost (what you paid, else the market or vendor price), the break-even price, and the profit per craft, also for the number you asked to make.
+- At the auction house, other items show their usual price (from your own sales first, else the price addon, with how much history backs it) and what to buy under for your margin.
+- Reminders (each off by default, Settings > Reminders): gathering tracking is off, the sleeping bag's Well-Rested buff is running out, Well Fed is running out while leveling. One short chat line, never in a fight, in town, dead, on a flight or AFK.
+- Fix: a mail error from the inbox (bags full) while a gold send was waiting no longer drops the send, so gold mailed to an alt isn't booked as postage.
 - New "Report a bug" button in settings (or `/sst bug`): a small window with the link to report a bug or ask for a feature, and a line with your version, game build and last saved errors, each ready to copy.
 - Auction prices can now come from Forever Profiteer too (its usual price), next to TSM and Auctionator. Pick which one is asked first under Settings > Extra rows (Prices); the others fill in items it doesn't know.
 - Drop rates: hover an item in an opened row (Loot, Professions) to see how often it came from each source: "1 per 3.2 kills" for mobs, "1.6 per node" for mining and herbs, per catch for fishing.

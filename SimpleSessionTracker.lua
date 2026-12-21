@@ -41,6 +41,10 @@ local DEFAULTS = {
     showETA = true,
     showCopper = false, -- copper on amounts of 1 gold or more (under 1 gold it always shows)
     ahUndercut = true, -- default auction house: the price filled in from a listing (auto or clicked) is put 1 copper under it
+    prTips = true, -- item and recipe tooltips: what you paid, break-even, profit at market (Profit.lua)
+    prMargin = 10, -- target profit margin in percent, for the tooltip's target price
+    remindGather = false, remindRest = false, remindFed = false, -- buff reminders (Reminders.lua), each off by default
+    remindMin = 2, -- "about to run out": minutes left
     flightTimer = true,
     flightBar = false,
     countAltMail = false, -- gold mailed between your own characters is a transfer: not in Net gold unless turned on
@@ -843,7 +847,11 @@ function spend.VendorBuy(index, qty)
     if price <= 0 then return end -- bought with tokens or items: no gold
     local n = qty or stack
     local cost = qty and math.floor(price / stack * qty + 0.5) or price
-    spend.Tag("Vendor purchases", cost, function(take) spend.Det("Vendor purchases", name, take, n) end)
+    local link = GetMerchantItemLink and GetMerchantItemLink(index)
+    spend.Tag("Vendor purchases", cost, function(take)
+        spend.Det("Vendor purchases", name, take, n)
+        spend.ah.Pr("PrBuy", spend.Seen(link) and link or name, n, take)
+    end)
 end
 function spend.VendorBuyback(index)
     if not GetBuybackItemInfo then return end
@@ -898,6 +906,7 @@ function spend.SaleIncome(gold)
             if (exact and e.v == gold) or (not exact and e.v <= gold) then
                 table.remove(spend.sales, i)
                 spend.Det("Vendor sales", e.name, e.v, e.n)
+                spend.ah.Pr("PrGone", e.name, e.n)
                 gold = gold - e.v
             else
                 i = i + 1
@@ -1007,15 +1016,22 @@ do
         end)
         return ok and n or nil
     end
+    -- each buy, deposit and sale also goes to the profit tracker (Profit.lua: what you paid, what it made)
+    local function Pr(fn, ...) if spend[fn] then spend.Try("profit", spend[fn], ...) end end
+    ah.Pr = Pr
     function ah.Posted(name, stacks)
         name = Name(name or (GetAuctionSellItemInfo and GetAuctionSellItemInfo()) or ah.sellName)
         Add("ahPost", name, math.max(1, tonumber(stacks) or 1))
-        spend.Tag("Auction deposits", nil, function(amt) Add("ahDep", name, amt); spend.Det("Auction deposits", name, amt, 1) end)
+        spend.Tag("Auction deposits", nil, function(amt) Add("ahDep", name, amt); spend.Det("Auction deposits", name, amt, 1); Pr("PrDeposit", name, amt) end)
     end
-    function ah.Bought(name, count)
+    function ah.Bought(name, count, id)
         name = Name(name)
         Add("ahBuyN", name, tonumber(count) or 1)
-        spend.Tag("Auction purchases", nil, function(amt) Add("ahBuy", name, amt) end)
+        spend.Tag("Auction purchases", nil, function(amt) Add("ahBuy", name, amt); Pr("PrBuy", id or name, tonumber(count) or 1, amt) end)
+    end
+    function ah.IDItem(id) -- an auction's item ID
+        local ok, v = pcall(function() local info = C_AuctionHouse.GetAuctionInfoByID(id); return info and info.itemKey and info.itemKey.itemID end)
+        return ok and v or nil
     end
     -- bids are settled within 2 days on any auction length; drop ones whose mail never got counted
     function ah.PruneBids()
@@ -1041,7 +1057,7 @@ do
     function ah.Cancelled(name)
         name = Name(name)
         Add("ahCan", name, 1)
-        spend.Tag("Auction cancel fees", nil, function(amt) Add("ahDep", name, amt); spend.Det("Auction cancel fees", name, amt, 1) end)
+        spend.Tag("Auction cancel fees", nil, function(amt) Add("ahDep", name, amt); spend.Det("Auction cancel fees", name, amt, 1); Pr("PrDeposit", name, amt) end)
     end
     local function PopBid(name)
         for i, b in ipairs(db.ahBids) do
@@ -1062,8 +1078,11 @@ do
         ah.seen[key] = now
         local item = subject:match(ah.SOLD)
         if item then
-            local itype, iname, _, _, _, _, cut
-            if GetInboxInvoiceInfo then itype, iname, _, _, _, _, cut = GetInboxInvoiceInfo(i) end
+            local itype, iname, cut, cnt
+            if GetInboxInvoiceInfo then
+                local inv = { GetInboxInvoiceInfo(i) }
+                itype, iname, cut, cnt = inv[1], inv[2], inv[7], inv[11]
+            end
             local name = Name(itype == "seller" and iname or item)
             money = tonumber(money) or 0
             if money <= 0 then money = spend.SnapMoney(subject, i) or 0 end -- read after the take: the inbox seen before it
@@ -1072,6 +1091,7 @@ do
                 AddTo(t.ahSoldN, name, 1)
                 t.ahCut = (t.ahCut or 0) + (tonumber(cut) or 0)
             end)
+            Pr("PrSold", name, spend.Seen(cnt) and tonumber(cnt) or 1, money)
             return
         end
         item = subject:match(ah.EXPIRED)
@@ -1088,6 +1108,7 @@ do
             if b then
                 Add("ahBuy", b.name, b.amount)
                 Add("ahBuyN", b.name, b.count)
+                Pr("PrBuy", b.name, b.count, b.amount)
             end
         end
     end
@@ -1134,9 +1155,9 @@ function spend.Install()
     spend.HookIn(C_AuctionHouse, "PostItem", function(loc) ah.Posted(ah.LocName(loc), 1) end)
     spend.HookIn(C_AuctionHouse, "PostCommodity", function(loc) ah.Posted(ah.LocName(loc), 1) end)
     spend.Hook("PlaceAuctionBid", function(list, index, bid) ah.Bid(list, index, bid) end)
-    spend.HookIn(C_AuctionHouse, "PlaceBid", function(id) ah.Bought(ah.IDName(id), 1) end)
+    spend.HookIn(C_AuctionHouse, "PlaceBid", function(id) ah.Bought(ah.IDName(id), 1, ah.IDItem(id)) end)
     spend.HookIn(C_AuctionHouse, "ConfirmCommoditiesPurchase", function(itemID, qty)
-        ah.Bought(GetItemInfo and GetItemInfo(itemID), qty)
+        ah.Bought(GetItemInfo and GetItemInfo(itemID), qty, itemID)
     end)
     spend.Hook("CancelAuction", function(index)
         ah.Cancelled(GetAuctionItemInfo and GetAuctionItemInfo("owner", index))
@@ -1168,25 +1189,30 @@ function spend.Install()
         end
         spend.Tag("Mail postage")
         spend.tags[#spend.tags].send = spend.sendN
-        spend.sendOpen = spend.sendN
+        spend.sendOpen, spend.sendAt = spend.sendN, GetTime()
     end)
     -- a send that failed (wrong name, full mailbox): its tags go, so the next send's gold isn't booked to it
     do
         local f = CreateFrame("Frame")
         pcall(f.RegisterEvent, f, "MAIL_FAILED")
         pcall(f.RegisterEvent, f, "MAIL_SEND_SUCCESS")
-        local function Drop() -- MAIL_FAILED also fires for inbox errors: only a send still waiting for its answer
+        -- MAIL_FAILED also fires for inbox errors (bags full, item unique): those come with the item's ID, or
+        -- right after you took something from the inbox while the send was already waiting. They leave the send alone.
+        local function Drop(itemID)
             local open = spend.sendOpen
             if not open then return end
+            if spend.Seen(itemID) and itemID then return end
+            local took = spend.inboxTakeAt
+            if took and took >= (spend.sendAt or 0) and GetTime() - took < 2 then return end
             spend.sendOpen = nil
             local keep = {}
             for _, t in ipairs(spend.tags) do if t.send ~= open then keep[#keep + 1] = t end end
             spend.tags = keep
         end
         -- a frame later: a failure the client spots itself can fire before the send's own tags are added
-        f:SetScript("OnEvent", function(_, event)
+        f:SetScript("OnEvent", function(_, event, itemID)
             if event == "MAIL_SEND_SUCCESS" then spend.sendOpen = nil return end
-            if C_Timer and C_Timer.After then C_Timer.After(0, Drop) else Drop() end
+            if C_Timer and C_Timer.After then C_Timer.After(0, function() Drop(itemID) end) else Drop(itemID) end
         end)
     end
     local function COD(i)
@@ -1203,13 +1229,17 @@ function spend.Install()
             spend.codSeen[key] = GetTime()
             -- written only when the gold really leaves your bags (a COD you can't afford is refused)
             local ok, what = pcall(spend.MailCODName, i)
-            spend.Tag("COD payments", cod, function(take) pcall(spend.MailCOD, ok and what or "COD item", take) end)
+            local okI, _, codID, _, codN = pcall(GetInboxItem, i, 1)
+            spend.Tag("COD payments", cod, function(take)
+                pcall(spend.MailCOD, ok and what or "COD item", take)
+                if okI and spend.Seen(codID) and codID then ah.Pr("PrBuy", codID, spend.Seen(codN) and tonumber(codN) or 1, take) end
+            end)
         end
     end
-    spend.Hook("TakeInboxItem", function(i, a) spend.Try("mail", COD, i); ah.Mail(i); pcall(spend.MailIn, i, a, false) end)
-    spend.Hook("AutoLootMailItem", function(i) spend.Try("mail", COD, i); ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
+    spend.Hook("TakeInboxItem", function(i, a) spend.inboxTakeAt = GetTime(); spend.Try("mail", COD, i); ah.Mail(i); pcall(spend.MailIn, i, a, false) end)
+    spend.Hook("AutoLootMailItem", function(i) spend.inboxTakeAt = GetTime(); spend.Try("mail", COD, i); ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
     -- gold only: items still attached are counted when they are taken
-    spend.Hook("TakeInboxMoney", function(i) ah.Mail(i); pcall(spend.MailIn, i, nil, true, true) end)
+    spend.Hook("TakeInboxMoney", function(i) spend.inboxTakeAt = GetTime(); ah.Mail(i); pcall(spend.MailIn, i, nil, true, true) end)
     -- a returned mail's gold leaves the inbox but never reaches you: the inbox check skips it
     spend.Hook("ReturnInboxItem", function(i) pcall(spend.MailReturned, i) end)
     -- flights, bank and stable slots
@@ -1760,6 +1790,7 @@ function spend.CraftDone(spellID)
             ah = ah or isAH
         end
     end
+    if r then spend.ah.Pr("PrCraft", r) end -- the made item's cost = what its mats cost you
     local skip = db.run and db.run.waiting and db.run -- a run waiting for its first kill: same as its time
     Each(function(t)
         if t == skip then return end
@@ -2935,6 +2966,7 @@ local function RowTip(r)
             for _, b in ipairs(db.ahBids) do sum = sum + b.amount end
             TipLine("Bids waiting", #db.ahBids .. "  |cff999999(" .. Money(sum, true) .. ")|r")
         end
+        if spend.PrRowTip then spend.Try("profit", spend.PrRowTip, s) end -- profit on flips and crafts (Profit.lua)
     end
     if not NO_EXPAND[k] then
         local open = k == "time" and "Click to see how the time was spent: combat, dead, flying, eating, in town."
@@ -3218,6 +3250,7 @@ local function SubList()
                 list[#list + 1] = { name = "     " .. e.name, v = 0, vtext = "|cff999999" .. table.concat(parts, ", ") .. "|r", child = true, item = e.name }
             end
         end
+        if spend.PrRowList then spend.Try("profit", spend.PrRowList, s, list, open) end -- profit per item (Profit.lua)
         return list
     end
     if k == "rep" then
@@ -3669,7 +3702,7 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahUndercut" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahUndercut", "prTips", "prMargin", "remindGather", "remindRest", "remindFed", "remindMin" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -5968,6 +6001,16 @@ local function BuildOptions()
             end
         end
     end
+    y = y - 6
+    Section("Reminders")
+    Box("Gathering tracking is off", function() return db.remindGather end, function(v) db.remindGather = v end,
+        "A short chat line when you know Find Herbs, Find Minerals or Find Treasure but none of them is on. Not in town, in a fight, dead, on a flight or AFK; again only after 15 minutes.")
+    Box("Sleeping bag buff running out", function() return db.remindRest end, function(v) db.remindRest = v end,
+        "A short chat line when the sleeping bag's Well-Rested buff is about to run out, and when it has run out.")
+    Box("Well Fed running out (leveling)", function() return db.remindFed end, function(v) db.remindFed = v end,
+        "A short chat line when Well Fed is about to run out or has run out, while you're under max level.")
+    NumberBox("Minutes before it runs out", function() return db.remindMin or 2 end, function(v) db.remindMin = math.max(1, math.min(60, v > 0 and v or 2)) end,
+        "How early the \"running out\" reminders come (1 to 60 minutes).")
     local col1Y = y
 
     -- column 2: the timer bars, then how the window looks
@@ -6046,6 +6089,10 @@ local function BuildOptions()
     Section("Auction house")
     Box("Auto undercut auction house prices (1c)", function() return db.ahUndercut end, function(v) db.ahUndercut = v end,
         "Default auction house: when you place an item to sell, or click a listing, the price it fills in is set 1 copper lower. A listing that's only yours keeps its price (if others sell at that price too, it's still undercut), and a price you type is never changed.")
+    Box("Profit in item and recipe tooltips", function() return db.prTips end, function(v) db.prTips = v end,
+        "Items you bought or crafted: what you paid, the break-even price after the 5% auction cut, a target price and the profit at the market price. Recipes: what the mats cost and the profit per craft. At the auction house, other items show their usual price and what to buy under. Market prices come from TSM, Forever Profiteer or Auctionator if you have one.")
+    NumberBox("Target profit margin (%)", function() return db.prMargin or 10 end, function(v) db.prMargin = math.max(0, math.min(500, v)) end,
+        "The margin for the target price in tooltips: 10 means 10% over break-even.")
     local leftY = math.min(col1Y, y)
 
     -- column 3: what gets tracked
@@ -8213,5 +8260,17 @@ do
             end
             return prev(msg, ...)
         end)
+    end
+end
+
+-- the addon's other files (Profit.lua, Reminders.lua) share the helpers through the addon's own table
+do
+    local _, ns = ...
+    if type(ns) == "table" then
+        ns.spend = spend
+        ns.api = { DB = function() return db end, Seg = function() return s end, Each = Each, AddTo = AddTo,
+            Money = Money, SignedMoney = SignedMoney, TipTitle = TipTitle, TipLine = TipLine, Top = Top, SumTbl = SumTbl,
+            TAG = TAG, aura = aura, IsLive = IsLive, MaxLevel = MaxLevel, SpellName = SpellName,
+            Render = function() Render() end }
     end
 end

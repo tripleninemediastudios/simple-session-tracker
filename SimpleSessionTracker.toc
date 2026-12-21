@@ -10,3 +10,5 @@
 FlightTimes.lua
 BossData.lua
 SimpleSessionTracker.lua
+Profit.lua
+Reminders.lua
