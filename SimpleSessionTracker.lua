@@ -4239,7 +4239,6 @@ function spend.RunCopyCheck(unit)
     if cl then
         if cl.copy == copy or not (instMap and tonumber(cl.id) == tonumber(instMap)) then return end
         db.cleared = nil
-        print(TAG .. "a new copy of " .. tostring(cl.name) .. ": a new run starts.")
         CheckZone()
         if db.run then db.run.copy = copy end
         return
