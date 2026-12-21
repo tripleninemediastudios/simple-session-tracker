@@ -47,7 +47,7 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 - **Sleeping bag and campfire timers:** in a sleeping bag, a bar counts down until your Well-Rested stacks are full. At a campfire, it counts down the minute until your camp buffs start.
 - **Eating & drinking timer:** while you eat or drink, a bar counts down the meal and shows your health and mana. It turns green with "you can get up" once there's nothing more to gain: you're full, and any Well Fed buff from buff food has landed. Getting attacked or standing up just ends it.
 - **AFK timer:** the moment you go AFK, a bar under the Time row counts up how long you've been away.
-- **Auction house undercut:** when you place an item to sell, or click a listing, the price filled in goes 1 copper under it, so you're the cheapest. Your own listings and prices you type are left alone. On by default.
+- **Auction house undercut:** when you place an item to sell, or click a listing, the price filled in goes 1 copper under it, so you're the cheapest. A listing that's only yours and prices you type are left alone. On by default.
 - **Crafting timer:** while you craft, a bar shows how many are done of how many you asked for (12/30 with Create All) and the time left for the whole batch.
 - **Timer bars anywhere:** the flight, sleeping bag, campfire, eating and crafting bars show under the Time row, also in dungeon runs. Each can be turned off, and they can also be shown as their own small bars you drag anywhere.
 - **Lifetime totals (optional):** a running total for this character and one for your whole account that never resets and keeps counting while the session is paused. You're asked once; change it any time in settings.

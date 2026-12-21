@@ -931,7 +931,7 @@ function spend.QuestDet(questID, money)
 end
 -- Undercut (on by default, turn off in settings under Auction house). On the default auction house, picking a
 -- listing fills the price box with that listing's price: Blizzard's own pick of the cheapest when you place an item,
--- or a row you click. Either way the price goes 1 copper lower. Your own listings keep their price, a typed price
+-- or a row you click. Either way the price goes 1 copper lower. A row that is only yours keeps its price, a typed price
 -- is never changed, and nothing is added to the auction house window.
 -- Both picks run through the list's SetSelectedEntry, which keeps the row: hooked per list, it checks that the
 -- row was taken (it's the selected one) and the box still holds its price. Forever's auction house takes copper.
@@ -944,7 +944,10 @@ do
     local function Fix(f, list, row)
         if not (db and db.ahUndercut) or type(row) ~= "table" or not f.PriceInput or not f:IsShown() then return end
         if list.GetSelectedEntry and list:GetSelectedEntry() ~= row then return end -- not taken (e.g. a chat link click)
-        if row.containsOwnerItem then return end -- your own listing: keep its price
+        -- a row that's only yours keeps its price; shared with others at that price (stacked goods), it's undercut too
+        local others = (tonumber(row.totalNumberOfOwners) or 0) > 1
+            or (tonumber(row.quantity) and tonumber(row.numOwnerItems) and row.quantity > row.numOwnerItems)
+        if row.containsOwnerItem and not others then return end
         local price = row.unitPrice or row.buyoutAmount
         local new = spend.UndercutPrice(price)
         if not new or f.PriceInput:GetAmount() ~= price then return end
@@ -5738,7 +5741,7 @@ local function BuildOptions()
     end, "%.2f", x); y = y - 46
     Section("Auction house")
     Box("Auto undercut auction house prices (1c)", function() return db.ahUndercut end, function(v) db.ahUndercut = v end,
-        "Default auction house: when you place an item to sell, or click a listing, the price it fills in is set 1 copper lower. Your own listings keep their price, and a price you type is never changed.")
+        "Default auction house: when you place an item to sell, or click a listing, the price it fills in is set 1 copper lower. A listing that's only yours keeps its price (if others sell at that price too, it's still undercut), and a price you type is never changed.")
     local leftY = math.min(col1Y, y)
 
     -- column 3: what gets tracked
