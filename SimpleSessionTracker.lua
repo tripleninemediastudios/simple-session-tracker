@@ -5419,19 +5419,19 @@ spend.GOSSIP_LIKE = {
     [11800] = { "Alliance", "Nighthaven, Moonglade > Rut'theran Village, Teldrassil" },
     [11798] = { "Horde", "Nighthaven, Moonglade > Thunder Bluff, Mulgore" },
 }
--- a value the game hasn't hidden (hidden ones can't be compared or matched)
-function spend.Shown(v) return v ~= nil and not (issecretvalue and issecretvalue(v)) end
+-- a value the game hasn't hidden (hidden ones can't be compared or matched); kept if already defined above
+spend.Seen = spend.Seen or function(v) return v ~= nil and not (issecretvalue and issecretvalue(v)) end
 function spend.Place()
     local s = GetSubZoneText and GetSubZoneText()
-    if not (spend.Shown(s) and type(s) == "string" and s ~= "") then s = GetZoneText and GetZoneText() end
-    if spend.Shown(s) and type(s) == "string" and s ~= "" then return s end
+    if not (spend.Seen(s) and type(s) == "string" and s ~= "") then s = GetZoneText and GetZoneText() end
+    if spend.Seen(s) and type(s) == "string" and s ~= "" then return s end
 end
 function spend.GossipPicked(opt)
     local from = spend.Place()
     if not from then return end
     local guid = UnitGUID and UnitGUID("npc")
-    local id = spend.Shown(guid) and type(guid) == "string" and tonumber(guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)")) or nil
-    opt = spend.Shown(opt) and type(opt) == "number" and opt or nil
+    local id = spend.Seen(guid) and type(guid) == "string" and tonumber(guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)")) or nil
+    opt = spend.Seen(opt) and type(opt) == "number" and opt or nil
     spend.flight.gossip = { at = GetTime(), npc = id, opt = opt, from = from }
 end
 -- the flight a talk option started, in the same shape as spend.flight.pending
@@ -5705,10 +5705,9 @@ function spend.FlightTick()
                 end
             end
             local route = f.to and (f.from .. " > " .. f.to .. (f.gossip and " [talk]" or ""))
-            if not route then return end
             -- does it look like a whole flight (not cut short by a disconnect)?
             local ok
-            if t <= 10 then ok = false
+            if not route or t <= 10 then ok = false -- no name for the route, or too short to be a whole flight
             elseif f.mine then
                 -- this character's own time: within 25%, or two flights in a row that agree replace it
                 ok = math.abs(t - f.len) < f.len * 0.25
@@ -5765,7 +5764,7 @@ end
 function spend.FlightSave()
     local f = spend.flight.cur
     if f and not f.unknown and UnitOnTaxi and UnitOnTaxi("player") then
-        db.flightSave = { from = f.from, to = f.to, len = f.len, known = f.known, el = GetTime() - f.start, at = time() }
+        db.flightSave = { from = f.from, to = f.to, len = f.len, known = f.known, rev = f.rev, old = f.old, like = f.like, el = GetTime() - f.start, at = time() }
     else
         db.flightSave = nil
     end
@@ -5776,7 +5775,7 @@ function spend.FlightResume()
     local gap = time() - sv.at
     if gap > 6 * 3600 then return false end
     local el = sv.el + (gap < 60 and gap or 0)
-    spend.flight.cur = { from = sv.from, to = sv.to, len = sv.len, known = sv.known, start = GetTime() - el, resumed = true }
+    spend.flight.cur = { from = sv.from, to = sv.to, len = sv.len, known = sv.known, rev = sv.rev, old = sv.old, like = sv.like, start = GetTime() - el, resumed = true }
     if db.flightTimer and db.flightBar then
         local b = spend.FlightBar()
         b.text:SetText((sv.len and "" or "|cff999999(timing)|r ") .. sv.to)
