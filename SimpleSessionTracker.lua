@@ -2,7 +2,7 @@
 -- Read-only: it only listens to game events and draws text. No automation (the one exception: the optional
 -- auction house undercut changes the price the default auction house fills in; it never posts anything).
 -- Minimap button: left-click show/hide, shift-click reset, right-click settings, drag to move.
--- Commands: /sst  reset | pause | lock | hide | show | options | runs | sources | report | minimap | scale 1.2
+-- Commands: /sst (settings)  help | reset | pause | lock | hide | show | runs | sources | report | minimap | scale 1.2
 
 local ADDON_TITLE = "Simple Session Tracker"
 local TAG = "|cff4da6ffSimple Session Tracker|r "
@@ -7769,7 +7769,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         SetShown(false)
     elseif cmd == "show" then
         SetShown(true)
-    elseif cmd == "options" or cmd == "config" or cmd == "settings" then
+    elseif cmd == "" or cmd == "options" or cmd == "config" or cmd == "settings" then -- /sst alone opens settings
         ToggleOptions()
     elseif cmd == "endrun" then
         if db.run then
@@ -7811,7 +7811,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "scale" and tonumber(arg) then
         db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
     else
-        print(TAG .. "/sst reset | defaults | week | pause | endrun | lock | hide | show | options | runs | sources | days | goal | report [say|party|raid|guild] | minimap | scale <0.5-2>")
+        print(TAG .. "/sst (settings) | help | reset | defaults | week | pause | endrun | lock | hide | show | runs | sources | days | goal | report [say|party|raid|guild] | minimap | scale <0.5-2>")
     end
     Render()
 end
