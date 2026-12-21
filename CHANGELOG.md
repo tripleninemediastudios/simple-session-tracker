@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Steadier: each job SST runs every second is now guarded on its own, so one error can't stop the others or freeze the window; a hidden loot count no longer causes an error.
+- Smaller saved data: past sessions keep a lighter graph (180 points, enough to draw it), and data an older version left behind is removed. Long sessions used to add ~130 KB each to the saved file.
 - Copper is now left out of amounts of 1 gold or more (12g 34s), and always shown under 1 gold. Turn on "Show copper" (Settings > Window) to see it everywhere. This replaces the "Hide copper" setting.
 - Fix: battleground wins and losses now count in lifetime totals too (from now on).
 - Fix: two identical COD mails paid within a few seconds are both counted as COD payments (the second could land under postage).

@@ -578,8 +578,9 @@ local function FindLootSource()
         return
     end
     lootGather = nil
-    if GetLootSourceInfo and GetNumLootItems then
-        for slot = 1, GetNumLootItems() do
+    local nLoot = GetLootSourceInfo and GetNumLootItems and GetNumLootItems()
+    if spend.Seen(nLoot) and tonumber(nLoot) then
+        for slot = 1, tonumber(nLoot) do
             src = SourceFromGUID((GetLootSourceInfo(slot)))
             if src then break end
         end
@@ -3338,6 +3339,7 @@ local function ArchiveSession()
     if not ses or ses.elapsed < 60 then return end
     ses.ended = time()
     ses.paused, ses.afkPaused, ses.manual = nil, nil, nil
+    pcall(function() ses.tl = spend.Thin(ses.tl, spend.PAST_TL) end)
     table.insert(db.sessions, 1, ses)
     ShiftView("p")
 end
@@ -4345,6 +4347,25 @@ end
 
 -- what can be followed minute by minute in the "This session" view (stored in the session's timeline)
 for _, k in ipairs({ "xp", "gold", "coin", "loot", "net", "kills", "quests", "deaths", "hk", "honor" }) do METRICS[k].session = true end
+
+spend.TICK = { "LevelTick", "FlightTick", "CampTick", "KillCheck", "PvPTick", "ZoneTick", "BrokerText" }
+-- a past session's graph keeps at most this many points (evenly spread, the last one kept): enough for its
+-- graph, and the saved file stays small (a long session's minute-by-minute points were ~130 KB each)
+spend.PAST_TL = 180
+function spend.Thin(tl, max)
+    if type(tl) ~= "table" or #tl <= max then return tl end
+    local keep, n = {}, #tl
+    for k = 0, max - 1 do
+        local p = tl[math.floor(1 + k * (n - 1) / (max - 1) + 0.5)]
+        if keep[#keep] ~= p then keep[#keep + 1] = p end
+    end
+    return keep
+end
+-- once at login: past sessions' graphs thinned (saved before this), data older versions left behind removed
+function spend.Cleanup()
+    for _, p in ipairs(db.sessions or {}) do if type(p) == "table" then p.tl = spend.Thin(p.tl, spend.PAST_TL) end end
+    db.mealDebug, db.mealLog = nil, nil -- old meal timer diagnostics, no longer used
+end
 
 -- the session's timeline: one sample a minute (thinned past 12 hours), drawn by the "This session" view
 spend.Sample = function(ses)
@@ -6838,27 +6859,32 @@ ev:SetScript("OnUpdate", function(_, dt)
         acc = 0 -- reset first, and wrapped: an error in CraftTick must not stop the once-a-second work
         local ok, err = pcall(spend.CraftTick, sec, activity)
         if not ok then spend.Oops("professions time", err) end
-        spend.AfkCheck() -- first, so the AFK line starts the second you go AFK
-        activity = Activity()
+        ok, err = pcall(spend.AfkCheck) -- first, so the AFK line starts the second you go AFK
+        if not ok then spend.Oops("AFK", err) end
+        ok, err = pcall(Activity)
+        if ok then activity = err else spend.Oops("time", err) end
         -- AFK gets its own line under Time (dead, flying and combat still win)
         if spend.isAfk and activity ~= "dead" and activity ~= "flight" and activity ~= "combat" then activity = "afk" end
         ok, err = pcall(spend.CraftAct, activity)
         if ok then activity = err else spend.Oops("professions time", err) end -- on an error: the plain activity
         local run = db.run
-        if run and run.outsideSince and time() - run.outsideSince > RUN_GRACE then FinishRun() end
-        if ses and not ses.paused then spend.Sample(ses) end -- one timeline point a minute for the session graph
-        spend.LevelTick()
-        spend.FlightTick()
-        spend.CampTick()
-        spend.KillCheck()
-        spend.PvPTick()
-        spend.ZoneTick(1)
-        spend.BrokerText()
+        if run and run.outsideSince and time() - run.outsideSince > RUN_GRACE then
+            ok, err = pcall(FinishRun)
+            if not ok then spend.Oops("run", err) end
+        end
+        if ses and not ses.paused then pcall(spend.Sample, ses) end -- one timeline point a minute for the session graph
+        -- each job on its own: an error in one must not stop the others (or the window) every second
+        for _, job in ipairs(spend.TICK) do
+            ok, err = pcall(spend[job], job == "ZoneTick" and 1 or nil)
+            if not ok then spend.Oops(job, err) end
+        end
         syncAcc = syncAcc + 1
         if bgKB and syncAcc % 15 == 0 and RequestBattlefieldScoreData then RequestBattlefieldScoreData() end
         if syncAcc >= 60 then
-            syncAcc = 0; SyncAccount(false)
-            for _, seg in ipairs(spend.lifeList) do spend.LifePrune(seg) end
+            syncAcc = 0
+            ok, err = pcall(SyncAccount, false)
+            if not ok then spend.Oops("account sync", err) end
+            for _, seg in ipairs(spend.lifeList) do pcall(spend.LifePrune, seg) end
         end
         Render()
     end
@@ -7235,6 +7261,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         -- the XP goal starts at the suggested pace; anyone who already typed their own XP goal keeps it
         if db.goals and db.goals.xpAuto == nil and (db.goals.xp or 0) > 0 then db.goals.xpAuto = false end
         ApplyDefaults(db, DEFAULTS)
+        pcall(spend.Cleanup)
         if (db.defaultsVersion or 0) < 4 then -- Coin / Loot / Total became one Loot value row
             if db.rows and (db.rows.coin or db.rows.loot or db.rows.total) then db.rows.value = true end
             if db.rows then db.rows.coin, db.rows.loot, db.rows.total = nil, nil, nil end
