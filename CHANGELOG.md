@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0
 
 - `/sst` on its own now opens settings; `/sst help` lists the commands (as `/sst` did before).
 - Settings: a long setting name wraps onto a second line instead of running into the next column, clicking or hovering a setting's name works like its box, and the auction house setting has its own section.
@@ -22,7 +22,7 @@
 - Fix: two of your characters with the same first name keep their own records.
 - Flight timer: the druid-only flights out of Moonglade (Nighthaven to Rut'theran Village or Thunder Bluff) are now tracked. They start from a talk option, not the flight map, so the timer used to show nothing. Until you've flown one, it counts down from the flight-map route between the same places (about 3:54 to Rut'theran Village, 9:06 to Thunder Bluff, marked ~). The first flight is timed, then later ones are exact. Any other flight a talk option starts is learned the same way: where it goes is saved when you land.
 - Net gold: gold paid at the transmogrifier now has its own "Transmog" line under Spent (it used to land in "Other").
-- Flight times: 4 more routes updated from real timed flights.
+- Flight times: 13 more routes updated or added from real timed flights.
 - New Bosses row for dungeon and raid runs (on by default; Settings > Extra rows). It shows bosses killed out of the total, like "4/20". Click it to see each boss: killed (green, with the run time at the kill) or still to go. Rare, summoned and event bosses show when you kill them but don't count. In dungeons with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme) only the wings you've killed a boss in count. When the last boss is down the run is cleared: it ends and is saved right away. Leftover trash in that copy starts no new run; your own reset, a boss kill (a reset copy or a wing you haven't done) or 90 minutes outside does. Saved runs keep their boss times. Boss lists come from the game's own encounter list.
 - Dungeon runs: after you clear a dungeon, reset it and go straight back in, the new run now starts with the first mob of the new copy (it used to wait for the first boss if the reset message was missed). The reset message is also matched without regard to case.
 - Dungeon runs: a reset by your party leader is now noticed too. SST reads which copy of the dungeon each enemy belongs to (a reset makes a new copy), so the first enemy you see in a new copy saves the old run (ended when you left) and starts a new one. Only enemies of that dungeon count, never pets, friendly NPCs or units from another map. Before, only your own reset was noticed, and a leader's reset kept the old run going for up to 90 minutes.

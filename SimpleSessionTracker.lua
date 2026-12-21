@@ -4483,6 +4483,7 @@ function spend.Cleanup()
     if type(db.view) == "string" and db.view:match("^[hpd]:") and not ViewSeg(db.view) then db.view = "session" end
     db.mealDebug, db.mealLog = nil, nil -- old meal timer diagnostics, no longer used
     db.ahUndercutSilver = nil -- the 1 silver undercut option was dropped
+    db.demoLog = nil -- self-test results from a pre-release test build
 end
 
 -- the session's timeline: one sample a minute (thinned past 12 hours), drawn by the "This session" view
