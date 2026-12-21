@@ -1055,6 +1055,17 @@ function spend.Install()
     local ah = spend.ah
     -- remember the item put in the auction slot (the slot can be empty again by the time the post goes through)
     spend.Hook("TakeTaxiNode", function(index) spend.FlightTaken(index) end)
+    -- flights a talk option starts, not the flight map (druids in Moonglade): see spend.GossipPicked
+    -- an option ID and a place in the list are different numbers: kept apart ("o" / "i") so keys stay stable
+    local function ByID(opt) pcall(spend.GossipPicked, opt, "o") end
+    local function ByIndex(opt) pcall(spend.GossipPicked, opt, "i") end
+    spend.Hook("SelectGossipOption", ByIndex)
+    spend.HookIn(C_GossipInfo, "SelectOption", ByID)
+    spend.HookIn(C_GossipInfo, "SelectOptionByIndex", ByIndex)
+    -- who you're talking to, noted when the talk window opens (by the time an option is picked it may be closed)
+    local talk = CreateFrame("Frame")
+    pcall(talk.RegisterEvent, talk, "GOSSIP_SHOW")
+    talk:SetScript("OnEvent", function() pcall(spend.GossipShown) end)
     -- the second argument is how many you asked for (Create All, or the number box); it feeds the crafting bar
     spend.Hook("DoTradeSkill", function(index, n) spend.CraftStart(GetTradeSkillInfo and (GetTradeSkillInfo(index)), "trade", index, n) end)
     spend.Hook("DoCraft", function(index) spend.CraftStart(GetCraftInfo and (GetCraftInfo(index)), "craft", index) end)
@@ -5839,6 +5850,7 @@ function spend.FlightName(i)
 end
 
 function spend.FlightTaken(index)
+    spend.flight.gossip = nil -- picked on the flight map: not a talk-option flight
     local from, fromFull
     for i = 1, (NumTaxiNodes and NumTaxiNodes() or 0) do
         if TaxiNodeGetType(i) == "CURRENT" then from, fromFull = spend.FlightName(i), TaxiNodeName(i) end
@@ -5856,6 +5868,51 @@ function spend.FlightTaken(index)
     end)
     local map = (GetTaxiMapID and GetTaxiMapID()) or "map"
     spend.flight.pending = { from = from, to = to, full = fromFull and toFull and (fromFull .. " > " .. toFull), at = GetTime(), dist = dist > 0 and dist or nil, map = tostring(map) }
+end
+
+-- Flights a talk option starts skip the flight map, so TakeTaxiNode never sees them: the druid-only flights
+-- out of Moonglade, and any other. The option picked and the place are remembered here; if the taxi starts
+-- within 15 s it's that flight. Where it goes: the list below, else learned when you land (whole account).
+spend.GOSSIP_TO = { [11800] = "Rut'theran Village", [11798] = "Thunder Bluff" } -- Silva Fil'naveth, Bunthen Plainswind
+-- until they're timed: about as long as the flight-map route between the same places (built-in times)
+spend.GOSSIP_LIKE = {
+    [11800] = { "Alliance", "Nighthaven, Moonglade > Rut'theran Village, Teldrassil" },
+    [11798] = { "Horde", "Nighthaven, Moonglade > Thunder Bluff, Mulgore" },
+}
+-- a value the game hasn't hidden (hidden ones can't be compared or matched); kept if already defined above
+spend.Seen = spend.Seen or function(v) return v ~= nil and not (issecretvalue and issecretvalue(v)) end
+function spend.Place()
+    local s = GetSubZoneText and GetSubZoneText()
+    if not (spend.Seen(s) and type(s) == "string" and s ~= "") then s = GetZoneText and GetZoneText() end
+    if spend.Seen(s) and type(s) == "string" and s ~= "" then return s end
+end
+function spend.NpcID()
+    local guid = UnitGUID and UnitGUID("npc")
+    return spend.Seen(guid) and type(guid) == "string" and tonumber(guid:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)")) or nil
+end
+function spend.GossipShown()
+    local id = spend.NpcID()
+    spend.flight.talk = id and { id = id, at = GetTime() } or nil
+end
+function spend.GossipPicked(opt, how)
+    local from = spend.Place()
+    if not from then return end
+    local id = spend.NpcID()
+    local talk = spend.flight.talk
+    if not id and talk and GetTime() - talk.at < 300 then id = talk.id end
+    opt = spend.Seen(opt) and type(opt) == "number" and ((how or "") .. opt) or nil
+    spend.flight.gossip = { at = GetTime(), npc = id, opt = opt, from = from }
+end
+-- the flight a talk option started, in the same shape as spend.flight.pending
+function spend.GossipFlight(gp)
+    -- learned per option (one NPC could offer more than one flight)
+    local key = (gp.npc and tostring(gp.npc) or ("@" .. gp.from)) .. ":" .. tostring(gp.opt or "?")
+    local learned = SimpleSessionTrackerAccountDB.gossipTo
+    local known = gp.npc and spend.GOSSIP_TO[gp.npc]
+    local to = known or (learned and learned[key])
+    -- guess: not known yet; relearn: learned before, so where you land this time can correct it
+    return { from = gp.from, to = to or "a new place", at = GetTime(), gossip = key, guess = not to or nil,
+             relearn = (to and not known) or nil, like = gp.npc and spend.GOSSIP_LIKE[gp.npc] }
 end
 
 spend.FLIER = 1 / 1.2
@@ -5905,6 +5962,7 @@ end
 function spend.FlightTipText(f)
     if f.known then return "This route takes about " .. Dur(f.len) .. "." end
     if f.len and f.old then return "Timed before an update: about " .. Dur(f.len) .. ". It's being timed again now, so next time it's exact." end
+    if f.len and f.like then return "First time on this route: about " .. Dur(f.len) .. ", from the flight-map route between the same places. It's being timed now, so next time it's exact." end
     if f.len and f.rev then return "First time on this route: about " .. Dur(f.len) .. ", from the flight back the other way. It's being timed now, so next time it's exact." end
     if f.len then return "First time on this route: about " .. Dur(f.len) .. ", estimated from its length on the flight map. It's being timed now, so next time it's exact." end
     return "First time on this route: it's being timed now, so next time you'll see a countdown."
@@ -6056,14 +6114,17 @@ function spend.FlightTick()
     if onTaxi and not fl.cur then
         local p = fl.pending
         fl.pending = nil
+        local gp = fl.gossip
+        fl.gossip = nil
+        if not (p and GetTime() - p.at < 15) and gp and GetTime() - gp.at < 15 then p = spend.GossipFlight(gp) end
         if p and GetTime() - p.at < 15 then
             local acct = SimpleSessionTrackerAccountDB
-            local route = p.from .. " > " .. p.to
+            local route = p.from .. " > " .. p.to .. (p.gossip and " [talk]" or "") -- kept apart from the flight-map route
             local fac = UnitFactionGroup and UnitFactionGroup("player")
             local sc = spend.FlightSpeed()
             -- timed from take-off, not from clicking the destination (the 2-3 s before it would make short flights
             -- look slower than they are)
-            local cur = { from = p.from, to = p.to, start = GetTime(), dist = p.dist, map = p.map, full = p.full }
+            local cur = { from = p.from, to = p.to, start = GetTime(), dist = p.dist, map = p.map, full = p.full, gossip = p.gossip, guess = p.guess, relearn = p.relearn }
             -- 1) this character's own time (its own speed, so exact)  2) the account's shared times and
             -- 3) the built-in times (both at normal speed: sped up for this character)  4) the flight back the other
             -- way  5) a time saved before 1.5.0 (speed unknown)  6) the route's length on the flight map
@@ -6085,6 +6146,7 @@ function spend.FlightTick()
             elseif base then cur.len, cur.known = base * sc, true
             elseif old then cur.len, cur.old = old, true
             elseif est then cur.len, cur.rev = est * sc, true
+            elseif p.like and ft and ft[p.like[1]] and ft[p.like[1]][p.like[2]] then cur.len, cur.like = ft[p.like[1]][p.like[2]] * sc, true
             elseif p.dist then cur.len = p.dist * spend.FlightRate(p.map) * sc end
             fl.cur = cur
             if db.flightTimer and db.flightBar then
@@ -6103,10 +6165,22 @@ function spend.FlightTick()
         if not f.unknown and not f.resumed then
             local t = GetTime() - f.start
             local acct = SimpleSessionTrackerAccountDB
-            local route = f.from .. " > " .. f.to
+            -- a talk-option flight to a place not known yet (or only learned): where you landed is where it goes
+            if f.guess or f.relearn then
+                local here = t > 10 and spend.Place()
+                if here and f.relearn and here ~= f.to then f.mine, f.known, f.len = nil, nil, nil end -- another place: start over
+                if here then
+                    acct.gossipTo = acct.gossipTo or {}
+                    acct.gossipTo[f.gossip] = here
+                    f.to = here
+                else
+                    f.to = nil
+                end
+            end
+            local route = f.to and (f.from .. " > " .. f.to .. (f.gossip and " [talk]" or ""))
             -- does it look like a whole flight (not cut short by a disconnect)?
             local ok
-            if t <= 10 then ok = false
+            if not route or t <= 10 then ok = false -- no name for the route, or too short to be a whole flight
             elseif f.mine then
                 -- this character's own time: within 25%, or two flights in a row that agree replace it
                 ok = math.abs(t - f.len) < f.len * 0.25
@@ -6115,7 +6189,7 @@ function spend.FlightTick()
                     local prev = db.flightMiss[route]
                     if prev and math.abs(t - prev) < prev * 0.1 then ok = true else db.flightMiss[route] = t end
                 end
-            elseif f.len and (f.known or f.rev or f.old) then
+            elseif f.len and (f.known or f.rev or f.old or f.like) then
                 ok = t > f.len * 0.4 and t < f.len * 2.5 -- a built-in or estimated time can be quite wrong
             elseif f.len then
                 local learned = f.map and select(2, spend.FlightRate(f.map))
@@ -6163,7 +6237,7 @@ end
 function spend.FlightSave()
     local f = spend.flight.cur
     if f and not f.unknown and UnitOnTaxi and UnitOnTaxi("player") then
-        db.flightSave = { from = f.from, to = f.to, len = f.len, known = f.known, el = GetTime() - f.start, at = time() }
+        db.flightSave = { from = f.from, to = f.to, len = f.len, known = f.known, rev = f.rev, old = f.old, like = f.like, el = GetTime() - f.start, at = time() }
     else
         db.flightSave = nil
     end
@@ -6174,7 +6248,7 @@ function spend.FlightResume()
     local gap = time() - sv.at
     if gap > 6 * 3600 then return false end
     local el = sv.el + (gap < 60 and gap or 0)
-    spend.flight.cur = { from = sv.from, to = sv.to, len = sv.len, known = sv.known, start = GetTime() - el, resumed = true }
+    spend.flight.cur = { from = sv.from, to = sv.to, len = sv.len, known = sv.known, rev = sv.rev, old = sv.old, like = sv.like, start = GetTime() - el, resumed = true }
     if db.flightTimer and db.flightBar then
         local b = spend.FlightBar()
         b.text:SetText((sv.len and "" or "|cff999999(timing)|r ") .. sv.to)

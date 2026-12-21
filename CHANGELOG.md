@@ -17,6 +17,7 @@
 - Fix: auction sales collected with Open All were counted twice in the Auction house row.
 - Fix: gold you mail is seen again (it was counted as postage), COD payments are counted once, and "Gold from" in the Mail list now fills in, by sender. Mail gold SST can't place shows as "Other mail" (it used to say Auction sales).
 - Fix: two of your characters with the same first name keep their own records.
+- Flight timer: the druid-only flights out of Moonglade (Nighthaven to Rut'theran Village or Thunder Bluff) are now tracked. They start from a talk option, not the flight map, so the timer used to show nothing. Until you've flown one, it counts down from the flight-map route between the same places (about 3:54 to Rut'theran Village, 9:06 to Thunder Bluff, marked ~). The first flight is timed, then later ones are exact. Any other flight a talk option starts is learned the same way: where it goes is saved when you land.
 
 - Net gold: gold paid at the transmogrifier now has its own "Transmog" line under Spent (it used to land in "Other").
 
