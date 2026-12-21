@@ -1,5 +1,6 @@
 -- Simple Session Tracker: a small window for time, XP, gold looted and loot vendor value.
--- Read-only: it only listens to game events and draws text. No automation.
+-- Read-only: it only listens to game events and draws text. No automation (the one exception: the optional
+-- auction house undercut changes the price the default auction house fills in; it never posts anything).
 -- Minimap button: left-click show/hide, shift-click reset, right-click settings, drag to move.
 -- Commands: /sst  reset | pause | lock | hide | show | options | runs | sources | report | minimap | scale 1.2
 
@@ -39,7 +40,8 @@ local DEFAULTS = {
     afkPause = true,
     showETA = true,
     hideCopper = false, -- money shows gold and silver only (copper still shows when that is all there is)
-    ahUndercut = false, -- default auction house: a price filled in from a listing is put 1 copper under it
+    ahUndercut = true, -- default auction house: the price it auto-fills when you place an item is put 1 copper under it
+    ahUndercutSilver = false, -- undercut by 1 silver ending in 99 copper instead of 1 copper
     flightTimer = true,
     flightBar = false,
     countAltMail = false, -- gold mailed between your own characters is a transfer: not in Net gold unless turned on
@@ -662,45 +664,24 @@ end
 function spend.HookIn(tbl, name, fn)
     if type(tbl) == "table" and type(tbl[name]) == "function" then hooksecurefunc(tbl, name, fn) end
 end
--- Undercut by 1 copper (opt in). The default auction house fills the price box from a listing: the cheapest one
--- it picks for you when you place an item, or a row you click. Both end in SetSearchResultPrice(price) right after
--- the box is set, so the hook takes 1 copper off when the box still holds that listing's price. A price you type
--- yourself is never touched. Forever's auction house takes copper prices (no rounding to silver).
+-- Undercut (on by default, turn off in settings under Tracking). When you place an item to sell, the default
+-- auction house fills the price box with the cheapest listing. Only that first fill is changed: 1 copper lower
+-- (or 1 silver lower ending in 99 copper, if picked). Clicking a row later or typing a price is left alone, and
+-- nothing is added to the auction house window. SetItem arms the frame for 5 s; the next SetSearchResultPrice(price)
+-- that matches the box (Blizzard's auto-pick) uses it up. Forever's auction house takes copper prices.
 do
     local hooked
     local function Fix(self, price)
-        if not (db and db.ahUndercut) or self.sstUC then return end
-        if type(price) ~= "number" or price <= 1 or not self.PriceInput then return end
+        if not self.sstArmed or GetTime() > self.sstArmed then self.sstArmed = nil; return end
+        if type(price) ~= "number" or not self.PriceInput then return end
+        self.sstArmed = nil
+        if not (db and db.ahUndercut) or price <= 1 then return end
         if self.PriceInput:GetAmount() ~= price then return end
-        self.sstUC = true
-        local ok, err = pcall(self.PriceInput.SetAmount, self.PriceInput, price - 1)
-        self.sstUC = nil
-        if not ok then spend.Oops("undercut", err) end
-    end
-    -- the small switch on each sell panel, under the price box
-    local function Switch(f)
-        local cb = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
-        cb:SetSize(20, 20)
-        cb:SetPoint("TOPLEFT", f.PriceInput, "BOTTOMLEFT", 0, 0)
-        local t = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        t:SetPoint("LEFT", cb, "RIGHT", 2, 0); t:SetText("Undercut 1c")
-        cb:SetChecked(db and db.ahUndercut)
-        cb:SetScript("OnShow", function(self) self:SetChecked(db and db.ahUndercut) end)
-        cb:SetScript("OnClick", function(self) spend.SetUndercut(self:GetChecked() and true or false) end)
-        cb:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText("Undercut by 1 copper", 1, 0.82, 0)
-            GameTooltip:AddLine("When the price is filled in from a listing (the cheapest one, or a row you click), it's set 1 copper lower. From Simple Session Tracker.", 1, 1, 1, true)
-            GameTooltip:Show()
-        end)
-        cb:SetScript("OnLeave", function() GameTooltip:Hide() end)
-        return cb
-    end
-    spend.ucSwitches = {}
-    function spend.SetUndercut(v)
-        db.ahUndercut = v and true or false
-        for _, cb in ipairs(spend.ucSwitches) do cb:SetChecked(db.ahUndercut) end
-        if spend.ucBox then spend.ucBox:SetChecked(db.ahUndercut) end
+        local new = price - 1
+        -- 1 silver mode: a silver lower, ending in 99 copper (5g 12s 34c -> 5g 11s 99c); too cheap for that: 1 copper
+        if db.ahUndercutSilver and price >= 200 then new = math.floor((price - 100) / 100) * 100 + 99 end
+        self.PriceInput:SetAmount(new)
+        self.sstDone = new
     end
     function spend.UndercutHook()
         local ahf = AuctionHouseFrame
@@ -708,12 +689,28 @@ do
         hooked = true
         for _, key in ipairs({ "CommoditiesSellFrame", "ItemSellFrame" }) do
             local f = ahf[key]
-            if type(f) == "table" and type(f.SetSearchResultPrice) == "function" and f.PriceInput then
+            if type(f) == "table" and type(f.SetSearchResultPrice) == "function" and type(f.SetItem) == "function" and f.PriceInput then
+                -- a new item placed (not cleared): its first auto-filled price gets the undercut
+                hooksecurefunc(f, "SetItem", function(self, itemLocation)
+                    -- an arm left from an earlier item may already have fired inside this SetItem: then it's done
+                    local done = self.sstDone
+                    self.sstArmed, self.sstDone = nil, nil
+                    if itemLocation == nil then return end
+                    -- armed for the auto-pick only: it comes with the search results, or already happened inside
+                    -- SetItem (results cached), in which case the box no longer holds Blizzard's default price
+                    self.sstArmed = GetTime() + 5
+                    local ok, err = pcall(function()
+                        local cur = self.PriceInput:GetAmount()
+                        local def = self.GetDefaultPrice and self:GetDefaultPrice()
+                        if cur and cur == done then self.sstArmed = nil
+                        elseif def and cur and cur > 0 and cur ~= def then Fix(self, cur) end
+                    end)
+                    if not ok then self.sstArmed = nil; spend.Oops("undercut", err) end
+                end)
                 hooksecurefunc(f, "SetSearchResultPrice", function(self, price)
                     local ok, err = pcall(Fix, self, price)
-                    if not ok then spend.Oops("undercut", err) end
+                    if not ok then self.sstArmed = nil; spend.Oops("undercut", err) end
                 end)
-                spend.ucSwitches[#spend.ucSwitches + 1] = Switch(f)
             end
         end
     end
@@ -2984,7 +2981,7 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "hideCopper", "ahUndercut" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "hideCopper", "ahUndercut", "ahUndercutSilver" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -5079,8 +5076,10 @@ local function BuildOptions()
         "Keeps a running total for this character and one for your whole account that never resets (open them from the list under the window title). The first time, it's filled in from the days already saved. It saves more data as you play. This setting is shared by all your characters; turning it off keeps what's saved.")
     Box("Weekly summary", function() return db.weeklyRecap end, function(v) db.weeklyRecap = v end,
         "The first time you log in on a new week, post a short recap of last week in your chat window (only you see it). /sst week shows it any time.")
-    spend.ucBox = Box("Undercut by 1 copper", function() return db.ahUndercut end, function(v) spend.SetUndercut(v) end,
-        "Default auction house: when it fills in a price from a listing (the cheapest one it picks for you, or a row you click), the price is set 1 copper lower. The same switch sits next to the price on the auction house.")
+    Box("Undercut auction prices by 1c", function() return db.ahUndercut end, function(v) db.ahUndercut = v end,
+        "Default auction house: when you place an item to sell, the price it fills in (the cheapest listing) is set 1 copper lower. Only that first fill: clicking a listing or typing a price is left alone.")
+    Box("By 1 silver instead (ends in 99c)", function() return db.ahUndercutSilver end, function(v) db.ahUndercutSilver = v end,
+        "The filled-in price goes a silver lower and ends in 99 copper: 5g 12s 34c becomes 5g 11s 99c. Prices under 2 silver still drop by 1 copper.", 20)
     y = y - 6
     Section("PvP")
     RowBox("pvp", "Show PvP row", "Adds a PvP row. Pick what it shows below; hovering the row always shows everything.")

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- New "Undercut by 1 copper" switch (off by default) for the default auction house: when the price is filled in from a listing (the cheapest one it picks when you place an item, or a row you click), it's set 1 copper lower. A price you type yourself is never changed. The switch is under the price box on the auction house and under Tracking in settings.
+- Auction house undercut (on by default): when you place an item to sell on the default auction house, the price it fills in (the cheapest listing) is set 1 copper lower. Only that first fill changes; clicking a listing or typing a price is left alone, and nothing is added to the auction house window. Prefer round numbers? "By 1 silver instead" makes it a silver lower ending in 99 copper (5g 11s 99c). Both are under Tracking in settings.
 
 ## 1.5.15
 
