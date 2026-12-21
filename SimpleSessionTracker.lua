@@ -7683,8 +7683,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then
         SetMoneyContext("auction", event == "AUCTION_HOUSE_SHOW")
         if event == "AUCTION_HOUSE_SHOW" then
-            local ok, err = pcall(spend.UndercutHook)
-            if not ok then spend.Oops("undercut", err) end
+            -- the game may load its auction house window after this event reaches us: try now and once more next frame
+            local function Try() local ok, err = pcall(spend.UndercutHook); if not ok then spend.Oops("undercut", err) end end
+            Try()
+            if C_Timer and C_Timer.After then C_Timer.After(0, Try) end
         end
     elseif event == "TRADE_SHOW" or event == "TRADE_CLOSED" then
         if event == "TRADE_SHOW" then spend.tradeWith = UnitName("NPC") end -- who you trade with
