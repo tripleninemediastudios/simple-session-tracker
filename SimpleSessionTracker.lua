@@ -39,6 +39,7 @@ local DEFAULTS = {
     afkPause = true,
     showETA = true,
     hideCopper = false, -- money shows gold and silver only (copper still shows when that is all there is)
+    ahUndercut = false, -- default auction house: a price filled in from a listing is put 1 copper under it
     flightTimer = true,
     flightBar = false,
     countAltMail = false, -- gold mailed between your own characters is a transfer: not in Net gold unless turned on
@@ -661,6 +662,63 @@ end
 function spend.HookIn(tbl, name, fn)
     if type(tbl) == "table" and type(tbl[name]) == "function" then hooksecurefunc(tbl, name, fn) end
 end
+-- Undercut by 1 copper (opt in). The default auction house fills the price box from a listing: the cheapest one
+-- it picks for you when you place an item, or a row you click. Both end in SetSearchResultPrice(price) right after
+-- the box is set, so the hook takes 1 copper off when the box still holds that listing's price. A price you type
+-- yourself is never touched. Forever's auction house takes copper prices (no rounding to silver).
+do
+    local hooked
+    local function Fix(self, price)
+        if not (db and db.ahUndercut) or self.sstUC then return end
+        if type(price) ~= "number" or price <= 1 or not self.PriceInput then return end
+        if self.PriceInput:GetAmount() ~= price then return end
+        self.sstUC = true
+        local ok, err = pcall(self.PriceInput.SetAmount, self.PriceInput, price - 1)
+        self.sstUC = nil
+        if not ok then spend.Oops("undercut", err) end
+    end
+    -- the small switch on each sell panel, under the price box
+    local function Switch(f)
+        local cb = CreateFrame("CheckButton", nil, f, "UICheckButtonTemplate")
+        cb:SetSize(20, 20)
+        cb:SetPoint("TOPLEFT", f.PriceInput, "BOTTOMLEFT", 0, 0)
+        local t = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        t:SetPoint("LEFT", cb, "RIGHT", 2, 0); t:SetText("Undercut 1c")
+        cb:SetChecked(db and db.ahUndercut)
+        cb:SetScript("OnShow", function(self) self:SetChecked(db and db.ahUndercut) end)
+        cb:SetScript("OnClick", function(self) spend.SetUndercut(self:GetChecked() and true or false) end)
+        cb:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:SetText("Undercut by 1 copper", 1, 0.82, 0)
+            GameTooltip:AddLine("When the price is filled in from a listing (the cheapest one, or a row you click), it's set 1 copper lower. From Simple Session Tracker.", 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        cb:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        return cb
+    end
+    spend.ucSwitches = {}
+    function spend.SetUndercut(v)
+        db.ahUndercut = v and true or false
+        for _, cb in ipairs(spend.ucSwitches) do cb:SetChecked(db.ahUndercut) end
+        if spend.ucBox then spend.ucBox:SetChecked(db.ahUndercut) end
+    end
+    function spend.UndercutHook()
+        local ahf = AuctionHouseFrame
+        if hooked or type(ahf) ~= "table" then return end
+        hooked = true
+        for _, key in ipairs({ "CommoditiesSellFrame", "ItemSellFrame" }) do
+            local f = ahf[key]
+            if type(f) == "table" and type(f.SetSearchResultPrice) == "function" and f.PriceInput then
+                hooksecurefunc(f, "SetSearchResultPrice", function(self, price)
+                    local ok, err = pcall(Fix, self, price)
+                    if not ok then spend.Oops("undercut", err) end
+                end)
+                spend.ucSwitches[#spend.ucSwitches + 1] = Switch(f)
+            end
+        end
+    end
+end
+
 -- auction house row: sales (from the mailbox), buys, deposits, expired / cancelled auctions, per item
 spend.ah = { seen = {} }
 do
@@ -2926,7 +2984,7 @@ local function RestoreDefaults()
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "hideCopper" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "hideCopper", "ahUndercut" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -5021,6 +5079,8 @@ local function BuildOptions()
         "Keeps a running total for this character and one for your whole account that never resets (open them from the list under the window title). The first time, it's filled in from the days already saved. It saves more data as you play. This setting is shared by all your characters; turning it off keeps what's saved.")
     Box("Weekly summary", function() return db.weeklyRecap end, function(v) db.weeklyRecap = v end,
         "The first time you log in on a new week, post a short recap of last week in your chat window (only you see it). /sst week shows it any time.")
+    spend.ucBox = Box("Undercut by 1 copper", function() return db.ahUndercut end, function(v) spend.SetUndercut(v) end,
+        "Default auction house: when it fills in a price from a listing (the cheapest one it picks for you, or a row you click), the price is set 1 copper lower. The same switch sits next to the price on the auction house.")
     y = y - 6
     Section("PvP")
     RowBox("pvp", "Show PvP row", "Adds a PvP row. Pick what it shows below; hovering the row always shows everything.")
@@ -6607,6 +6667,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
         SetMoneyContext("mail", event == "MAIL_SHOW")
     elseif event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then
         SetMoneyContext("auction", event == "AUCTION_HOUSE_SHOW")
+        if event == "AUCTION_HOUSE_SHOW" then
+            local ok, err = pcall(spend.UndercutHook)
+            if not ok then spend.Oops("undercut", err) end
+        end
     elseif event == "UPDATE_INVENTORY_DURABILITY" then
         if ctxOpen and moneyCtx == "merchant" and GetRepairAllCost and lastRepairCost == nil then lastRepairCost = GetRepairAllCost() or 0 end
     elseif event == "CHAT_MSG_COMBAT_FACTION_CHANGE" then

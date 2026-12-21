@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- New "Undercut by 1 copper" switch (off by default) for the default auction house: when the price is filled in from a listing (the cheapest one it picks when you place an item, or a row you click), it's set 1 copper lower. A price you type yourself is never changed. The switch is under the price box on the auction house and under Tracking in settings.
+
 ## 1.5.15
 
 - Flight times: 6 routes updated from real timed flights.
