@@ -527,11 +527,23 @@ function spend.PickSeen(spellID)
         local name = SpellName(921) -- by name too, in case this client has another spell ID for it
         if not (spend.Seen(name) and name ~= "" and SpellName(spellID) == name) then return end
     end
-    spend.pickAt, spend.pickMob = GetTime(), nil
+    spend.pickAt, spend.pickMob, spend.pickGUID = GetTime(), nil, nil
     local mob = UnitName("target")
     if spend.Seen(mob) then spend.pickMob = mob end
+    local guid = UnitGUID and UnitGUID("target")
+    if spend.Seen(guid) and type(guid) == "string" then spend.pickGUID = guid end
 end
 function spend.Picking() return spend.pickAt and GetTime() - spend.pickAt < 1.5 end
+-- a loot window right after a pick that isn't the pocket: a body (the pick was resisted, then you looted a
+-- corpse). A pocket comes from the living mob you picked, so a dead target, or loot from another mob, is no pocket.
+function spend.NotPocket()
+    local dead = UnitExists("target") and UnitIsDead("target")
+    if spend.Seen(dead) and dead then return true end
+    local n = GetNumLootItems and GetNumLootItems()
+    if not (GetLootSourceInfo and spend.pickGUID and spend.Seen(n) and n > 0) then return false end
+    local g = GetLootSourceInfo(1)
+    return spend.Seen(g) and type(g) == "string" and g:match("^Creature") ~= nil and g ~= spend.pickGUID
+end
 
 -- does the pocket hold coin? Only a loot window with nothing but items says no (a group share landing next isn't
 -- the pocket's gold then); slots already emptied by auto loot count as maybe.
@@ -547,6 +559,7 @@ end
 
 local function FindLootSource()
     local src
+    if spend.Picking() and spend.NotPocket() then spend.pickAt = nil end
     if spend.Picking() then
         local n = GetNumLootItems and GetNumLootItems()
         if GetLootSourceInfo and spend.Seen(n) and n > 0 then
