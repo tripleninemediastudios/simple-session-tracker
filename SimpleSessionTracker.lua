@@ -5473,6 +5473,7 @@ local function Checkbox(parent, label, y, get, set, tip, x)
     cb:SetPoint("TOPLEFT", x or 14, y)
     local t = cb:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     t:SetPoint("LEFT", cb, "RIGHT", 4, 0); t:SetText(label)
+    cb.label = t
     cb:SetScript("OnShow", function(self) self:SetChecked(get()) end)
     cb:SetScript("OnClick", function(self) set(self:GetChecked() and true or false) end)
     if tip then
@@ -5540,6 +5541,8 @@ local function BuildOptions()
     head:SetColorTexture(0.12, 0.12, 0.14, 1)
     local title = o:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("TOPLEFT", 10, -7); title:SetText(ADDON_TITLE .. " settings")
+    local hint = o:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    hint:SetPoint("LEFT", title, "RIGHT", 12, 0); hint:SetText("Hover any setting to see what it does")
     -- a flat X like the other windows' buttons (not added to Blizzard's Esc list: that taints the game's Esc handling)
     local headBar = CreateFrame("Frame", nil, o)
     headBar:SetPoint("TOPLEFT"); headBar:SetPoint("TOPRIGHT"); headBar:SetHeight(26)
@@ -5547,6 +5550,7 @@ local function BuildOptions()
         function() o:Hide() end, -4)
 
     local y, x = -36, 14
+    local COL2, COL3 = 282, 550 -- three columns: rows (x = 14) | timer bars & window | tracking
     -- a section header: gold title with a thin line under it
     local function Section(text)
         y = y - 2
@@ -5560,6 +5564,9 @@ local function BuildOptions()
     end
     local function Box(label, get, set, tip, indent)
         local cb = Checkbox(o, label, y, get, set, tip, x + (indent or 0))
+        -- a label too long for its column is cut short with "..." (the full name shows on hover), never over the next column
+        local room = (x >= COL3 and COL3 or x >= COL2 and COL2 or 14) + 262 - (x + (indent or 0) + 28)
+        if cb.label and cb.label:GetStringWidth() > room then cb.label:SetWidth(room); cb.label:SetWordWrap(false) end
         y = y - 24
         return cb
     end
@@ -5605,7 +5612,6 @@ local function BuildOptions()
         bosses = "Dungeon runs only: bosses killed and still to go, with the run time at each kill. Once the last boss is down the run is cleared, and it ends and is saved right away.",
     }
     local MAIN = { time = true, xp = true, value = true, net = true }
-    local COL2, COL3 = 282, 550 -- three columns: rows (x = 14) | timer bars & window | tracking
 
     -- column 1: which rows the window shows
     Section("Main rows")
@@ -5723,6 +5729,9 @@ local function BuildOptions()
         db.alpha = v; bg:SetColorTexture(0.05, 0.05, 0.06, v)
         if srcFrame then srcFrame.bg:SetColorTexture(0.05, 0.05, 0.06, v) end
     end, "%.2f", x); y = y - 46
+    Section("Auction house")
+    Box("Auto undercut auction house prices (1c)", function() return db.ahUndercut end, function(v) db.ahUndercut = v end,
+        "Default auction house: when you place an item to sell, or click a listing, the price it fills in is set 1 copper lower. Your own listings keep their price, and a price you type is never changed.")
     local leftY = math.min(col1Y, y)
 
     -- column 3: what gets tracked
@@ -5748,8 +5757,6 @@ local function BuildOptions()
         "Keeps a running total for this character and one for your whole account that never resets (open them from the list under the window title). The first time, it's filled in from the days already saved. It saves more data as you play. This setting is shared by all your characters; turning it off keeps what's saved.")
     Box("Weekly summary", function() return db.weeklyRecap end, function(v) db.weeklyRecap = v end,
         "The first time you log in on a new week, post a short recap of last week in your chat window (only you see it). /sst week shows it any time.")
-    Box("Auto undercut auction house prices (1c)", function() return db.ahUndercut end, function(v) db.ahUndercut = v end,
-        "Default auction house: when you place an item to sell, or click a listing, the price it fills in is set 1 copper lower. Your own listings keep their price, and a price you type is never changed.")
     y = y - 6
     Section("PvP")
     RowBox("pvp", "Show PvP row", "Adds a PvP row. Pick what it shows below; hovering the row always shows everything.")
