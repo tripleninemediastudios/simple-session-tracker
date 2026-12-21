@@ -929,10 +929,10 @@ function spend.QuestDet(questID, money)
     if not (spend.Seen(title) and type(title) == "string" and title ~= "") then title = "Quest " .. tostring(questID or "?") end
     spend.Det("Quest rewards", title, money, 1)
 end
--- Undercut (on by default, turn off in settings under Tracking). On the default auction house, picking a listing
--- fills the price box with that listing's price: Blizzard's own pick of the cheapest when you place an item, or a
--- row you click. Either way the price goes 1 copper lower. Your
--- own listings keep their price, a typed price is never changed, and nothing is added to the auction house window.
+-- Undercut (on by default, turn off in settings under Auction house). On the default auction house, picking a
+-- listing fills the price box with that listing's price: Blizzard's own pick of the cheapest when you place an item,
+-- or a row you click. Either way the price goes 1 copper lower. Your own listings keep their price, a typed price
+-- is never changed, and nothing is added to the auction house window.
 -- Both picks run through the list's SetSelectedEntry, which keeps the row: hooked per list, it checks that the
 -- row was taken (it's the selected one) and the box still holds its price. Forever's auction house takes copper.
 do
@@ -5546,7 +5546,7 @@ local function BuildOptions()
     -- a flat X like the other windows' buttons (not added to Blizzard's Esc list: that taints the game's Esc handling)
     local headBar = CreateFrame("Frame", nil, o)
     headBar:SetPoint("TOPLEFT"); headBar:SetPoint("TOPRIGHT"); headBar:SetHeight(26)
-    TitleButton(headBar, "X", { "Close settings", "Open them again with the gear button, a right-click on the minimap button, or /sst options." },
+    TitleButton(headBar, "X", { "Close settings", "Open them again with the gear button, a right-click on the minimap button, or /sst." },
         function() o:Hide() end, -4)
 
     local y, x = -36, 14
@@ -5572,6 +5572,8 @@ local function BuildOptions()
             cb.label:SetWidth(room); cb.label:SetWordWrap(true); cb.label:SetJustifyH("LEFT")
             extra = math.max(0, math.ceil(cb.label:GetStringHeight()) - 14)
         end
+        -- the label is part of the button: clicking or hovering the text works like the box
+        if cb.label then pcall(cb.SetHitRectInsets, cb, 0, -(math.min(cb.label:GetStringWidth(), room) + 4), 0, -extra) end
         y = y - 24 - extra
         return cb
     end
@@ -7510,7 +7512,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         else
             spend.WeeklyRecap(false)
         end
-        print(TAG .. "loaded. " .. (db.hidden and "Window hidden: click the minimap button or type /sst show." or "/sst for commands."))
+        print(TAG .. "loaded. " .. (db.hidden and "Window hidden: click the minimap button or type /sst show." or "/sst for settings, /sst help for commands."))
         return
     end
     if not db or not db.session then return end
