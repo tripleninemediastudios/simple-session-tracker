@@ -3452,6 +3452,7 @@ StaticPopupDialogs["SIMPLESESSIONTRACKER_CLEARRUNS"] = {
 local function RestoreDefaults()
     db.rows = {}
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
+    db.xpAtMax = nil -- the XP row hides at max level again
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
     for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahUndercut" }) do
