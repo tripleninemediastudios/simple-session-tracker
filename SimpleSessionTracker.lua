@@ -3745,6 +3745,7 @@ StaticPopupDialogs["SIMPLESESSIONTRACKER_CLEARRUNS"] = {
 local function RestoreDefaults()
     db.rows = {}
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
+    db.xpAtMax = nil -- the XP row hides at max level again
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
     for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahUndercut", "prTips", "prMargin", "remindGather", "remindRest", "remindFed", "remindMin" }) do
@@ -4885,6 +4886,8 @@ function spend.Cleanup()
     Trim(db.days)
     local acct = SimpleSessionTrackerAccountDB
     for _, ch in pairs(acct and acct.chars or {}) do if type(ch) == "table" then Trim(ch.days) end end
+    -- pretend runs a pre-release test build added (/sst demo) never stay in your runs
+    for i = #(db.history or {}), 1, -1 do if type(db.history[i]) == "table" and db.history[i].demo then table.remove(db.history, i) end end
     -- the window was showing a past session, run or day that's gone now: back to this session
     if type(db.view) == "string" and db.view:match("^[hpd]:") and not ViewSeg(db.view) then db.view = "session" end
     db.mealDebug, db.mealLog = nil, nil -- old meal timer diagnostics, no longer used
