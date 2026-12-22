@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fix: killing a dungeon's final boss before the others (like Bazil Thredd before the rest of the Stockade) no longer ends the run. It keeps going, so the bosses after it still count, and it ends and is saved once every boss is down, or when you leave the dungeon. Killing them in order still ends the run at the final boss, as before.
+
 ## 1.6.0
 
 - `/sst` on its own now opens settings; `/sst help` lists the commands (as `/sst` did before).
