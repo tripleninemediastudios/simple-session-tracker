@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: a mail error from the inbox (bags full) while a gold send was waiting no longer drops the send, so gold mailed to an alt isn't booked as postage.
 - New "Report a bug" button in settings (or `/sst bug`): a small window with the link to report a bug or ask for a feature, and a line with your version, game build and last saved errors, each ready to copy.
 
 ## 1.6.0

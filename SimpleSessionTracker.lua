@@ -1166,25 +1166,30 @@ function spend.Install()
         end
         spend.Tag("Mail postage")
         spend.tags[#spend.tags].send = spend.sendN
-        spend.sendOpen = spend.sendN
+        spend.sendOpen, spend.sendAt = spend.sendN, GetTime()
     end)
     -- a send that failed (wrong name, full mailbox): its tags go, so the next send's gold isn't booked to it
     do
         local f = CreateFrame("Frame")
         pcall(f.RegisterEvent, f, "MAIL_FAILED")
         pcall(f.RegisterEvent, f, "MAIL_SEND_SUCCESS")
-        local function Drop() -- MAIL_FAILED also fires for inbox errors: only a send still waiting for its answer
+        -- MAIL_FAILED also fires for inbox errors (bags full, item unique): those come with the item's ID, or
+        -- right after you took something from the inbox while the send was already waiting. They leave the send alone.
+        local function Drop(itemID)
             local open = spend.sendOpen
             if not open then return end
+            if spend.Seen(itemID) and itemID then return end
+            local took = spend.inboxTakeAt
+            if took and took >= (spend.sendAt or 0) and GetTime() - took < 2 then return end
             spend.sendOpen = nil
             local keep = {}
             for _, t in ipairs(spend.tags) do if t.send ~= open then keep[#keep + 1] = t end end
             spend.tags = keep
         end
         -- a frame later: a failure the client spots itself can fire before the send's own tags are added
-        f:SetScript("OnEvent", function(_, event)
+        f:SetScript("OnEvent", function(_, event, itemID)
             if event == "MAIL_SEND_SUCCESS" then spend.sendOpen = nil return end
-            if C_Timer and C_Timer.After then C_Timer.After(0, Drop) else Drop() end
+            if C_Timer and C_Timer.After then C_Timer.After(0, function() Drop(itemID) end) else Drop(itemID) end
         end)
     end
     local function COD(i)
@@ -1204,10 +1209,10 @@ function spend.Install()
             spend.Tag("COD payments", cod, function(take) pcall(spend.MailCOD, ok and what or "COD item", take) end)
         end
     end
-    spend.Hook("TakeInboxItem", function(i, a) spend.Try("mail", COD, i); ah.Mail(i); pcall(spend.MailIn, i, a, false) end)
-    spend.Hook("AutoLootMailItem", function(i) spend.Try("mail", COD, i); ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
+    spend.Hook("TakeInboxItem", function(i, a) spend.inboxTakeAt = GetTime(); spend.Try("mail", COD, i); ah.Mail(i); pcall(spend.MailIn, i, a, false) end)
+    spend.Hook("AutoLootMailItem", function(i) spend.inboxTakeAt = GetTime(); spend.Try("mail", COD, i); ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
     -- gold only: items still attached are counted when they are taken
-    spend.Hook("TakeInboxMoney", function(i) ah.Mail(i); pcall(spend.MailIn, i, nil, true, true) end)
+    spend.Hook("TakeInboxMoney", function(i) spend.inboxTakeAt = GetTime(); ah.Mail(i); pcall(spend.MailIn, i, nil, true, true) end)
     -- a returned mail's gold leaves the inbox but never reaches you: the inbox check skips it
     spend.Hook("ReturnInboxItem", function(i) pcall(spend.MailReturned, i) end)
     -- flights, bank and stable slots
