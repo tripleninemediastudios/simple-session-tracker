@@ -390,7 +390,12 @@ if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and
 elseif GameTooltip and GameTooltip.HookScript then
     GameTooltip:HookScript("OnTooltipSetItem", function(tt) ItemPost(tt) end)
 end
-spend.Try("profit", pr.DropStale)
+-- saved data loads after this file runs: drop stale costs once you're logged in
+do
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("PLAYER_LOGIN")
+    f:SetScript("OnEvent", function(self) self:UnregisterAllEvents(); spend.Try("profit", pr.DropStale) end)
+end
 if GameTooltip then
     if GameTooltip.SetRecipeResultItem then
         hooksecurefunc(GameTooltip, "SetRecipeResultItem", function(tt, recipeID) spend.Try("profit", pr.RecipeTip, tt, "recipe", recipeID); tt:Show() end)

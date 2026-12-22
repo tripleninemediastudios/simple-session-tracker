@@ -2700,6 +2700,10 @@ do
     -- Best clear per dungeon: when a cleared run (every boss down) beats your fastest one, "new best!"
     function spend.BestClear(run)
         if not (run and run.cleared and type(run.id) == "number" and (run.elapsed or 0) >= 30) then return end
+        -- every boss down (the final boss first with some skipped isn't a clear to compare); such a run
+        -- ends at its last kill, so its time is the clear time
+        local killed, total = spend.BossCount(run)
+        if not (killed and killed >= total) then return end
         db.bestClears = db.bestClears or {}
         local b = db.bestClears[run.id]
         if not b or run.elapsed < b.t then
