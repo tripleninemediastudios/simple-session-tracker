@@ -1945,10 +1945,11 @@ function spend.WeekLine(back, label)
     end
     local range = date("%b %d", monday) .. " - " .. date("%b %d", monday + 6 * 86400)
     if w.t < 60 then return TAG .. label .. " (" .. range .. "): nothing played." end
-    local line = TAG .. label .. " (" .. range .. "): " .. Dur(w.t) .. " played, " .. Short(w.xp) .. " XP, "
+    -- no "0 XP" in a week with none (at max level)
+    local line = TAG .. label .. " (" .. range .. "): " .. Dur(w.t) .. " played, " .. (w.xp > 0 and (Short(w.xp) .. " XP, ") or "")
         .. Money(w.gold, true) .. " looted, net " .. SignedMoney(w.net, true) .. ", " .. w.kills .. " kills, " .. w.quests .. " quests."
     if best then
-        line = line .. " Best day: " .. DayLabel(best.key, "%A") .. " (" .. Dur(best.d.elapsed) .. ", " .. Short(best.d.xp) .. " XP, "
+        line = line .. " Best day: " .. DayLabel(best.key, "%A") .. " (" .. Dur(best.d.elapsed) .. ", " .. ((best.d.xp or 0) > 0 and (Short(best.d.xp) .. " XP, ") or "")
             .. Money(best.d.coin + best.d.loot, true) .. ")."
     end
     return line
@@ -8291,8 +8292,9 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         if db.minimap.show then minimapBtn:Show() else minimapBtn:Hide() end
     elseif cmd == "scale" and tonumber(arg) then
         db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
+        print(TAG .. "window scale " .. db.scale .. (db.scale ~= tonumber(arg) and " (0.5 to 2)" or "") .. ".")
     else
-        print(TAG .. "/sst (settings) | help | reset | defaults | week | pause | endrun | lock | hide | show | runs | sources | days | goal | bug | farm | alts | report [say|party|raid|guild] | minimap | scale <0.5-2>")
+        print(TAG .. "/sst (settings) | help | reset | defaults | week | pause | endrun | lock | hide | show | runs | sources | days | goal | bug | farm | alts | report [say/party/raid/guild] | minimap | scale <0.5-2>")
     end
     Render()
 end
