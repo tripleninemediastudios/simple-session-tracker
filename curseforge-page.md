@@ -19,13 +19,13 @@ Four rows are on by default. Turn the others on in settings.
 | Row | Shows |
 |---|---|
 | **Time** | How long the session has run. Click it to see the split: in combat, dead, flight paths, professions (click it for the time in each profession, crafting and gathering, like fishing and disenchanting), mounted, sleeping bag, campfire, eating and drinking, AFK, in town, out and about. Hover it for the time to level 60 at your recent, session, lifetime and goal pace |
-| **XP** | XP gained, XP per hour, time to next level (and to 60 when you hover) and a "rested" tag. Click it for XP by mob (with kill counts) and quest XP |
+| **XP** | XP gained, XP per hour, time to next level (and to 60 when you hover) and a "rested" tag. Hidden by itself at max level (tick it in settings to keep it). Click it for XP by mob (with kill counts) and quest XP |
 | **Loot (vendor)** | Gold looted (from mobs, chests, group shares and quest rewards) plus the vendor value of looted items. Click it for gold by source and items with counts |
 | **Net gold** | Your real gold change: everything gained minus everything spent. Click it for Gained and Spent by type. Auction sales and Mail from players are separate lines; gold mailed between your own characters is a transfer and isn't counted unless you turn that on (gold to and from other players counts). Click Mail from players for gold by sender (your characters marked alt), items received, COD paid, gold sent and postage |
 | Loot (auction) *(extra)* | Gold looted plus what your loot is worth at the auction house, from TSM or Auctionator (pick which in settings, TSM by default). Turn it on next to Loot (vendor) to see both |
 | Quests *(extra)* | Quests turned in, with their XP and gold |
 | Expenses *(extra)* | Repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank and stable slots |
-| Zones *(extra)* | Time in each zone with XP and gold per hour there, to find the best place to level or farm |
+| Zones *(extra)* | Time in each zone with XP and gold per hour there, to find the best place to level or farm (time inside an inn or town hall counts toward its zone) |
 | Auction house *(extra)* | Net auction house gold. Click it for items sold and bought (gold and count), deposits and fees, and failed auctions (expired or canceled) per item |
 | Professions *(extra)* | One line per profession, gathering and crafting together: what you gathered and what it's worth, and for crafting the time spent, what the mats cost vs. what you made is worth, and the profit. Uses auction prices from TSM or Auctionator if you have one, otherwise vendor prices |
 | Skill-ups *(extra)* | Skill points gained per profession and weapon skill |
@@ -38,8 +38,8 @@ Hover a line in an opened row for more: items show the game's own item tooltip, 
 Hover any row for details, like XP per kill, kills to level, best drops and loot by quality.
 
 ### Dungeon runs, history and graphs
-- **Dungeon runs:** each dungeon or raid run is tracked on its own, and the session keeps counting too. The run timer starts with your first kill, not when you zone in. Inside, the window shows the run. Leave and walk back in (corpse run, hearth to town, a quick repair) and the run pauses, then carries on where it was. It ends and is saved when you reset the dungeon, when you enter a different dungeon, after 90 minutes outside, or with `/sst endrun` (handy after a reset by the party leader).
-- **Bosses:** a Bosses row in dungeon and raid runs shows bosses killed out of the total ("4/20"). Click it for each boss: killed, with the run time at the kill, or still to go. Rare, summoned and event bosses show when killed but don't count, and in dungeons with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme) only the wings you've fought in count. Kill the last boss and the run is cleared: it ends and is saved right away (leftover trash starts no new run; a reset does).
+- **Dungeon runs:** each dungeon or raid run is tracked on its own, and the session keeps counting too. The run timer starts with your first kill, not when you zone in. Inside, the window shows the run. Leave and walk back in (corpse run, hearth to town, a quick repair) and the run pauses, then carries on where it was. It ends and is saved when every boss is down (see Bosses), when you reset the dungeon, when you enter a different dungeon, after 90 minutes outside, or with `/sst endrun` (handy after a reset by the party leader).
+- **Bosses:** a Bosses row in dungeon and raid runs shows bosses killed out of the total ("4/20"). Click it for each boss: a green check for one that's down, with the run time at the kill, or a grey dot for one still to go; the final boss is tagged. Rare, summoned and event bosses show when killed but don't count, and in dungeons with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme) only the wings you've fought in count. With every boss down the run is cleared: it ends and is saved right away (leftover trash starts no new run; a reset does). Killed the final boss before the others? The run keeps going, and ends 2 minutes after you walk out.
 - **Battlegrounds:** each battleground or arena is saved like a run, with win or loss.
 - **History:** pressing reset keeps the old session. Click the window title to switch between the current session, past sessions, dungeon runs and single days. Everything is kept.
 - **Graph:** a resizable window with numbers and gridlines. Days, weeks or months over the last 7, 14, 30 or 90, or all time, for this character, another one or all of them (split into one line per character if you like). Pick from 16 stats, including XP, gold, net gold, income, expenses, auction house, time, kills, quests, deaths, levels and honor. Show it as a line or as bars, per hour or as a running total, with average and goal lines. Compare with the previous period or a second stat. Switch to **This session** to see the current session minute by minute. Hover anywhere for that point; click a day to open it in the main window.
@@ -87,6 +87,7 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM or 
 | `/sst days` | Show or hide the graph |
 | `/sst week` | Show last week's and this week's summary |
 | `/sst goal gold 10` / `/sst goal xp 60000` / `/sst goal xp auto` / `/sst goal xp 120%` / `/sst goal off` | Set per-hour goals (auto or 120% = an XP goal that rises as you level, at that pace) |
+| `/sst bug` | Report a bug: the link, plus your version and last errors to copy |
 | `/sst report` (`say`, `party`, `raid`, `guild`) | Post a one-line summary to chat |
 | `/sst minimap` | Show or hide the minimap button |
 | `/sst scale 1.2` | Resize (0.5 to 2) |
@@ -102,7 +103,7 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM or 
 
 ### Feedback
 
-Found a bug, want a feature, or have an idea? Leave a comment here or open an issue on the Issues link. Every report is read.
+Found a bug, want a feature, or have an idea? Leave a comment here or open an issue on the Issues link. In game, **Report a bug** in settings (or `/sst bug`) gives you the link plus your version and last errors to paste in. Every report is read.
 
 ---
 

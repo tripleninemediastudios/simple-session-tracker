@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.7.0
+
+- Fix: a mail error from the inbox (bags full) while a gold send was waiting no longer drops the send, so gold mailed to an alt isn't booked as postage.
+- New "Report a bug" button in settings (or `/sst bug`): a small window with the link to report a bug or ask for a feature, and a line with your version, game build and last saved errors, each ready to copy.
+- Fix: killing a dungeon's final boss before the others (like Bazil Thredd before the rest of the Stockade) no longer ends the run. It keeps going, so the bosses after it still count, and it ends and is saved once every boss is down, or 2 minutes after you walk out (step out and back in sooner and it carries on). Dying after the final boss and coming back to life outside ends it the same way. With every boss down it still ends right at the last kill, as before.
+- Bosses drop-down: a green check marks each boss that's down (with the run time at the kill) and a grey dot each one still to go; the final boss is tagged "final". The row says "cleared" only when every boss is down, and "final boss" when the final one is down with others skipped.
+- The XP row now hides by itself at max level, since there's no XP left to gain. To keep it anyway, tick "XP" in settings on that character.
+- Fix: the `/sst help` line showed "partyaid" for the report channels (the game read "|r" as a color code); it now reads say/party/raid/guild.
+- `/sst week` leaves out XP for a week with none (at max level), and `/sst scale` says the scale it set.
+- Fix: time and gold inside a building in town (an inn, a town hall) count toward its zone. The game names the building there, so "Darkshire Town Hall" or "Lakeshire Inn" showed up as zones of their own in the Zones row and in repairs by zone.
+
 ## 1.6.0
 
 - `/sst` on its own now opens settings; `/sst help` lists the commands (as `/sst` did before).

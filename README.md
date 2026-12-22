@@ -27,6 +27,9 @@ Download from CurseForge, or copy `SimpleSessionTracker.toc`, `SimpleSessionTrac
 - Merge to `main` when it's ready.
 - The Lua file is close to Lua's limit of 200 local variables in one scope. Put new helpers inside a table or a `do ... end` block, not as new top-level locals.
 
+## Branches
+Feature branches go into `dev` by pull request. When a batch is ready for play testing, `dev` is merged into `rcqa` (release candidate) and that's what gets played. Once it checks out in game, `rcqa` goes into `main` and is tagged (below). Hotfixes branch from `main` and are merged back into `rcqa` and `dev`.
+
 ## Releasing
 First, with WoW closed or after a `/reload`, merge your own timed flights into `FlightTimes.lua` (every release):
 

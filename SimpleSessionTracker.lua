@@ -11,6 +11,7 @@ local PAGE = 15               -- runs / sessions listed at a time (all are kept)
 local SUB_ROWS = 30           -- most lines under a clicked row (the "Lines under an opened row" setting; scroll for more)
 local SUB_MAX = 100           -- most lines kept in that list
 local SUB_H = 14
+local FINAL_OUT = 120         -- seconds outside after the final boss (bosses skipped) before the run ends: a quick step out keeps it
 local RUN_GRACE = 5400        -- seconds a dungeon run stays paused outside before it ends (your own reset ends it at once; a party leader's reset: /sst endrun)
 local MAX_BARS = 8            -- bars in the sources window
 local OTHER_XP = "Exploring & other"
@@ -821,7 +822,26 @@ function spend.MyKey()
     end
     return key
 end
+-- the zone you're in. Inside a building (an inn, a town hall) the game names the building, so outside a
+-- dungeon the map is walked up to its zone ("Darkshire Town Hall" counts as Duskwood). In a dungeon: its name.
 function spend.ZoneName()
+    local inside = IsInInstance and IsInInstance()
+    if not inside and C_Map and C_Map.GetBestMapForUnit and C_Map.GetMapInfo then
+        local ok, name = pcall(function()
+            local id, below = C_Map.GetBestMapForUnit("player"), nil
+            for _ = 1, 6 do -- a building's map, then its parent: never more than a few steps
+                if not spend.Seen(id) or not id then return below end
+                local info = C_Map.GetMapInfo(id)
+                if type(info) ~= "table" then return below end
+                local kind = info.mapType or 3
+                if kind <= 2 then return below or info.name end -- reached a continent: the map below it names the place
+                if (kind ~= 4 and kind ~= 5) or not info.parentMapID then return info.name end -- a zone (or an orphan map)
+                below, id = info.name, info.parentMapID -- a building, cave or open-world dungeon map: its zone is the parent
+            end
+            return below
+        end)
+        if ok and spend.Seen(name) and type(name) == "string" and name ~= "" then return name end
+    end
     local z = GetRealZoneText and GetRealZoneText()
     return (spend.Seen(z) and z ~= "" and z) or "Unknown"
 end
@@ -1166,25 +1186,30 @@ function spend.Install()
         end
         spend.Tag("Mail postage")
         spend.tags[#spend.tags].send = spend.sendN
-        spend.sendOpen = spend.sendN
+        spend.sendOpen, spend.sendAt = spend.sendN, GetTime()
     end)
     -- a send that failed (wrong name, full mailbox): its tags go, so the next send's gold isn't booked to it
     do
         local f = CreateFrame("Frame")
         pcall(f.RegisterEvent, f, "MAIL_FAILED")
         pcall(f.RegisterEvent, f, "MAIL_SEND_SUCCESS")
-        local function Drop() -- MAIL_FAILED also fires for inbox errors: only a send still waiting for its answer
+        -- MAIL_FAILED also fires for inbox errors (bags full, item unique): those come with the item's ID, or
+        -- right after you took something from the inbox while the send was already waiting. They leave the send alone.
+        local function Drop(itemID)
             local open = spend.sendOpen
             if not open then return end
+            if spend.Seen(itemID) and itemID then return end
+            local took = spend.inboxTakeAt
+            if took and took >= (spend.sendAt or 0) and GetTime() - took < 2 then return end
             spend.sendOpen = nil
             local keep = {}
             for _, t in ipairs(spend.tags) do if t.send ~= open then keep[#keep + 1] = t end end
             spend.tags = keep
         end
         -- a frame later: a failure the client spots itself can fire before the send's own tags are added
-        f:SetScript("OnEvent", function(_, event)
+        f:SetScript("OnEvent", function(_, event, itemID)
             if event == "MAIL_SEND_SUCCESS" then spend.sendOpen = nil return end
-            if C_Timer and C_Timer.After then C_Timer.After(0, Drop) else Drop() end
+            if C_Timer and C_Timer.After then C_Timer.After(0, function() Drop(itemID) end) else Drop(itemID) end
         end)
     end
     local function COD(i)
@@ -1204,10 +1229,10 @@ function spend.Install()
             spend.Tag("COD payments", cod, function(take) pcall(spend.MailCOD, ok and what or "COD item", take) end)
         end
     end
-    spend.Hook("TakeInboxItem", function(i, a) spend.Try("mail", COD, i); ah.Mail(i); pcall(spend.MailIn, i, a, false) end)
-    spend.Hook("AutoLootMailItem", function(i) spend.Try("mail", COD, i); ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
+    spend.Hook("TakeInboxItem", function(i, a) spend.inboxTakeAt = GetTime(); spend.Try("mail", COD, i); ah.Mail(i); pcall(spend.MailIn, i, a, false) end)
+    spend.Hook("AutoLootMailItem", function(i) spend.inboxTakeAt = GetTime(); spend.Try("mail", COD, i); ah.Mail(i); pcall(spend.MailIn, i, nil, true) end)
     -- gold only: items still attached are counted when they are taken
-    spend.Hook("TakeInboxMoney", function(i) ah.Mail(i); pcall(spend.MailIn, i, nil, true, true) end)
+    spend.Hook("TakeInboxMoney", function(i) spend.inboxTakeAt = GetTime(); ah.Mail(i); pcall(spend.MailIn, i, nil, true, true) end)
     -- a returned mail's gold leaves the inbox but never reaches you: the inbox check skips it
     spend.Hook("ReturnInboxItem", function(i) pcall(spend.MailReturned, i) end)
     -- flights, bank and stable slots
@@ -1555,9 +1580,7 @@ end
 function spend.ZoneTick(dt)
     local ses = db.session
     if not ses then return end
-    local z = GetRealZoneText and GetRealZoneText() or ""
-    if issecretvalue and issecretvalue(z) then z = "" end -- hidden zone name: counts as Unknown
-    if z == "" then z = "Unknown" end
+    local z = spend.ZoneName() -- a building in town counts as its zone; a hidden name counts as Unknown
     local cur = { ses = ses, xp = ses.xp, gold = ses.coin + ses.loot, kills = ses.kills }
     local last = spend.zlast
     spend.zlast = cur
@@ -1856,10 +1879,11 @@ function spend.WeekLine(back, label)
     end
     local range = date("%b %d", monday) .. " - " .. date("%b %d", monday + 6 * 86400)
     if w.t < 60 then return TAG .. label .. " (" .. range .. "): nothing played." end
-    local line = TAG .. label .. " (" .. range .. "): " .. Dur(w.t) .. " played, " .. Short(w.xp) .. " XP, "
+    -- no "0 XP" in a week with none (at max level)
+    local line = TAG .. label .. " (" .. range .. "): " .. Dur(w.t) .. " played, " .. (w.xp > 0 and (Short(w.xp) .. " XP, ") or "")
         .. Money(w.gold, true) .. " looted, net " .. SignedMoney(w.net, true) .. ", " .. w.kills .. " kills, " .. w.quests .. " quests."
     if best then
-        line = line .. " Best day: " .. DayLabel(best.key, "%A") .. " (" .. Dur(best.d.elapsed) .. ", " .. Short(best.d.xp) .. " XP, "
+        line = line .. " Best day: " .. DayLabel(best.key, "%A") .. " (" .. Dur(best.d.elapsed) .. ", " .. ((best.d.xp or 0) > 0 and (Short(best.d.xp) .. " XP, ") or "")
             .. Money(best.d.coin + best.d.loot, true) .. ")."
     end
     return line
@@ -2518,9 +2542,15 @@ end
 local NO_EXPAND = { quests = true, combat = true, pvp = true }
 
 -- a row is shown when it's on in settings; Bosses only while the window shows a dungeon run
+-- the XP row hides by itself at max level (nothing left to gain), unless you tick it back on there
+function spend.XpHiddenAtMax()
+    local ok, lvl = pcall(UnitLevel, "player")
+    return ok and type(lvl) == "number" and lvl >= MaxLevel() and not db.xpAtMax
+end
 function spend.RowOn(k)
     if not db.rows[k] then return false end
     if k == "bosses" then return spend.BossRowShown(s) end
+    if k == "xp" and spend.XpHiddenAtMax() then return false end
     return true
 end
 
@@ -2678,12 +2708,12 @@ local function RowTip(r)
             TipLine(e.name .. "  |cff999999" .. Dur(e.t) .. "|r", spend.ZoneRates(e))
         end
     elseif k == "bosses" then
-        TipTitle("Bosses: " .. (s.name or "dungeon"), "Bosses killed in this run, with the run time at each kill. When the last boss is down the run is cleared: "
-            .. "it ends and is saved right away (leftover trash starts no new run; a reset does). Rare, summoned and event bosses show when you kill them but don't count. "
+        TipTitle("Bosses: " .. (s.name or "dungeon"), "Bosses killed in this run, with the run time at each kill. When every boss is down the run is cleared: "
+            .. "it ends and is saved right away (leftover trash starts no new run; a reset does). Killed the final boss before the others? The run keeps going until the rest are down, or ends 2 min after you leave. Rare, summoned and event bosses show when you kill them but don't count. "
             .. "In a dungeon with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme), only the wings you've killed a boss in count.")
         local killed, total, cleared = spend.BossCount(s)
         if killed and total > 0 then
-            TipLine("Killed", killed .. " of " .. total .. (cleared and "  |cff66ff66cleared|r" or ""))
+            TipLine("Killed", killed .. " of " .. total .. (cleared and (killed >= total and "  |cff66ff66cleared|r" or "  |cff66ff66final boss down|r") or ""))
         elseif not next(s.bosses or {}) then
             GameTooltip:AddLine("No bosses killed yet.", 0.6, 0.6, 0.6)
         end
@@ -3072,7 +3102,7 @@ Render = function()
                         return n > 0 and (n .. " killed") or "|cff888888none yet|r"
                     end
                     if total == 0 then return "|cff888888none yet|r" end
-                    return killed .. "/" .. total .. (cleared and "  |cff66ff66cleared|r" or "")
+                    return killed .. "/" .. total .. (cleared and (killed >= total and "  |cff66ff66cleared|r" or "  |cff66ff66final boss|r") or "")
                 end,
                 rep = function()
                     local list = RepList(s)
@@ -3102,6 +3132,7 @@ Render = function()
 
             if (db.rows.time and spend.SubTimerNow() ~= nil or false) ~= (spend.flightLaid or false) then Layout(); return end
             if spend.RowOn("bosses") ~= (spend.bossLaid or false) then Layout(); return end -- a dungeon run shown or not
+            if spend.RowOn("xp") ~= (spend.xpLaid or false) then Layout(); return end -- reached max level: the XP row goes
             if (db.rows.time and #spend.MealLines() or 0) ~= spend.mealLaid then Layout(); return end
             spend.SubTimerRow()
             spend.MealRows()
@@ -3224,6 +3255,7 @@ Layout = function()
     local subs = (db.expanded and spend.RowOn(db.expanded)) and math.max(1, math.min(#SubList(), db.subRows or 10, SUB_ROWS)) or 0
     laidOutSubs = 0
     spend.bossLaid = spend.RowOn("bosses")
+    spend.xpLaid = spend.RowOn("xp")
     spend.flightLaid = false
     if spend.flightRow then spend.flightRow:Hide() end
     spend.mealLaid = 0
@@ -3438,6 +3470,7 @@ StaticPopupDialogs["SIMPLESESSIONTRACKER_CLEARRUNS"] = {
 local function RestoreDefaults()
     db.rows = {}
     for k, v in pairs(DEFAULTS.rows) do db.rows[k] = v end
+    db.xpAtMax = nil -- the XP row hides at max level again
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
     for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahUndercut" }) do
@@ -3470,6 +3503,74 @@ StaticPopupDialogs["SIMPLESESSIONTRACKER_DEFAULTS"] = {
     hideOnEscape = true,
     preferredIndex = 3,
 }
+
+-- Report a bug: addons can't open web pages, so a small window holds the link and a line of details
+-- (version, game build, the last saved errors), each ready to copy with Ctrl+C.
+do
+    local URL = "https://github.com/tripleninemediastudios/simple-session-tracker/issues"
+    local win
+    local function Details()
+        local v = (C_AddOns and C_AddOns.GetAddOnMetadata and C_AddOns.GetAddOnMetadata("SimpleSessionTracker", "Version"))
+            or (GetAddOnMetadata and GetAddOnMetadata("SimpleSessionTracker", "Version")) or "?"
+        local gv, build = GetBuildInfo()
+        local t = "Simple Session Tracker " .. v .. ", game " .. tostring(gv) .. " (" .. tostring(build) .. ")"
+        local errs = db and db.errors or {}
+        if #errs == 0 then return t .. ", no saved errors" end
+        for i = 1, math.min(3, #errs) do
+            local e = errs[i]
+            local brief = tostring(e.msg):gsub("^.-%.lua:(%d+):%s*", "line %1: ")
+            if #brief > 120 then brief = brief:sub(1, 117) .. "..." end
+            t = t .. " | " .. tostring(e.when) .. " " .. tostring(e.where) .. ": " .. brief
+        end
+        return t
+    end
+    local function CopyBox(parent, y)
+        local eb = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+        eb:SetPoint("TOPLEFT", 20, y); eb:SetPoint("TOPRIGHT", -16, y)
+        eb:SetHeight(22)
+        eb:SetAutoFocus(false)
+        eb:SetScript("OnEscapePressed", function() parent:Hide() end)
+        eb:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+        eb:SetScript("OnMouseUp", function(self) self:SetFocus(); self:HighlightText() end)
+        eb:SetScript("OnTextChanged", function(self, user) if user then self:SetText(self.value or ""); self:HighlightText() end end) -- read-only
+        return eb
+    end
+    function spend.ReportBug()
+        if not win then
+            win = CreateFrame("Frame", "SimpleSessionTrackerReportBug", UIParent)
+            win:SetSize(460, 178)
+            win:SetPoint("CENTER")
+            win:SetFrameStrata("DIALOG")
+            win:SetClampedToScreen(true)
+            win:EnableMouse(true); win:SetMovable(true)
+            win:RegisterForDrag("LeftButton")
+            win:SetScript("OnDragStart", win.StartMoving)
+            win:SetScript("OnDragStop", win.StopMovingOrSizing)
+            local bg = win:CreateTexture(nil, "BACKGROUND")
+            bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.05, 0.06, 0.95)
+            local title = win:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+            title:SetPoint("TOPLEFT", 14, -12); title:SetText("Report a bug")
+            local close = CreateFrame("Button", nil, win, "UIPanelCloseButton")
+            close:SetPoint("TOPRIGHT", 2, 2)
+            local info = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            info:SetPoint("TOPLEFT", 14, -34); info:SetPoint("TOPRIGHT", -14, -34)
+            info:SetJustifyH("LEFT")
+            info:SetText("Click a box and press Ctrl+C to copy. Paste the link in your browser, then say what happened and paste the details too. Every report is read.")
+            local l1 = win:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            l1:SetPoint("TOPLEFT", 14, -68); l1:SetText("Link")
+            win.url = CopyBox(win, -82)
+            local l2 = win:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            l2:SetPoint("TOPLEFT", 14, -112); l2:SetText("Details (version, game, last errors)")
+            win.info = CopyBox(win, -126)
+            tinsert(UISpecialFrames, "SimpleSessionTrackerReportBug") -- Escape closes it
+        end
+        win.url.value = URL; win.url:SetText(URL); win.url:SetCursorPosition(0)
+        local d = Details()
+        win.info.value = d; win.info:SetText(d); win.info:SetCursorPosition(0)
+        win:Show()
+        win.url:SetFocus()
+    end
+end
 
 local function ConfirmReset()
     StaticPopup_Show("SIMPLESESSIONTRACKER_RESET")
@@ -4022,7 +4123,7 @@ FinishRun = function()
     if not run then return end
     db.run = nil
     run.ended = run.outsideSince or time() -- a paused run ended when you left, not when the pause ran out
-    run.outsideSince, run.resumedFrom, run.viewBack = nil, nil, nil
+    run.outsideSince, run.resumedFrom, run.viewBack, run.finalOut = nil, nil, nil, nil
     local saved = run.elapsed >= 30
     if saved then
         table.insert(db.history, 1, run)
@@ -4066,6 +4167,7 @@ local function CheckZone()
             -- kept until the first mob shows this is the same copy: if it was reset meanwhile, the old run ended when you left
             if run.outsideSince then run.resumedFrom = run.outsideSince end
             run.outsideSince = nil -- back in: from outside, a corpse run, or logged back in inside
+            run.finalOut = nil
             if run.viewBack and db.view == "session" then db.view = "run"; SetView(db.view) end -- the window goes back to the run
             run.viewBack = nil
         elseif not run and db.cleared and db.cleared.id == id and time() - (db.cleared.at or 0) < RUN_GRACE then
@@ -4088,6 +4190,13 @@ local function CheckZone()
     elseif run and not run.outsideSince then
         if run.pvp or (run.waiting and not UnitIsDeadOrGhost("player")) then
             FinishRun() -- a battleground is over once you leave; a run with no kill yet has nothing to keep
+        elseif run.cleared and not UnitIsDeadOrGhost("player") then
+            -- walked out after the final boss (with some bosses skipped): the run is done unless you're back
+            -- within FINAL_OUT (a quick step out). It ends when you left, or when you logged out inside.
+            run.outsideSince = spend.loggedOutAt or time()
+            run.finalOut = true
+            if db.view == "run" then db.view = "session"; run.viewBack = true; SetView(db.view) end
+            print(TAG .. "left " .. run.name .. " after the final boss: the run is saved in " .. math.floor(FINAL_OUT / 60) .. " min unless you walk back in.")
         else
             -- left the dungeon (walked out, hearthed, released after dying): the run pauses and carries
             -- on when you walk back in. It ends on an instance reset, a different dungeon, /sst endrun,
@@ -4114,6 +4223,9 @@ do
     f:SetScript("OnEvent", function()
         local ok, err = pcall(function()
             local run = db and db.run
+            if run and run.outsideSince and run.cleared and not run.pvp and not UnitIsDeadOrGhost("player") and not IsInInstance() then
+                run.finalOut = true -- died after the final boss and came back to life outside: it ends like walking out
+            end
             if run and run.outsideSince and db.view == "run" and not UnitIsDeadOrGhost("player") and not IsInInstance() then
                 db.view = "session"; run.viewBack = true; SetView(db.view)
             end
@@ -4167,7 +4279,10 @@ do
         end
         return killed, total, lasts > 0 and lastsDown == lasts
     end
-    -- the lines under the opened row: killed (green, run time) and still to go (grey)
+    -- the lines under the opened row: a green check for a boss that's down (with the run time at the kill),
+    -- a grey dot for one still to go; the final boss is tagged
+    local DOWN = "|TInterface\\RaidFrame\\ReadyCheck-Ready:0|t "
+    local TOGO = "|TInterface\\Buttons\\UI-RadioButton:0:0:0:0:64:16:0:16:0:16:120:120:120|t "
     function spend.BossLines(seg)
         local list, known = {}, {}
         local data = Data(seg)
@@ -4182,10 +4297,11 @@ do
                     local name = names[b[1]] or b[2]
                     if b.wing then name = name .. "  |cff999999" .. b.wing .. "|r" end
                     if b.opt then name = name .. "  |cff999999(optional)|r" end
+                    if b.last then name = name .. "  |cffffd100final|r" end
                     if at then
-                        list[#list + 1] = { name = "|cff66ff66" .. name .. "|r", v = 0, vtext = Dur(at) }
+                        list[#list + 1] = { name = DOWN .. "|cff66ff66" .. name .. "|r", v = 0, vtext = "|cffffffff" .. Dur(at) .. "|r" }
                     else
-                        list[#list + 1] = { name = "|cff888888" .. name .. "|r", v = 0, vtext = "|cff888888to go|r" }
+                        list[#list + 1] = { name = TOGO .. "|cff888888" .. name .. "|r", v = 0, vtext = "|cff888888to go|r" }
                     end
                 end
             end
@@ -4197,9 +4313,15 @@ do
         end
         table.sort(extra, function(a, b) return a.at < b.at end)
         for _, e in ipairs(extra) do
-            list[#list + 1] = { name = "|cff66ff66" .. (names[e.id] or ("Boss " .. e.id)) .. "|r", v = 0, vtext = Dur(e.at) }
+            list[#list + 1] = { name = DOWN .. "|cff66ff66" .. (names[e.id] or ("Boss " .. e.id)) .. "|r", v = 0, vtext = "|cffffffff" .. Dur(e.at) .. "|r" }
         end
         return list
+    end
+    -- a cleared run ends and is saved; walking back into that copy (leftover trash) starts no new run
+    function spend.EndCleared(run)
+        run.finalOut = nil
+        db.cleared = { id = run.id, name = run.name, copy = run.copy, at = time(), bosses = run.bosses }
+        FinishRun()
     end
     function spend.BossKill(event, id, name, success)
         if event == "ENCOUNTER_END" and success ~= 1 then return end -- a wipe
@@ -4221,16 +4343,20 @@ do
             run.bossNames = run.bossNames or {}
             run.bossNames[id] = name
         end
-        local _, _, cleared = spend.BossCount(run)
+        local killed, total, cleared = spend.BossCount(run)
         local was = run.cleared
         run.cleared = cleared or nil -- a boss in another wing opens that wing: not cleared until its last boss is down too
-        if cleared and not was then
-            -- the last boss is down: the run ends here and is saved. Leftover trash in this copy starts
+        if cleared and killed and killed >= total then
+            -- every boss is down: the run ends here and is saved. Leftover trash in this copy starts
             -- no new run; a reset or another boss (a wing you haven't done) does.
             print(TAG .. run.name .. " cleared in " .. Dur(run.elapsed or 0) .. ": run saved.")
-            db.cleared = { id = run.id, name = run.name, copy = run.copy, at = time(), bosses = run.bosses }
-            FinishRun()
+            spend.EndCleared(run)
             return
+        end
+        if cleared and not was then
+            -- the final boss is down but others aren't (killed out of order): the run keeps going, so the
+            -- rest still count. It ends when the last one is down, or when you leave the dungeon.
+            print(TAG .. "final boss down, " .. (total - killed) .. " to go: the run keeps going until they're down or you leave.")
         end
         if Render then Render() end
     end
@@ -4479,6 +4605,8 @@ function spend.Cleanup()
     Trim(db.days)
     local acct = SimpleSessionTrackerAccountDB
     for _, ch in pairs(acct and acct.chars or {}) do if type(ch) == "table" then Trim(ch.days) end end
+    -- pretend runs a pre-release test build added (/sst demo) never stay in your runs
+    for i = #(db.history or {}), 1, -1 do if type(db.history[i]) == "table" and db.history[i].demo then table.remove(db.history, i) end end
     -- the window was showing a past session, run or day that's gone now: back to this session
     if type(db.view) == "string" and db.view:match("^[hpd]:") and not ViewSeg(db.view) then db.view = "session" end
     db.mealDebug, db.mealLog = nil, nil -- old meal timer diagnostics, no longer used
@@ -5582,6 +5710,14 @@ local function BuildOptions()
         return cb
     end
     local function RowBox(key, label, tip)
+        if key == "xp" then
+            -- at max level the box shows whether the row is really there: ticking it shows the row anyway
+            local function AtMax() local ok, l = pcall(UnitLevel, "player") return ok and type(l) == "number" and l >= MaxLevel() end
+            return Box(label, function() return db.rows.xp and not (AtMax() and not db.xpAtMax) end, function(v)
+                if AtMax() then db.xpAtMax = v or nil; if v then db.rows.xp = true end else db.rows.xp = v end
+                Layout()
+            end, tip)
+        end
         return Box(label, function() return db.rows[key] end, function(v) db.rows[key] = v; Layout() end, tip) -- Layout redraws too
     end
     local function NumberBox(label, get, set, tip)
@@ -5608,7 +5744,7 @@ local function BuildOptions()
     end
     local ROW_TIPS = {
         time = "Session time. Hover it for start time and combat time.",
-        xp = "XP gained, per hour and time to level. Hover for kills, quest vs kill XP and rested XP.",
+        xp = "XP gained, per hour and time to level. Hover for kills, quest vs kill XP and rested XP. Hidden by itself at max level; tick it there to show it anyway.",
         quests = "Quests turned in with their XP and gold rewards.",
         value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted and vendor value at the top, then your items. Pickpocketing and quest rewards get their own lines.",
         lootah = "Gold looted plus what your looted items are worth at the auction house, from TSM (or Auctionator if TSM doesn't know the item). Items neither knows count at vendor price. Needs TSM or Auctionator; turn it on next to Loot (vendor) to see both.",
@@ -5620,7 +5756,7 @@ local function BuildOptions()
         skills = "Skill points gained in professions and weapon skills.",
         rep = "Reputation gained per faction.",
         combat = "Share of time spent in combat, and number of fights.",
-        bosses = "Dungeon runs only: bosses killed and still to go, with the run time at each kill. Once the last boss is down the run is cleared, and it ends and is saved right away.",
+        bosses = "Dungeon runs only: bosses killed and still to go, with the run time at each kill. Once every boss is down the run is cleared, and it ends and is saved right away (final boss first: it ends 2 min after you leave).",
     }
     local MAIN = { time = true, xp = true, value = true, net = true }
 
@@ -5893,6 +6029,17 @@ local function BuildOptions()
         GameTooltip:Show()
     end)
     defaults:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    local bug = CreateFrame("Button", nil, o, "UIPanelButtonTemplate")
+    bug:SetSize(160, 22); bug:SetPoint("TOPLEFT", reset, "BOTTOMLEFT", 0, -6)
+    bug:SetText("Report a bug")
+    bug:SetScript("OnClick", function() spend.ReportBug() end)
+    bug:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        TipTitle("Report a bug", "Shows the link to report a bug or ask for a feature, and your version and last errors to paste in (same as /sst bug).")
+        GameTooltip:Show()
+    end)
+    bug:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    y = y - 28
 
     o:SetHeight(-y + 34)
     o:HookScript("OnShow", function(self) spend.FitScreen(self) end)
@@ -7069,6 +7216,9 @@ ev:SetScript("OnUpdate", function(_, dt)
         if run and run.outsideSince and time() - run.outsideSince > RUN_GRACE then
             ok, err = pcall(FinishRun)
             if not ok then spend.Oops("run", err) end
+        elseif run and run.outsideSince and run.finalOut and time() - run.outsideSince > FINAL_OUT then
+            ok, err = pcall(spend.EndCleared, run) -- out after the final boss and not back: the run is done
+            if not ok then spend.Oops("run", err) end
         end
         if ses and not ses.paused then pcall(spend.Sample, ses) end -- one timeline point a minute for the session graph
         -- each job on its own: an error in one must not stop the others (or the window) every second
@@ -7816,6 +7966,8 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         local xg = spend.XpGoal()
         print(TAG .. "goals: " .. (db.goals.gold > 0 and (db.goals.gold .. "g/hr") or "no gold goal") .. ", "
             .. (xg > 0 and (Comma(xg) .. " XP/hr" .. (db.goals.xpAuto and (" (" .. math.floor((db.goals.xpPace or 1) * 100 + 0.5) .. "% pace, rises as you level)") or "")) or (db.goals.xpAuto and "XP goal by pace (none at max level)" or "no XP goal")))
+    elseif cmd == "bug" then
+        spend.ReportBug()
     elseif cmd == "report" then
         Report(arg)
     elseif cmd == "minimap" then
@@ -7823,8 +7975,9 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         if db.minimap.show then minimapBtn:Show() else minimapBtn:Hide() end
     elseif cmd == "scale" and tonumber(arg) then
         db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
+        print(TAG .. "window scale " .. db.scale .. (db.scale ~= tonumber(arg) and " (0.5 to 2)" or "") .. ".")
     else
-        print(TAG .. "/sst (settings) | help | reset | defaults | week | pause | endrun | lock | hide | show | runs | sources | days | goal | report [say|party|raid|guild] | minimap | scale <0.5-2>")
+        print(TAG .. "/sst (settings) | help | reset | defaults | week | pause | endrun | lock | hide | show | runs | sources | days | goal | bug | report [say/party/raid/guild] | minimap | scale <0.5-2>")
     end
     Render()
 end
