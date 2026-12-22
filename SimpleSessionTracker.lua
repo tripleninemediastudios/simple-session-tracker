@@ -22,7 +22,7 @@ local SRC_ITEM = "Opened containers"
 local SRC_OTHER = "Other"
 
 local DEFAULTS = {
-    ahSource = "tsm", -- auction prices: "tsm" first (default) or "auctionator" first
+    ahSource = "tsm", -- auction prices: which addon is asked first (spend.PRICE_ORDER)
     rows = { time = true, bosses = true, xp = true, value = true, lootah = false, net = true,
         skills = false, gather = false, pvp = false, rep = false, exp = false, ah = false, zones = false, quests = false, combat = false },
     goals = { gold = 0, xp = 0, xpAuto = true, xpPace = 1 }, -- XP goal on at the suggested pace (xpPace: the slider, 1 = 100%)
@@ -1720,6 +1720,13 @@ spend.priceFrom = {
     end,
 }
 spend.PRICE_ORDER = { "tsm", "profiteer", "auctionator" } -- the chosen source first, then these fill gaps
+spend.PRICE_NAMES = { tsm = "TSM", profiteer = "Forever Profiteer", auctionator = "Auctionator" }
+spend.priceOn = { -- is that addon there?
+    tsm = function() return type(TSM_API) == "table" and TSM_API.GetCustomPriceValue ~= nil end,
+    profiteer = function() return type(ForeverProfiteer) == "table" end,
+    auctionator = function() return type(Auctionator) == "table" and type(Auctionator.API) == "table" and Auctionator.API.v1 ~= nil end,
+}
+function spend.PriceFirst() return db and spend.priceFrom[db.ahSource or ""] and db.ahSource or "tsm" end
 -- item name -> item ID, so a list line can show the real item tooltip (lists keep names only).
 -- One small entry per item ever seen, account-wide: an item one character saw works for all of them.
 function spend.ItemIDs()
@@ -1745,7 +1752,7 @@ function spend.ItemValue(link)
     local iname, _, _, _, _, _, _, _, _, _, vend = GetInfo(link)
     vend = vend or 0
     spend.NoteItem(iname, id)
-    local first = db and spend.priceFrom[db.ahSource or ""] and db.ahSource or "tsm"
+    local first = spend.PriceFirst()
     local ah = spend.priceFrom[first](id)
     if not ah then
         for _, k in ipairs(spend.PRICE_ORDER) do
@@ -3764,7 +3771,7 @@ local function RestoreDefaults()
     db.xpAtMax = nil -- the XP row hides at max level again
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahUndercut", "prTips", "prMargin" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahSource", "ahUndercut", "prTips", "prMargin" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -5948,6 +5955,57 @@ local function Slider(parent, label, y, minV, maxV, step, get, set, fmt, x)
     return sl, t
 end
 
+-- a flat drop-down like the graph's: the button shows the choice, a click opens the list under it.
+-- items() returns { key, text, off = a gray note, like "not installed" }
+local drop -- the one open list, shared by every drop-down
+local function CloseDrop() if drop then drop:Hide() end end
+local function OpenDrop(btn, get, set, items)
+    if not drop then
+        drop = CreateFrame("Frame", nil, options)
+        drop:SetFrameStrata("FULLSCREEN_DIALOG"); drop:SetClampedToScreen(true); drop:EnableMouse(true)
+        local edge = drop:CreateTexture(nil, "BACKGROUND")
+        edge:SetAllPoints(); edge:SetColorTexture(0.35, 0.35, 0.38, 1)
+        local dbg = drop:CreateTexture(nil, "BORDER")
+        dbg:SetPoint("TOPLEFT", 1, -1); dbg:SetPoint("BOTTOMRIGHT", -1, 1); dbg:SetColorTexture(0.10, 0.10, 0.12, 1)
+        drop.items = {}
+        -- a click anywhere else closes the list
+        drop.away = CreateFrame("Button", nil, options)
+        drop.away:SetFrameStrata("FULLSCREEN"); drop.away:SetAllPoints(UIParent)
+        drop.away:RegisterForClicks("AnyDown")
+        drop.away:SetScript("OnClick", CloseDrop)
+        drop:SetScript("OnHide", function(self) self.away:Hide(); self.btn = nil; self:Hide() end) -- also when settings close
+    end
+    if drop:IsShown() and drop.btn == btn then CloseDrop(); return end
+    GameTooltip:Hide()
+    local now, list, w = get(), items(), btn:GetWidth()
+    for i, it in ipairs(list) do
+        local b = drop.items[i]
+        if not b then
+            b = CreateFrame("Button", nil, drop)
+            b:SetHeight(20)
+            b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            b.text:SetPoint("LEFT", 22, 0)
+            b.check = b:CreateTexture(nil, "OVERLAY")
+            b.check:SetSize(14, 14); b.check:SetPoint("LEFT", 4, 0)
+            b.check:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+            local hl = b:CreateTexture(nil, "HIGHLIGHT")
+            hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.10)
+            b:SetPoint("TOPLEFT", 1, -4 - (i - 1) * 20); b:SetPoint("RIGHT", -1, 0)
+            drop.items[i] = b
+        end
+        b.text:SetText(it.text .. (it.off and "  |cff888888(" .. it.off .. ")|r" or ""))
+        b.check:SetShown(it.key == now)
+        b:SetScript("OnClick", function() CloseDrop(); spend.Try("settings", set, it.key); spend.Try("settings", btn.Refresh) end)
+        b:Show()
+        w = math.max(w, b.text:GetStringWidth() + 32)
+    end
+    for i = #list + 1, #drop.items do drop.items[i]:Hide() end
+    drop:SetSize(w, #list * 20 + 8)
+    drop:ClearAllPoints(); drop:SetPoint("TOPLEFT", btn, "BOTTOMLEFT", 0, -1)
+    drop.btn = btn
+    drop.away:Show(); drop:Show()
+end
+
 local function BuildOptions()
     local o = CreateFrame("Frame", "SimpleSessionTrackerOptions", UIParent)
     options = o
@@ -6017,6 +6075,39 @@ local function BuildOptions()
         end
         return Box(label, function() return db.rows[key] end, function(v) db.rows[key] = v; Layout() end, tip) -- Layout redraws too
     end
+    local function Dropdown(label, get, set, items, tip, indent)
+        local lx = x + (indent or 0) + 4
+        local t = o:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        t:SetPoint("TOPLEFT", lx, y - 5); t:SetText(label)
+        local b = CreateFrame("Button", nil, o)
+        local left = lx + math.ceil(t:GetStringWidth()) + 8
+        b:SetSize(math.max(80, x + 250 - left), 20); b:SetPoint("TOPLEFT", left, y - 1) -- to the end of the column
+        local face = b:CreateTexture(nil, "BACKGROUND")
+        face:SetAllPoints(); face:SetColorTexture(0.18, 0.18, 0.21, 1)
+        local hl = b:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.10)
+        local arrow = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        arrow:SetPoint("RIGHT", -7, 0); arrow:SetText("|cff999999v|r")
+        b.value = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        b.value:SetPoint("LEFT", 7, 0); b.value:SetPoint("RIGHT", -18, 0)
+        b.value:SetJustifyH("LEFT"); b.value:SetWordWrap(false)
+        function b.Refresh()
+            local now = get()
+            for _, it in ipairs(items()) do
+                if it.key == now then b.value:SetText(it.off and "|cff888888" .. it.text .. "|r" or it.text); b.off = it.off end
+            end
+        end
+        b:SetScript("OnShow", function() spend.Try("settings", b.Refresh) end)
+        b:SetScript("OnClick", function() spend.Try("settings", OpenDrop, b, get, set, items) end)
+        b:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); TipTitle(label, tip)
+            if self.off then GameTooltip:AddLine("Your choice is " .. self.off .. ", so the others are used.", 1, 0.5, 0.3, true) end
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        y = y - 26
+        return b
+    end
     local function NumberBox(label, get, set, tip)
         local t = o:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         t:SetPoint("TOPLEFT", x + 4, y - 4); t:SetText(label)
@@ -6075,27 +6166,13 @@ local function BuildOptions()
     for _, def in ipairs(ROWS) do
         if not MAIN[def.key] and def.key ~= "pvp" then RowBox(def.key, def.label, ROW_TIPS[def.key]) end
         if def.key == "lootah" then
-            -- where auction prices come from: pick one (radio buttons), TSM by default
-            local radios = {}
-            local tip = "Where auction prices come from, for Loot (auction) and Professions. The others only fill in items the chosen one doesn't know. Prices are taken when you loot, so a change counts for new loot only."
-            for _, opt in ipairs({ { "tsm", "Prices: TSM" }, { "profiteer", "Prices: Forever Profiteer" }, { "auctionator", "Prices: Auctionator" } }) do
-                local key = opt[1]
-                local cb = Box(opt[2], function() return (db.ahSource or "tsm") == key end, function()
-                    db.ahSource = key
-                    for _, r in ipairs(radios) do r:SetChecked((db.ahSource or "tsm") == r.key) end
-                    Render()
-                end, tip, 18)
-                cb.key = key
-                radios[#radios + 1] = cb
-                pcall(function() -- round radio look instead of a square checkbox
-                    local tex = "Interface\\Buttons\\UI-RadioButton"
-                    cb:SetSize(16, 16)
-                    cb:SetNormalTexture(tex); cb:GetNormalTexture():SetTexCoord(0, 0.25, 0, 1)
-                    cb:SetPushedTexture(tex); cb:GetPushedTexture():SetTexCoord(0, 0.25, 0, 1)
-                    cb:SetCheckedTexture(tex); cb:GetCheckedTexture():SetTexCoord(0.25, 0.5, 0, 1)
-                    cb:SetHighlightTexture(tex); cb:GetHighlightTexture():SetTexCoord(0.5, 0.75, 0, 1)
-                end)
-            end
+            -- where auction prices come from: the one asked first
+            Dropdown("Prices from", function() return spend.PriceFirst() end, function(key) db.ahSource = key; Render() end, function()
+                local list = {}
+                for _, k in ipairs(spend.PRICE_ORDER) do list[#list + 1] = { key = k, text = spend.PRICE_NAMES[k], off = not spend.priceOn[k]() and "not installed" } end
+                return list
+            end, "Which addon's auction prices are used first, for Loot (auction) and Professions. The others only fill in items the chosen one doesn't know. "
+                .. "Prices are taken when you loot, so a change counts for new loot only.", 18)
         end
     end
     local col1Y = y
