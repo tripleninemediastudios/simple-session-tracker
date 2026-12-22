@@ -4587,6 +4587,8 @@ function spend.Cleanup()
     Trim(db.days)
     local acct = SimpleSessionTrackerAccountDB
     for _, ch in pairs(acct and acct.chars or {}) do if type(ch) == "table" then Trim(ch.days) end end
+    -- pretend runs a pre-release test build added (/sst demo) never stay in your runs
+    for i = #(db.history or {}), 1, -1 do if type(db.history[i]) == "table" and db.history[i].demo then table.remove(db.history, i) end end
     -- the window was showing a past session, run or day that's gone now: back to this session
     if type(db.view) == "string" and db.view:match("^[hpd]:") and not ViewSeg(db.view) then db.view = "session" end
     db.mealDebug, db.mealLog = nil, nil -- old meal timer diagnostics, no longer used
