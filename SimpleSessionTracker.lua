@@ -2970,8 +2970,8 @@ local function RowTip(r)
             TipLine(e.name .. "  |cff999999" .. Dur(e.t) .. "|r", spend.ZoneRates(e))
         end
     elseif k == "bosses" then
-        TipTitle("Bosses: " .. (s.name or "dungeon"), "Bosses killed in this run, with the run time at each kill. When the last boss is down the run is cleared: "
-            .. "it ends and is saved right away (leftover trash starts no new run; a reset does). Rare, summoned and event bosses show when you kill them but don't count. "
+        TipTitle("Bosses: " .. (s.name or "dungeon"), "Bosses killed in this run, with the run time at each kill. When every boss is down the run is cleared: "
+            .. "it ends and is saved right away (leftover trash starts no new run; a reset does). Killed the final boss before the others? The run keeps going until the rest are down or you leave. Rare, summoned and event bosses show when you kill them but don't count. "
             .. "In a dungeon with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme), only the wings you've killed a boss in count.")
         local killed, total, cleared = spend.BossCount(s)
         if killed and total > 0 then
@@ -4455,6 +4455,10 @@ local function CheckZone()
     elseif run and not run.outsideSince then
         if run.pvp or (run.waiting and not UnitIsDeadOrGhost("player")) then
             FinishRun() -- a battleground is over once you leave; a run with no kill yet has nothing to keep
+        elseif run.cleared and not UnitIsDeadOrGhost("player") then
+            -- left after the final boss (with some bosses skipped): the run is done
+            print(TAG .. "left " .. run.name .. " after the final boss: run saved.")
+            spend.EndCleared(run)
         else
             -- left the dungeon (walked out, hearthed, released after dying): the run pauses and carries
             -- on when you walk back in. It ends on an instance reset, a different dungeon, /sst endrun,
@@ -4568,6 +4572,11 @@ do
         end
         return list
     end
+    -- a cleared run ends and is saved; walking back into that copy (leftover trash) starts no new run
+    function spend.EndCleared(run)
+        db.cleared = { id = run.id, name = run.name, copy = run.copy, at = time(), bosses = run.bosses }
+        FinishRun()
+    end
     function spend.BossKill(event, id, name, success)
         if event == "ENCOUNTER_END" and success ~= 1 then return end -- a wipe
         if type(id) ~= "number" or (issecretvalue and issecretvalue(id)) then return end
@@ -4588,16 +4597,20 @@ do
             run.bossNames = run.bossNames or {}
             run.bossNames[id] = name
         end
-        local _, _, cleared = spend.BossCount(run)
+        local killed, total, cleared = spend.BossCount(run)
         local was = run.cleared
         run.cleared = cleared or nil -- a boss in another wing opens that wing: not cleared until its last boss is down too
-        if cleared and not was then
-            -- the last boss is down: the run ends here and is saved. Leftover trash in this copy starts
+        if cleared and killed and killed >= total then
+            -- every boss is down: the run ends here and is saved. Leftover trash in this copy starts
             -- no new run; a reset or another boss (a wing you haven't done) does.
             print(TAG .. run.name .. " cleared in " .. Dur(run.elapsed or 0) .. ": run saved.")
-            db.cleared = { id = run.id, name = run.name, copy = run.copy, at = time(), bosses = run.bosses }
-            FinishRun()
+            spend.EndCleared(run)
             return
+        end
+        if cleared and not was then
+            -- the final boss is down but others aren't (killed out of order): the run keeps going, so the
+            -- rest still count. It ends when the last one is down, or when you leave the dungeon.
+            print(TAG .. "final boss down, " .. (total - killed) .. " to go: the run keeps going until they're down or you leave.")
         end
         if Render then Render() end
     end
@@ -5988,7 +6001,7 @@ local function BuildOptions()
         skills = "Skill points gained in professions and weapon skills.",
         rep = "Reputation gained per faction.",
         combat = "Share of time spent in combat, and number of fights.",
-        bosses = "Dungeon runs only: bosses killed and still to go, with the run time at each kill. Once the last boss is down the run is cleared, and it ends and is saved right away.",
+        bosses = "Dungeon runs only: bosses killed and still to go, with the run time at each kill. Once every boss is down the run is cleared, and it ends and is saved right away (final boss first: it ends when you leave).",
     }
     local MAIN = { time = true, xp = true, value = true, net = true }
 

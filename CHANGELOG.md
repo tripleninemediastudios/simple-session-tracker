@@ -18,6 +18,7 @@
 - Your characters: hover "Your characters" at the bottom of the window title's list (or `/sst alts`) for each character's level, gold, rested XP (estimated while logged out) and when you last played it, plus your gold on all of them. Each character shows after its next login.
 - Best clear: a dungeon run with every boss down that beats your fastest one says "new best clear" in chat, and the run's hover shows your best time.
 - XP tooltip: under Rested XP, where your rested XP runs out (the level and how far into it) and how big the pool is in levels.
+- Fix: killing a dungeon's final boss before the others (like Bazil Thredd before the rest of the Stockade) no longer ends the run. It keeps going, so the bosses after it still count, and it ends and is saved once every boss is down, or when you leave the dungeon. Killing them in order still ends the run at the final boss, as before.
 
 ## 1.6.0
 
