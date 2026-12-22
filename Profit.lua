@@ -196,7 +196,12 @@ local function Margin()
 end
 local function M(c) return api.Money(math.floor(c + 0.5), true) end
 local function Signed(c) return api.SignedMoney(math.floor(c + 0.5), true) end
-local function AHOpen() return AuctionHouseFrame and AuctionHouseFrame:IsShown() end
+local function AHOpen() -- the auction house window, newer or classic
+    for _, f in ipairs({ AuctionHouseFrame, AuctionFrame }) do
+        if type(f) == "table" and f.IsShown and f:IsShown() then return true end
+    end
+    return false
+end
 local TAGL = "|cff4da6ffSST|r "
 
 -- item tooltip: what you paid and what to sell at (flip calculator), or what to buy under (predictor)
