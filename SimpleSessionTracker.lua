@@ -11,6 +11,7 @@ local PAGE = 15               -- runs / sessions listed at a time (all are kept)
 local SUB_ROWS = 30           -- most lines under a clicked row (the "Lines under an opened row" setting; scroll for more)
 local SUB_MAX = 100           -- most lines kept in that list
 local SUB_H = 14
+local FINAL_OUT = 120         -- seconds outside after the final boss (bosses skipped) before the run ends: a quick step out keeps it
 local RUN_GRACE = 5400        -- seconds a dungeon run stays paused outside before it ends (your own reset ends it at once; a party leader's reset: /sst endrun)
 local MAX_BARS = 8            -- bars in the sources window
 local OTHER_XP = "Exploring & other"
@@ -2683,12 +2684,12 @@ local function RowTip(r)
             TipLine(e.name .. "  |cff999999" .. Dur(e.t) .. "|r", spend.ZoneRates(e))
         end
     elseif k == "bosses" then
-        TipTitle("Bosses: " .. (s.name or "dungeon"), "Bosses killed in this run, with the run time at each kill. When the last boss is down the run is cleared: "
-            .. "it ends and is saved right away (leftover trash starts no new run; a reset does). Rare, summoned and event bosses show when you kill them but don't count. "
+        TipTitle("Bosses: " .. (s.name or "dungeon"), "Bosses killed in this run, with the run time at each kill. When every boss is down the run is cleared: "
+            .. "it ends and is saved right away (leftover trash starts no new run; a reset does). Killed the final boss before the others? The run keeps going until the rest are down, or ends 2 min after you leave. Rare, summoned and event bosses show when you kill them but don't count. "
             .. "In a dungeon with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme), only the wings you've killed a boss in count.")
         local killed, total, cleared = spend.BossCount(s)
         if killed and total > 0 then
-            TipLine("Killed", killed .. " of " .. total .. (cleared and "  |cff66ff66cleared|r" or ""))
+            TipLine("Killed", killed .. " of " .. total .. (cleared and (killed >= total and "  |cff66ff66cleared|r" or "  |cff66ff66final boss down|r") or ""))
         elseif not next(s.bosses or {}) then
             GameTooltip:AddLine("No bosses killed yet.", 0.6, 0.6, 0.6)
         end
@@ -3077,7 +3078,7 @@ Render = function()
                         return n > 0 and (n .. " killed") or "|cff888888none yet|r"
                     end
                     if total == 0 then return "|cff888888none yet|r" end
-                    return killed .. "/" .. total .. (cleared and "  |cff66ff66cleared|r" or "")
+                    return killed .. "/" .. total .. (cleared and (killed >= total and "  |cff66ff66cleared|r" or "  |cff66ff66final boss|r") or "")
                 end,
                 rep = function()
                     local list = RepList(s)
@@ -4095,7 +4096,7 @@ FinishRun = function()
     if not run then return end
     db.run = nil
     run.ended = run.outsideSince or time() -- a paused run ended when you left, not when the pause ran out
-    run.outsideSince, run.resumedFrom, run.viewBack = nil, nil, nil
+    run.outsideSince, run.resumedFrom, run.viewBack, run.finalOut = nil, nil, nil, nil
     local saved = run.elapsed >= 30
     if saved then
         table.insert(db.history, 1, run)
@@ -4139,6 +4140,7 @@ local function CheckZone()
             -- kept until the first mob shows this is the same copy: if it was reset meanwhile, the old run ended when you left
             if run.outsideSince then run.resumedFrom = run.outsideSince end
             run.outsideSince = nil -- back in: from outside, a corpse run, or logged back in inside
+            run.finalOut = nil
             if run.viewBack and db.view == "session" then db.view = "run"; SetView(db.view) end -- the window goes back to the run
             run.viewBack = nil
         elseif not run and db.cleared and db.cleared.id == id and time() - (db.cleared.at or 0) < RUN_GRACE then
@@ -4161,6 +4163,13 @@ local function CheckZone()
     elseif run and not run.outsideSince then
         if run.pvp or (run.waiting and not UnitIsDeadOrGhost("player")) then
             FinishRun() -- a battleground is over once you leave; a run with no kill yet has nothing to keep
+        elseif run.cleared and not UnitIsDeadOrGhost("player") then
+            -- walked out after the final boss (with some bosses skipped): the run is done unless you're back
+            -- within FINAL_OUT (a quick step out). It ends when you left, or when you logged out inside.
+            run.outsideSince = spend.loggedOutAt or time()
+            run.finalOut = true
+            if db.view == "run" then db.view = "session"; run.viewBack = true; SetView(db.view) end
+            print(TAG .. "left " .. run.name .. " after the final boss: the run is saved in " .. math.floor(FINAL_OUT / 60) .. " min unless you walk back in.")
         else
             -- left the dungeon (walked out, hearthed, released after dying): the run pauses and carries
             -- on when you walk back in. It ends on an instance reset, a different dungeon, /sst endrun,
@@ -4187,6 +4196,9 @@ do
     f:SetScript("OnEvent", function()
         local ok, err = pcall(function()
             local run = db and db.run
+            if run and run.outsideSince and run.cleared and not run.pvp and not UnitIsDeadOrGhost("player") and not IsInInstance() then
+                run.finalOut = true -- died after the final boss and came back to life outside: it ends like walking out
+            end
             if run and run.outsideSince and db.view == "run" and not UnitIsDeadOrGhost("player") and not IsInInstance() then
                 db.view = "session"; run.viewBack = true; SetView(db.view)
             end
@@ -4240,7 +4252,10 @@ do
         end
         return killed, total, lasts > 0 and lastsDown == lasts
     end
-    -- the lines under the opened row: killed (green, run time) and still to go (grey)
+    -- the lines under the opened row: a green check for a boss that's down (with the run time at the kill),
+    -- a grey dot for one still to go; the final boss is tagged
+    local DOWN = "|TInterface\\RaidFrame\\ReadyCheck-Ready:0|t "
+    local TOGO = "|TInterface\\Buttons\\UI-RadioButton:0:0:0:0:64:16:0:16:0:16:120:120:120|t "
     function spend.BossLines(seg)
         local list, known = {}, {}
         local data = Data(seg)
@@ -4255,10 +4270,11 @@ do
                     local name = names[b[1]] or b[2]
                     if b.wing then name = name .. "  |cff999999" .. b.wing .. "|r" end
                     if b.opt then name = name .. "  |cff999999(optional)|r" end
+                    if b.last then name = name .. "  |cffffd100final|r" end
                     if at then
-                        list[#list + 1] = { name = "|cff66ff66" .. name .. "|r", v = 0, vtext = Dur(at) }
+                        list[#list + 1] = { name = DOWN .. "|cff66ff66" .. name .. "|r", v = 0, vtext = "|cffffffff" .. Dur(at) .. "|r" }
                     else
-                        list[#list + 1] = { name = "|cff888888" .. name .. "|r", v = 0, vtext = "|cff888888to go|r" }
+                        list[#list + 1] = { name = TOGO .. "|cff888888" .. name .. "|r", v = 0, vtext = "|cff888888to go|r" }
                     end
                 end
             end
@@ -4270,9 +4286,15 @@ do
         end
         table.sort(extra, function(a, b) return a.at < b.at end)
         for _, e in ipairs(extra) do
-            list[#list + 1] = { name = "|cff66ff66" .. (names[e.id] or ("Boss " .. e.id)) .. "|r", v = 0, vtext = Dur(e.at) }
+            list[#list + 1] = { name = DOWN .. "|cff66ff66" .. (names[e.id] or ("Boss " .. e.id)) .. "|r", v = 0, vtext = "|cffffffff" .. Dur(e.at) .. "|r" }
         end
         return list
+    end
+    -- a cleared run ends and is saved; walking back into that copy (leftover trash) starts no new run
+    function spend.EndCleared(run)
+        run.finalOut = nil
+        db.cleared = { id = run.id, name = run.name, copy = run.copy, at = time(), bosses = run.bosses }
+        FinishRun()
     end
     function spend.BossKill(event, id, name, success)
         if event == "ENCOUNTER_END" and success ~= 1 then return end -- a wipe
@@ -4294,16 +4316,20 @@ do
             run.bossNames = run.bossNames or {}
             run.bossNames[id] = name
         end
-        local _, _, cleared = spend.BossCount(run)
+        local killed, total, cleared = spend.BossCount(run)
         local was = run.cleared
         run.cleared = cleared or nil -- a boss in another wing opens that wing: not cleared until its last boss is down too
-        if cleared and not was then
-            -- the last boss is down: the run ends here and is saved. Leftover trash in this copy starts
+        if cleared and killed and killed >= total then
+            -- every boss is down: the run ends here and is saved. Leftover trash in this copy starts
             -- no new run; a reset or another boss (a wing you haven't done) does.
             print(TAG .. run.name .. " cleared in " .. Dur(run.elapsed or 0) .. ": run saved.")
-            db.cleared = { id = run.id, name = run.name, copy = run.copy, at = time(), bosses = run.bosses }
-            FinishRun()
+            spend.EndCleared(run)
             return
+        end
+        if cleared and not was then
+            -- the final boss is down but others aren't (killed out of order): the run keeps going, so the
+            -- rest still count. It ends when the last one is down, or when you leave the dungeon.
+            print(TAG .. "final boss down, " .. (total - killed) .. " to go: the run keeps going until they're down or you leave.")
         end
         if Render then Render() end
     end
@@ -5693,7 +5719,7 @@ local function BuildOptions()
         skills = "Skill points gained in professions and weapon skills.",
         rep = "Reputation gained per faction.",
         combat = "Share of time spent in combat, and number of fights.",
-        bosses = "Dungeon runs only: bosses killed and still to go, with the run time at each kill. Once the last boss is down the run is cleared, and it ends and is saved right away.",
+        bosses = "Dungeon runs only: bosses killed and still to go, with the run time at each kill. Once every boss is down the run is cleared, and it ends and is saved right away (final boss first: it ends 2 min after you leave).",
     }
     local MAIN = { time = true, xp = true, value = true, net = true }
 
@@ -7152,6 +7178,9 @@ ev:SetScript("OnUpdate", function(_, dt)
         local run = db.run
         if run and run.outsideSince and time() - run.outsideSince > RUN_GRACE then
             ok, err = pcall(FinishRun)
+            if not ok then spend.Oops("run", err) end
+        elseif run and run.outsideSince and run.finalOut and time() - run.outsideSince > FINAL_OUT then
+            ok, err = pcall(spend.EndCleared, run) -- out after the final boss and not back: the run is done
             if not ok then spend.Oops("run", err) end
         end
         if ses and not ses.paused then pcall(spend.Sample, ses) end -- one timeline point a minute for the session graph
