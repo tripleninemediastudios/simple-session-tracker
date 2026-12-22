@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.7.0
+## Unreleased
 
 - Auction profit: SST now remembers what you paid for items (auction buys, COD, vendor buys, and crafted items at what their mats cost you), account-wide. Auction deposits and cancel fees add to it; selling, vendoring or crafting with the items takes from it.
 - Profit tracker: when an item sells at the auction house, its real profit (what you got after the cut, minus what it cost you) shows in the Auction house row: "Profit on sales" with the return on what they cost, today and the last 7 days, all your characters so far, what you hold that's not sold yet, your bags at market, and your best flips. Click the row for a Profit list per item.
@@ -10,14 +10,17 @@
 - Reminders (each off by default, Settings > Reminders): gathering tracking is off, the sleeping bag's Well-Rested buff is running out, Well Fed is running out while leveling. One short chat line, never in a fight, in town, dead, on a flight or AFK.
 - What you paid is kept for up to 1,000 items; one untouched for 4 months is dropped. Vendor food, water and ammo aren't counted (they're used, not sold). A sale whose mail doesn't say how many sold is counted only for items that don't stack.
 - The flight, camp-fire and crafting bars redraw 10 times a second instead of every frame (less work while they show).
-- Fix: a mail error from the inbox (bags full) while a gold send was waiting no longer drops the send, so gold mailed to an alt isn't booked as postage.
-- New "Report a bug" button in settings (or `/sst bug`): a small window with the link to report a bug or ask for a feature, and a line with your version, game build and last saved errors, each ready to copy.
 - Auction prices can now come from Forever Profiteer too (its usual price), next to TSM and Auctionator. Pick which one is asked first under Settings > Extra rows (Prices); the others fill in items it doesn't know.
 - Drop rates: hover an item in an opened row (Loot, Professions) to see how often it came from each source: "1 per 3.2 kills" for mobs, "1.6 per node" for mining and herbs, per catch for fishing.
 - Farm goals: `/sst farm 40 Thorium Ore` (or shift-click the item) counts what you loot from then on, with items per hour and the time left. Progress shows when you hover the Loot rows or the item, and a chat line tells you when it's reached. `/sst farm` shows progress, `/sst farm off` clears them.
 - Your characters: hover "Your characters" at the bottom of the window title's list (or `/sst alts`) for each character's level, gold, rested XP (estimated while logged out) and when you last played it, plus your gold on all of them. Each character shows after its next login.
 - Best clear: a dungeon run with every boss down that beats your fastest one says "new best clear" in chat, and the run's hover shows your best time.
 - XP tooltip: under Rested XP, where your rested XP runs out (the level and how far into it) and how big the pool is in levels.
+
+## 1.7.0
+
+- Fix: a mail error from the inbox (bags full) while a gold send was waiting no longer drops the send, so gold mailed to an alt isn't booked as postage.
+- New "Report a bug" button in settings (or `/sst bug`): a small window with the link to report a bug or ask for a feature, and a line with your version, game build and last saved errors, each ready to copy.
 - Fix: killing a dungeon's final boss before the others (like Bazil Thredd before the rest of the Stockade) no longer ends the run. It keeps going, so the bosses after it still count, and it ends and is saved once every boss is down, or 2 minutes after you walk out (step out and back in sooner and it carries on). Dying after the final boss and coming back to life outside ends it the same way. With every boss down it still ends right at the last kill, as before.
 - Bosses drop-down: a green check marks each boss that's down (with the run time at the kill) and a grey dot each one still to go; the final boss is tagged "final". The row says "cleared" only when every boss is down, and "final boss" when the final one is down with others skipped.
 - The XP row now hides by itself at max level, since there's no XP left to gain. To keep it anyway, tick "XP" in settings on that character.
