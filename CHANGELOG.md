@@ -2,7 +2,8 @@
 
 ## Unreleased
 
-- Fix: killing a dungeon's final boss before the others (like Bazil Thredd before the rest of the Stockade) no longer ends the run. It keeps going, so the bosses after it still count, and it ends and is saved once every boss is down, or when you leave the dungeon. Killing them in order still ends the run at the final boss, as before.
+- Fix: killing a dungeon's final boss before the others (like Bazil Thredd before the rest of the Stockade) no longer ends the run. It keeps going, so the bosses after it still count, and it ends and is saved once every boss is down, or 2 minutes after you walk out (step out and back in sooner and it carries on). Dying after the final boss and coming back to life outside ends it the same way. With every boss down it still ends right at the last kill, as before.
+- Bosses drop-down: a green check marks each boss that's down (with the run time at the kill) and a grey dot each one still to go; the final boss is tagged "final". The row says "cleared" only when every boss is down, and "final boss" when the final one is down with others skipped.
 
 ## 1.6.0
 
