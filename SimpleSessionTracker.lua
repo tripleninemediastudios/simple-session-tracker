@@ -2518,9 +2518,15 @@ end
 local NO_EXPAND = { quests = true, combat = true, pvp = true }
 
 -- a row is shown when it's on in settings; Bosses only while the window shows a dungeon run
+-- the XP row hides by itself at max level (nothing left to gain), unless you tick it back on there
+function spend.XpHiddenAtMax()
+    local ok, lvl = pcall(UnitLevel, "player")
+    return ok and type(lvl) == "number" and lvl >= MaxLevel() and not db.xpAtMax
+end
 function spend.RowOn(k)
     if not db.rows[k] then return false end
     if k == "bosses" then return spend.BossRowShown(s) end
+    if k == "xp" and spend.XpHiddenAtMax() then return false end
     return true
 end
 
@@ -3102,6 +3108,7 @@ Render = function()
 
             if (db.rows.time and spend.SubTimerNow() ~= nil or false) ~= (spend.flightLaid or false) then Layout(); return end
             if spend.RowOn("bosses") ~= (spend.bossLaid or false) then Layout(); return end -- a dungeon run shown or not
+            if spend.RowOn("xp") ~= (spend.xpLaid or false) then Layout(); return end -- reached max level: the XP row goes
             if (db.rows.time and #spend.MealLines() or 0) ~= spend.mealLaid then Layout(); return end
             spend.SubTimerRow()
             spend.MealRows()
@@ -3224,6 +3231,7 @@ Layout = function()
     local subs = (db.expanded and spend.RowOn(db.expanded)) and math.max(1, math.min(#SubList(), db.subRows or 10, SUB_ROWS)) or 0
     laidOutSubs = 0
     spend.bossLaid = spend.RowOn("bosses")
+    spend.xpLaid = spend.RowOn("xp")
     spend.flightLaid = false
     if spend.flightRow then spend.flightRow:Hide() end
     spend.mealLaid = 0
@@ -5582,6 +5590,14 @@ local function BuildOptions()
         return cb
     end
     local function RowBox(key, label, tip)
+        if key == "xp" then
+            -- at max level the box shows whether the row is really there: ticking it shows the row anyway
+            local function AtMax() local ok, l = pcall(UnitLevel, "player") return ok and type(l) == "number" and l >= MaxLevel() end
+            return Box(label, function() return db.rows.xp and not (AtMax() and not db.xpAtMax) end, function(v)
+                if AtMax() then db.xpAtMax = v or nil; if v then db.rows.xp = true end else db.rows.xp = v end
+                Layout()
+            end, tip)
+        end
         return Box(label, function() return db.rows[key] end, function(v) db.rows[key] = v; Layout() end, tip) -- Layout redraws too
     end
     local function NumberBox(label, get, set, tip)
@@ -5608,7 +5624,7 @@ local function BuildOptions()
     end
     local ROW_TIPS = {
         time = "Session time. Hover it for start time and combat time.",
-        xp = "XP gained, per hour and time to level. Hover for kills, quest vs kill XP and rested XP.",
+        xp = "XP gained, per hour and time to level. Hover for kills, quest vs kill XP and rested XP. Hidden by itself at max level; tick it there to show it anyway.",
         quests = "Quests turned in with their XP and gold rewards.",
         value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted and vendor value at the top, then your items. Pickpocketing and quest rewards get their own lines.",
         lootah = "Gold looted plus what your looted items are worth at the auction house, from TSM (or Auctionator if TSM doesn't know the item). Items neither knows count at vendor price. Needs TSM or Auctionator; turn it on next to Loot (vendor) to see both.",

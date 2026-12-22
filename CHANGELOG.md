@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The XP row now hides by itself at max level, since there's no XP left to gain. To keep it anyway, tick "XP" in settings on that character.
+
 ## 1.6.0
 
 - `/sst` on its own now opens settings; `/sst help` lists the commands (as `/sst` did before).
