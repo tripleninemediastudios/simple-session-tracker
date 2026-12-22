@@ -26,6 +26,7 @@
 - The XP row now hides by itself at max level, since there's no XP left to gain. To keep it anyway, tick "XP" in settings on that character.
 - Fix: the `/sst help` line showed "partyaid" for the report channels (the game read "|r" as a color code); it now reads say/party/raid/guild.
 - `/sst week` leaves out XP for a week with none (at max level), and `/sst scale` says the scale it set.
+- Fix: time and gold inside a building in town (an inn, a town hall) count toward its zone. The game names the building there, so "Darkshire Town Hall" or "Lakeshire Inn" showed up as zones of their own in the Zones row and in repairs by zone.
 
 ## 1.6.0
 

@@ -828,7 +828,26 @@ function spend.MyKey()
     end
     return key
 end
+-- the zone you're in. Inside a building (an inn, a town hall) the game names the building, so outside a
+-- dungeon the map is walked up to its zone ("Darkshire Town Hall" counts as Duskwood). In a dungeon: its name.
 function spend.ZoneName()
+    local inside = IsInInstance and IsInInstance()
+    if not inside and C_Map and C_Map.GetBestMapForUnit and C_Map.GetMapInfo then
+        local ok, name = pcall(function()
+            local id, below = C_Map.GetBestMapForUnit("player"), nil
+            for _ = 1, 6 do -- a building's map, then its parent: never more than a few steps
+                if not spend.Seen(id) or not id then return below end
+                local info = C_Map.GetMapInfo(id)
+                if type(info) ~= "table" then return below end
+                local kind = info.mapType or 3
+                if kind <= 2 then return below or info.name end -- reached a continent: the map below it names the place
+                if kind ~= 5 or not info.parentMapID then return info.name end -- a zone, or its own place (the tram)
+                below, id = info.name, info.parentMapID -- a building or cave (micro map): its zone is the parent
+            end
+            return below
+        end)
+        if ok and spend.Seen(name) and type(name) == "string" and name ~= "" then return name end
+    end
     local z = GetRealZoneText and GetRealZoneText()
     return (spend.Seen(z) and z ~= "" and z) or "Unknown"
 end
@@ -1622,9 +1641,7 @@ end
 function spend.ZoneTick(dt)
     local ses = db.session
     if not ses then return end
-    local z = GetRealZoneText and GetRealZoneText() or ""
-    if issecretvalue and issecretvalue(z) then z = "" end -- hidden zone name: counts as Unknown
-    if z == "" then z = "Unknown" end
+    local z = spend.ZoneName() -- a building in town counts as its zone; a hidden name counts as Unknown
     local cur = { ses = ses, xp = ses.xp, gold = ses.coin + ses.loot, kills = ses.kills }
     local last = spend.zlast
     spend.zlast = cur
