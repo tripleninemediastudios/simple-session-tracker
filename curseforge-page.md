@@ -25,7 +25,7 @@ Four rows are on by default. Turn the others on in settings.
 | Loot (auction) *(extra)* | Gold looted plus what your loot is worth at the auction house, from TSM or Auctionator (pick which in settings, TSM by default). Turn it on next to Loot (vendor) to see both |
 | Quests *(extra)* | Quests turned in, with their XP and gold |
 | Expenses *(extra)* | Repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank and stable slots |
-| Zones *(extra)* | Time in each zone with XP and gold per hour there, to find the best place to level or farm |
+| Zones *(extra)* | Time in each zone with XP and gold per hour there, to find the best place to level or farm (time inside an inn or town hall counts toward its zone) |
 | Auction house *(extra)* | Net auction house gold. Click it for items sold and bought (gold and count), deposits and fees, and failed auctions (expired or canceled) per item |
 | Professions *(extra)* | One line per profession, gathering and crafting together: what you gathered and what it's worth, and for crafting the time spent, what the mats cost vs. what you made is worth, and the profit. Uses auction prices from TSM or Auctionator if you have one, otherwise vendor prices |
 | Skill-ups *(extra)* | Skill points gained per profession and weapon skill |
@@ -38,7 +38,7 @@ Hover a line in an opened row for more: items show the game's own item tooltip, 
 Hover any row for details, like XP per kill, kills to level, best drops and loot by quality.
 
 ### Dungeon runs, history and graphs
-- **Dungeon runs:** each dungeon or raid run is tracked on its own, and the session keeps counting too. The run timer starts with your first kill, not when you zone in. Inside, the window shows the run. Leave and walk back in (corpse run, hearth to town, a quick repair) and the run pauses, then carries on where it was. It ends and is saved when you reset the dungeon, when you enter a different dungeon, after 90 minutes outside, or with `/sst endrun` (handy after a reset by the party leader).
+- **Dungeon runs:** each dungeon or raid run is tracked on its own, and the session keeps counting too. The run timer starts with your first kill, not when you zone in. Inside, the window shows the run. Leave and walk back in (corpse run, hearth to town, a quick repair) and the run pauses, then carries on where it was. It ends and is saved when every boss is down (see Bosses), when you reset the dungeon, when you enter a different dungeon, after 90 minutes outside, or with `/sst endrun` (handy after a reset by the party leader).
 - **Bosses:** a Bosses row in dungeon and raid runs shows bosses killed out of the total ("4/20"). Click it for each boss: a green check for one that's down, with the run time at the kill, or a grey dot for one still to go; the final boss is tagged. Rare, summoned and event bosses show when killed but don't count, and in dungeons with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme) only the wings you've fought in count. With every boss down the run is cleared: it ends and is saved right away (leftover trash starts no new run; a reset does). Killed the final boss before the others? The run keeps going, and ends 2 minutes after you walk out.
 - **Battlegrounds:** each battleground or arena is saved like a run, with win or loss.
 - **History:** pressing reset keeps the old session. Click the window title to switch between the current session, past sessions, dungeon runs and single days. Everything is kept.
