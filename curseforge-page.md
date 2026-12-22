@@ -22,12 +22,12 @@ Four rows are on by default. Turn the others on in settings.
 | **XP** | XP gained, XP per hour, time to next level (and to 60 when you hover) and a "rested" tag. Hidden by itself at max level (tick it in settings to keep it). Click it for XP by mob (with kill counts) and quest XP |
 | **Loot (vendor)** | Gold looted (from mobs, chests, group shares and quest rewards) plus the vendor value of looted items. Click it for gold by source and items with counts |
 | **Net gold** | Your real gold change: everything gained minus everything spent. Click it for Gained and Spent by type. Auction sales and Mail from players are separate lines; gold mailed between your own characters is a transfer and isn't counted unless you turn that on (gold to and from other players counts). Click Mail from players for gold by sender (your characters marked alt), items received, COD paid, gold sent and postage |
-| Loot (auction) *(extra)* | Gold looted plus what your loot is worth at the auction house, from TSM or Auctionator (pick which in settings, TSM by default). Turn it on next to Loot (vendor) to see both |
+| Loot (auction) *(extra)* | Gold looted plus what your loot is worth at the auction house, from TSM, Forever Profiteer or Auctionator (pick which in settings, TSM by default). Turn it on next to Loot (vendor) to see both |
 | Quests *(extra)* | Quests turned in, with their XP and gold |
 | Expenses *(extra)* | Repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank and stable slots |
 | Zones *(extra)* | Time in each zone with XP and gold per hour there, to find the best place to level or farm |
 | Auction house *(extra)* | Net auction house gold. Click it for items sold and bought (gold and count), deposits and fees, and failed auctions (expired or canceled) per item |
-| Professions *(extra)* | One line per profession, gathering and crafting together: what you gathered and what it's worth, and for crafting the time spent, what the mats cost vs. what you made is worth, and the profit. Uses auction prices from TSM or Auctionator if you have one, otherwise vendor prices |
+| Professions *(extra)* | One line per profession, gathering and crafting together: what you gathered and what it's worth, and for crafting the time spent, what the mats cost vs. what you made is worth, and the profit. Uses auction prices from TSM, Forever Profiteer or Auctionator if you have one, otherwise vendor prices |
 | Skill-ups *(extra)* | Skill points gained per profession and weapon skill |
 | Reputation *(extra)* | Reputation gained per faction |
 | Combat *(extra)* | Share of time in combat, number of fights, average fight |
@@ -47,12 +47,19 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 - **Sleeping bag and campfire timers:** in a sleeping bag, a bar counts down until your Well-Rested stacks are full. At a campfire, it counts down the minute until your camp buffs start.
 - **Eating & drinking timer:** while you eat or drink, a bar counts down the meal and shows your health and mana. It turns green with "you can get up" once there's nothing more to gain: you're full, and any Well Fed buff from buff food has landed. Getting attacked or standing up just ends it.
 - **AFK timer:** the moment you go AFK, a bar under the Time row counts up how long you've been away.
+- **Auction profit:** SST remembers what you paid for items: auction buys, COD, vendor buys, and crafted items at what their mats cost you (account-wide). When an item sells, the Auction house row shows its real profit after the cut and what it cost, for the session, today, the last 7 days and all your characters, plus what you hold that's not sold yet, your bags at market and your best flips.
+- **Flip and crafting calculators:** item tooltips show what you paid, the break-even price after the 5% auction cut, a target price for your margin and the profit at the market price. Recipe tooltips show what the mats cost and the profit per craft (and for the number you asked to make). At the auction house, other items show their usual price (from your own sales first) and what to buy under.
+- **Reminders** (each optional, off by default): gathering tracking is off, the sleeping bag buff or Well Fed is running out. One short chat line, never in a fight, in town or AFK.
 - **Auction house undercut:** when you place an item to sell, or click a listing, the price filled in goes 1 copper under it, so you're the cheapest. A listing that's only yours and prices you type are left alone. On by default.
 - **Crafting timer:** while you craft, a bar shows how many are done of how many you asked for (12/30 with Create All) and the time left for the whole batch.
 - **Timer bars anywhere:** the flight, sleeping bag, campfire, eating and crafting bars show under the Time row, also in dungeon runs. Each can be turned off, and they can also be shown as their own small bars you drag anywhere.
 - **Lifetime totals (optional):** a running total for this character and one for your whole account that never resets and keeps counting while the session is paused. You're asked once; change it any time in settings.
 - **Weekly summary:** the first time you log in on a new week, a one-line recap of last week in your chat (only you see it).
 - **Sources window:** bars showing which mobs give you the most XP or gold.
+- **Drop rates:** hover an item in an opened row to see how often it dropped from each source ("1 per 3.2 kills", "1.6 per node").
+- **Farm goals:** `/sst farm 40 Thorium Ore` tracks what you loot toward a target, with items per hour and the time left.
+- **Your characters:** every character's level, gold, rested XP and when you last played it, in one list (bottom of the window title's list).
+- **Best clears:** your fastest full clear of each dungeon, with "new best clear" when you beat it.
 
 ### Buttons
 **Title bar** (left to right)
@@ -68,7 +75,7 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 **Minimap button:** left-click to show or hide, right-click for settings, shift-click to reset, drag to move.
 
 ### Settings
-Choose rows, what the PvP row shows, and where auction prices come from (TSM or Auctionator). Turn each timer bar on or off (flight, sleeping bag, campfire, eating & drinking, crafting, AFK) and choose to also show any of them as its own bar you can drag anywhere on screen. Also: per-hour rates, time to level, show copper on amounts of 1 gold or more, counting gold mailed between your characters, lock, minimap button, size, width and background opacity, recording dungeon runs and battlegrounds, pausing while AFK (the Time tooltip shows your AFK time either way), resetting on login, undercutting auction house prices, and gold and XP per hour goals: your rate turns green when you beat the goal and orange when you're under it. The XP goal rises as you level; set its pace with a slider from Relaxed to Top levelers, with a red Power farming end. It's on by default at the suggested pace. **Restore defaults** puts everything back to the recommended set and keeps your data.
+Choose rows, what the PvP row shows, and where auction prices come from (TSM, Forever Profiteer or Auctionator). Turn each timer bar on or off (flight, sleeping bag, campfire, eating & drinking, crafting, AFK) and choose to also show any of them as its own bar you can drag anywhere on screen. Also: per-hour rates, time to level, show copper on amounts of 1 gold or more, counting gold mailed between your characters, lock, minimap button, size, width and background opacity, recording dungeon runs and battlegrounds, pausing while AFK (the Time tooltip shows your AFK time either way), resetting on login, undercutting auction house prices, and gold and XP per hour goals: your rate turns green when you beat the goal and orange when you're under it. The XP goal rises as you level; set its pace with a slider from Relaxed to Top levelers, with a red Power farming end. It's on by default at the suggested pace. **Restore defaults** puts everything back to the recommended set and keeps your data.
 
 ### Commands
 | Command | Does |
@@ -88,6 +95,8 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM or 
 | `/sst week` | Show last week's and this week's summary |
 | `/sst goal gold 10` / `/sst goal xp 60000` / `/sst goal xp auto` / `/sst goal xp 120%` / `/sst goal off` | Set per-hour goals (auto or 120% = an XP goal that rises as you level, at that pace) |
 | `/sst bug` | Report a bug: the link, plus your version and last errors to copy |
+| `/sst farm 40 Thorium Ore` / `/sst farm` / `/sst farm off` | Set a farm goal (or shift-click an item), see progress, clear goals |
+| `/sst alts` | Open the list to see your characters |
 | `/sst report` (`say`, `party`, `raid`, `guild`) | Post a one-line summary to chat |
 | `/sst minimap` | Show or hide the minimap button |
 | `/sst scale 1.2` | Resize (0.5 to 2) |

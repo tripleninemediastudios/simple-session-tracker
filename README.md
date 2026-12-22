@@ -9,6 +9,8 @@ A small World of Warcraft addon (Classic / WoW Forever) that tracks your play se
 - **History:** past sessions, runs and every day are kept. Click the window title to switch between them.
 - **Graph:** days, weeks or months, for one character or all of them. Pick from 16 stats and show them as a line or bars, per hour or as a running total.
 - **Sources window:** which mobs give the most XP or gold.
+- **Auction profit:** remembers what you paid for items (bought or crafted), shows the real profit when they sell, and puts break-even and profit in item and recipe tooltips.
+- **Reminders** (optional): gathering tracking off, sleeping bag or Well Fed running out.
 - **Auction house undercut** (on by default): a price filled in from a listing on the default auction house goes 1 copper under it. A listing that's only yours and typed prices are left alone.
 
 Title bar: padlock (lock), gear (settings), pause/play, reset, hide. Minimap button: left-click show/hide, right-click settings, shift-click reset, drag to move. Commands: `/sst` opens settings, `/sst help` lists the rest (`/sst defaults` resets the settings).
