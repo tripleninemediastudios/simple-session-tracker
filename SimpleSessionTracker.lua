@@ -1690,7 +1690,7 @@ function spend.CraftOpen(kind)
     if c.prof == "UNKNOWN" or c.prof == "" then c.prof = nil end
 end
 -- What an item is worth, in copper each: the auction price from TSM, Forever Profiteer or Auctionator (all optional;
--- the "Prices" setting picks which is asked first, TSM by default, the others fill gaps),
+-- the "Prices from" setting picks which is asked first, TSM by default, the others fill gaps),
 -- otherwise what a vendor pays. Second value: the vendor price; third: true if AH.
 spend.priceFrom = {
     tsm = function(id)
@@ -2684,23 +2684,24 @@ do
         local lv = c.rested / c.restMax
         if c.seen and (c.level or 0) < MaxLevel() then
             local hours = math.max(0, time() - c.seen) / 3600
-            lv = math.min(1.5, lv + hours / 8 * 0.05 * (c.resting and 1 or 0.25))
+            lv = math.max(lv, math.min(1.5, lv + hours / 8 * 0.05 * (c.resting and 1 or 0.25)))
         end
         return lv
     end
     function spend.AltsTip()
         local acct = SimpleSessionTrackerAccountDB
-        local list = {}
-        for key, c in pairs(acct and acct.chars or {}) do if c.level then list[#list + 1] = c end end
+        local list, me = {}, acct and acct.chars and acct.chars[spend.MyKey()]
+        for _, c in pairs(acct and acct.chars or {}) do if c.level then list[#list + 1] = c end end
         table.sort(list, function(a, b) return (a.seen or 0) > (b.seen or 0) end)
         TipTitle("Your characters", "From each character's last visit with Simple Session Tracker.")
         local total = 0
         for _, c in ipairs(list) do
             local color = RAID_CLASS_COLORS and c.class and RAID_CLASS_COLORS[c.class]
-            local name = (color and color.colorStr and ("|c" .. color.colorStr .. (c.name or "?") .. "|r")) or (c.name or "?")
+            local name = (c.name or "?") .. (c.second and (" " .. c.second) or "")
+            if color and color.colorStr then name = "|c" .. color.colorStr .. name .. "|r" end
             local r = spend.AltRested(c)
-            local mine = c.name == UnitName("player")
-            GameTooltip:AddDoubleLine(name .. "  |cff999999" .. c.level .. "|r", Money(c.gold or 0, true), 1, 1, 1, 1, 1, 1)
+            local mine = c == me
+            GameTooltip:AddDoubleLine(name .. "  |cff999999" .. c.level .. "|r", c.gold and Money(c.gold, true) or "|cff999999log in once|r", 1, 1, 1, 1, 1, 1)
             GameTooltip:AddDoubleLine("    |cff999999" .. (mine and "playing now" or (c.seen and ("last played " .. date("%b %d %H:%M", c.seen)) or "")) .. "|r",
                 r and r > 0 and ("|cff4da6ff" .. string.format("%.2f", r) .. " lvl rested|r") or "", 1, 1, 1, 1, 1, 1)
             total = total + (c.gold or 0)
@@ -2709,36 +2710,63 @@ do
         if #list == 0 then GameTooltip:AddLine("Nothing saved yet: log in on each character once.", 0.6, 0.6, 0.6, true) end
     end
     function spend.AltSave(me)
+        me.seen = time()
+        if spend.leaving then return end -- logging out: the game already says 0 gold and 0 XP, so the last known stay
         local lvl = UnitLevel("player")
         if type(lvl) == "number" and not (issecretvalue and issecretvalue(lvl)) then me.level = lvl end
         local g = GetMoney and GetMoney()
         if type(g) == "number" and not (issecretvalue and issecretvalue(g)) then me.gold = g end
         local r, mx = GetXPExhaustion and GetXPExhaustion() or 0, UnitXPMax("player")
-        if not (issecretvalue and (issecretvalue(r) or issecretvalue(mx))) then me.rested, me.restMax = r or 0, mx end
+        if not (issecretvalue and (issecretvalue(r) or issecretvalue(mx))) and mx and mx > 0 then me.rested, me.restMax = r or 0, mx end
         local resting = IsResting and IsResting()
         if not (issecretvalue and issecretvalue(resting)) then me.resting = resting and true or nil end
-        me.seen = time()
     end
+    -- gold, rested XP and being in an inn are saved as they change, so a logout right after isn't missed
+    local w = CreateFrame("Frame")
+    for _, e in ipairs({ "PLAYER_MONEY", "PLAYER_UPDATE_RESTING", "UPDATE_EXHAUSTION" }) do pcall(w.RegisterEvent, w, e) end
+    w:SetScript("OnEvent", function()
+        local acct = SimpleSessionTrackerAccountDB
+        local me = db and acct and acct.chars and acct.chars[spend.MyKey()]
+        if me then spend.Try("characters", spend.AltSave, me) end
+    end)
 
-    -- Best clear per dungeon: when a cleared run (every boss down) beats your fastest one, "new best!"
-    function spend.BestClear(run)
-        if not (run and run.cleared and type(run.id) == "number" and (run.elapsed or 0) >= 30) then return end
-        -- every boss down (the final boss first with some skipped isn't a clear to compare); such a run
-        -- ends at its last kill, so its time is the clear time
+    -- Best clear per dungeon (per wing where it has wings): when a cleared run (every boss down) beats your
+    -- fastest one, "new best!". The final boss first with some skipped isn't a clear to compare; a run with every
+    -- boss down ends at its last kill, so its time is the clear time.
+    local function Clear(run)
+        if type(run) ~= "table" or not run.cleared or run.demo or (run.elapsed or 0) < 30 then return nil end
+        local key, wing = spend.ClearKey(run)
         local killed, total = spend.BossCount(run)
-        if not (killed and killed >= total) then return end
-        db.bestClears = db.bestClears or {}
-        local b = db.bestClears[run.id]
-        if not b or run.elapsed < b.t then
-            if b then print(TAG .. "new best clear for " .. run.name .. ": " .. Dur(run.elapsed) .. " (was " .. Dur(b.t) .. ").") end
-            db.bestClears[run.id] = { t = math.floor(run.elapsed), at = run.ended or time(), name = run.name }
-            run.best = true
+        if key and killed and killed >= total then return key, wing end
+    end
+    local function Best(key) -- the first time: from the runs already saved
+        db.bestRuns = db.bestRuns or {}
+        if not db.bestRuns[key] then
+            for _, r in ipairs(db.history or {}) do
+                local b = db.bestRuns[key]
+                if Clear(r) == key and (not b or r.elapsed < b.t) then
+                    db.bestRuns[key] = { t = math.floor(r.elapsed), at = r.ended, name = r.name }
+                end
+            end
         end
+        return db.bestRuns[key]
+    end
+    function spend.BestClear(run)
+        local key, wing = Clear(run)
+        if not key then return end
+        run.ended = run.ended or time()
+        local b = Best(key)
+        if b and run.elapsed >= b.t then return end
+        if b then print(TAG .. "new best clear for " .. run.name .. (wing and (" (" .. wing .. ")") or "") .. ": " .. Dur(run.elapsed) .. " (was " .. Dur(b.t) .. ").") end
+        db.bestRuns[key] = { t = math.floor(run.elapsed), at = run.ended, name = run.name }
     end
     function spend.BestClearLine(seg)
-        local b = db.bestClears and type(seg.id) == "number" and not seg.pvp and db.bestClears[seg.id]
+        if type(seg.id) ~= "number" or seg.pvp then return end
+        local key = spend.ClearKey(seg)
+        local b = key and Best(key)
         if not b then return end
-        TipLine("Best clear", Dur(b.t) .. (seg.best and "  |cff66ff66this run|r" or ""))
+        local mine = seg.ended and seg.ended == b.at and math.floor(seg.elapsed) == b.t
+        TipLine("Best clear", Dur(b.t) .. (mine and "  |cff66ff66this run|r" or ""))
     end
 end
 
@@ -4558,6 +4586,19 @@ do
         end
         return t
     end
+    -- what a run's clear time is compared by: the dungeon, and the wing or wings it was in. Nil before the first
+    -- kill where there are wings (not known yet), and for a dungeon the list doesn't know. Second value: the wings
+    function spend.ClearKey(seg)
+        local data = Data(seg)
+        if not data then return nil end
+        if not HasWings(data) then return seg.id end
+        local names = {}
+        for w in pairs(Touched(seg, data)) do names[#names + 1] = w end
+        if #names == 0 then return nil end
+        table.sort(names)
+        local wing = table.concat(names, " + ")
+        return seg.id .. ":" .. wing, wing ~= "" and wing or nil
+    end
     -- the row shows for a dungeon run (live or saved) the list knows, or one with a boss kill
     function spend.BossRowShown(seg)
         if type(seg) ~= "table" or seg.pvp or type(seg.id) ~= "number" then return false end
@@ -4908,7 +4949,13 @@ function spend.Cleanup()
     end
     Trim(db.days)
     local acct = SimpleSessionTrackerAccountDB
-    for _, ch in pairs(acct and acct.chars or {}) do if type(ch) == "table" then Trim(ch.days) end end
+    for _, ch in pairs(acct and acct.chars or {}) do
+        if type(ch) == "table" then
+            Trim(ch.days)
+            -- a test build saved zeros at logout: unknown until that character's next login
+            if ch.restMax == 0 then ch.rested, ch.restMax = nil, nil; if ch.gold == 0 then ch.gold = nil end end
+        end
+    end
     -- pretend runs a pre-release test build added (/sst demo) never stay in your runs
     for i = #(db.history or {}), 1, -1 do if type(db.history[i]) == "table" and db.history[i].demo then table.remove(db.history, i) end end
     -- the window was showing a past session, run or day that's gone now: back to this session
@@ -4916,6 +4963,7 @@ function spend.Cleanup()
     db.mealDebug, db.mealLog = nil, nil -- old meal timer diagnostics, no longer used
     db.ahUndercutSilver = nil -- the 1 silver undercut option was dropped
     db.demoLog = nil -- self-test results from a pre-release test build
+    db.bestClears = nil -- test builds counted some partial clears; rebuilt as bestRuns from your saved runs
 end
 
 -- the session's timeline: one sample a minute (thinned past 12 hours), drawn by the "This session" view
@@ -8086,6 +8134,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         CheckZone()
     elseif event == "PLAYER_LOGOUT" then
         db.lastSeen = time()
+        spend.leaving = true
         pcall(spend.FlightSave)
         SyncAccount(false)
     elseif event == "PLAYER_XP_UPDATE" then
@@ -8365,7 +8414,8 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "farm" then
         spend.FarmCmd((input or ""):match("^%S*%s*(.-)$"))
     elseif cmd == "alts" or cmd == "chars" then
-        SetShown(true); ToggleMenu()
+        SetShown(true)
+        if not (menu and menu:IsShown()) then ToggleMenu() end
         print(TAG .. "hover \"Your characters\" at the bottom of the list.")
     elseif cmd == "report" then
         Report(arg)

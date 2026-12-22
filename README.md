@@ -19,7 +19,7 @@ Read-only: it listens to game events and draws text, no libraries. The one excep
 The full player-facing description is in `curseforge-page.md`. Changes are listed in `CHANGELOG.md`.
 
 ## Install
-Download from CurseForge, or copy `SimpleSessionTracker.toc`, `SimpleSessionTracker.lua` and `icon.tga` into `World of Warcraft\_forever_\Interface\AddOns\SimpleSessionTracker\`, then restart the game.
+Download from CurseForge, or copy `SimpleSessionTracker.toc`, every `.lua` file and `icon.tga` into `World of Warcraft\_forever_\Interface\AddOns\SimpleSessionTracker\`, then restart the game.
 
 ## Development
 - Work on the `dev` branch; it is merged to `main` for a release. Every push builds a test zip (Actions, "Test build"), and nothing is uploaded.
