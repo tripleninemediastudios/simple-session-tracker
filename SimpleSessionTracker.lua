@@ -44,8 +44,6 @@ local DEFAULTS = {
     ahUndercut = true, -- default auction house: the price filled in from a listing (auto or clicked) is put 1 copper under it
     prTips = true, -- item and recipe tooltips: what you paid, break-even, profit at market (Profit.lua)
     prMargin = 10, -- target profit margin in percent, for the tooltip's target price
-    remindGather = false, remindRest = false, remindFed = false, -- buff reminders (Reminders.lua), each off by default
-    remindMin = 2, -- "about to run out": minutes left
     flightTimer = true,
     flightBar = false,
     countAltMail = false, -- gold mailed between your own characters is a transfer: not in Net gold unless turned on
@@ -3766,7 +3764,7 @@ local function RestoreDefaults()
     db.xpAtMax = nil -- the XP row hides at max level again
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahUndercut", "prTips", "prMargin", "remindGather", "remindRest", "remindFed", "remindMin" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahUndercut", "prTips", "prMargin" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -6100,16 +6098,6 @@ local function BuildOptions()
             end
         end
     end
-    y = y - 6
-    Section("Reminders")
-    Box("Gathering tracking is off", function() return db.remindGather end, function(v) db.remindGather = v end,
-        "A short chat line when you know Find Herbs or Find Minerals but neither is on. Not in town, in a fight, dead, on a flight or AFK; again only after 15 minutes.")
-    Box("Sleeping bag buff running out", function() return db.remindRest end, function(v) db.remindRest = v end,
-        "A short chat line when the sleeping bag's Well-Rested buff is about to run out, and when it has run out.")
-    Box("Well Fed running out (leveling)", function() return db.remindFed end, function(v) db.remindFed = v end,
-        "A short chat line when Well Fed is about to run out or has run out, while you're under max level.")
-    NumberBox("Minutes before it runs out", function() return db.remindMin or 2 end, function(v) db.remindMin = math.max(1, math.min(60, v > 0 and v or 2)) end,
-        "How early the \"running out\" reminders come (1 to 60 minutes).")
     local col1Y = y
 
     -- column 2: the timer bars, then how the window looks
@@ -8372,14 +8360,14 @@ do
     end
 end
 
--- the addon's other files (Profit.lua, Reminders.lua) share the helpers through the addon's own table
+-- the addon's other file (Profit.lua) shares the helpers through the addon's own table
 do
     local _, ns = ...
     if type(ns) == "table" then
         ns.spend = spend
         ns.api = { DB = function() return db end, Seg = function() return s end, Each = Each, AddTo = AddTo,
             Money = Money, SignedMoney = SignedMoney, TipTitle = TipTitle, TipLine = TipLine, Top = Top, SumTbl = SumTbl,
-            TAG = TAG, aura = aura, IsLive = IsLive, MaxLevel = MaxLevel, SpellName = SpellName,
+            TAG = TAG, IsLive = IsLive,
             Render = function() Render() end }
     end
 end

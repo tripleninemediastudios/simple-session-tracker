@@ -7,7 +7,6 @@
 - Flip calculator: an item you bought or crafted shows in its tooltip what you paid, the break-even price after the 5% auction cut, a target price (10% margin, change it under Settings > Auction house) and the profit at the market price now.
 - Crafting calculator: a recipe's tooltip shows what its mats cost (what you paid, else the market or vendor price), the break-even price, and the profit per craft, also for the number you asked to make.
 - At the auction house, other items show their usual price (from your own sales first, else the price addon, with how much history backs it) and what to buy under for your margin.
-- Reminders (each off by default, Settings > Reminders): gathering tracking is off, the sleeping bag's Well-Rested buff is running out, Well Fed is running out while leveling. One short chat line, never in a fight, in town, dead, on a flight or AFK.
 - What you paid is kept for up to 1,000 items; one untouched for 4 months is dropped. Vendor food, water and ammo aren't counted (they're used, not sold). A sale whose mail doesn't say how many sold is counted only for items that don't stack.
 - The flight, camp-fire and crafting bars redraw 10 times a second instead of every frame (less work while they show).
 - Auction prices can now come from Forever Profiteer too (its usual price), next to TSM and Auctionator. Pick which one is asked first under Settings > Extra rows (Prices); the others fill in items it doesn't know.
