@@ -841,8 +841,8 @@ function spend.ZoneName()
                 if type(info) ~= "table" then return below end
                 local kind = info.mapType or 3
                 if kind <= 2 then return below or info.name end -- reached a continent: the map below it names the place
-                if kind ~= 5 or not info.parentMapID then return info.name end -- a zone, or its own place (the tram)
-                below, id = info.name, info.parentMapID -- a building or cave (micro map): its zone is the parent
+                if (kind ~= 4 and kind ~= 5) or not info.parentMapID then return info.name end -- a zone (or an orphan map)
+                below, id = info.name, info.parentMapID -- a building, cave or open-world dungeon map: its zone is the parent
             end
             return below
         end)
