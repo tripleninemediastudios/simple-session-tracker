@@ -7,7 +7,7 @@
 local ADDON_TITLE = "Simple Session Tracker"
 local TAG = "|cff4da6ffSimple Session Tracker|r "
 local ROW_H, WIDTH, TITLE_H = 18, 250, 20
-local PAGE = 15               -- runs / sessions listed at a time (all are kept)
+local PAGE = 10               -- runs / sessions listed at a time (all are kept)
 local SUB_ROWS = 30           -- most lines under a clicked row (the "Lines under an opened row" setting; scroll for more)
 local SUB_MAX = 100           -- most lines kept in that list
 local SUB_H = 14
@@ -35,6 +35,8 @@ local DEFAULTS = {
     weeklyRecap = true,
     recordDungeons = true,
     recordPvP = true,
+    recordZones = true, -- each visit to a zone recorded on its own (visits = saved, zoneOpen = running or just left)
+    visits = {}, zoneOpen = {},
     history = {},
     sessions = {},
     view = "session",
@@ -234,12 +236,15 @@ do
     end
 end
 
--- Everything that happens counts into the session, today, and the dungeon run while you're inside it.
+-- Everything that happens counts into the session, today, the dungeon run while you're inside it, and the
+-- visit to the zone you're in.
 local function Each(fn)
     fn(db.session)
     fn(Today())
     local run = db.run
     if run and not run.outsideSince then fn(run) end
+    local visit = db.zoneNow and db.zoneOpen[db.zoneNow] -- the zone you're in (see spend.VisitTick)
+    if visit then fn(visit) end
     -- lifetime totals (opt-in, account-wide setting): this character and the whole account
     local acct = SimpleSessionTrackerAccountDB
     if acct and acct.lifetime == true and db.life and acct.life then fn(db.life); fn(acct.life) end
@@ -249,10 +254,12 @@ local function AddTo(tbl, key, v)
     tbl[key] = (tbl[key] or 0) + v
 end
 
--- views: "session", "run" (the current dungeon run), "h:3" (a saved run), "p:2" (a past session)
+-- views: "session", "run" (the current dungeon run), "zone" (the visit to the zone you're in), "h:3" (a saved
+-- run), "v:3" (a saved zone visit), "p:2" (a past session)
 local function ViewSeg(v)
     if v == "session" then return db.session end
     if v == "run" then return db.run end
+    if v == "zone" then return db.zoneNow and db.zoneOpen[db.zoneNow] or nil end
     if v == "life" then return db.life end
     if v == "acct" then return SimpleSessionTrackerAccountDB and SimpleSessionTrackerAccountDB.life end
     if type(v) == "string" then
@@ -260,12 +267,13 @@ local function ViewSeg(v)
         local kind, i = v:match("^(%a):(%d+)$")
         i = tonumber(i)
         if kind == "h" then return db.history[i] end
+        if kind == "v" then return db.visits[i] end
         if kind == "p" then return db.sessions[i] end
     end
 end
 
 local function IsLive()
-    return db.view == "session" or db.view == "run"
+    return db.view == "session" or db.view == "run" or db.view == "zone"
 end
 
 local function SegmentName(v)
@@ -1640,6 +1648,7 @@ function spend.ZoneTick(dt)
     local ses = db.session
     if not ses then return end
     local z = spend.ZoneName() -- a building in town counts as its zone; a hidden name counts as Unknown
+    spend.zoneSeen = z -- for VisitTick, which runs right after
     local cur = { ses = ses, xp = ses.xp, gold = ses.coin + ses.loot, kills = ses.kills }
     local last = spend.zlast
     spend.zlast = cur
@@ -1648,12 +1657,82 @@ function spend.ZoneTick(dt)
     local counting = not ses.paused
     if not counting and dxp + dgold + dkills == 0 and #spend.lifeList == 0 then return end
     Each(function(t)
+        if t.visit and t.name ~= z then return end -- the second you cross a border
         t.zones = t.zones or {}
         local e = t.zones[z]
         if not e then e = { t = 0, xp = 0, gold = 0, kills = 0 }; t.zones[z] = e end
-        if counting or spend.IsLife(t) then e.t = e.t + dt end
+        if (counting and not t.waiting) or spend.IsLife(t) then e.t = e.t + dt end
         e.xp, e.gold, e.kills = e.xp + dxp, e.gold + dgold, e.kills + dkills
     end)
+end
+
+-- Zone visits: each time you enter a zone it's recorded on its own, like a dungeon run, while the session (and
+-- everything else) keeps counting. A visit waits, clock stopped, for the first kill, XP or looted gold. Leaving
+-- pauses it; back within ZONE_GRACE it carries on, else it's saved as ended when you left. Logging out counts as
+-- leaving (seen = the last second you were there). Dungeons and battlegrounds are runs, not visits, and flight
+-- paths only pass over. db.zoneOpen holds the open visits by zone name, db.zoneNow the one you're in.
+spend.ZONE_GRACE = 300
+function spend.VisitEnd(name)
+    local v = db.zoneOpen[name]
+    db.zoneOpen[name] = nil
+    if db.zoneNow == name then db.zoneNow = nil end
+    if not v or v.waiting or v.elapsed < 60 then return end -- nothing happened, or only passing through
+    v.ended, v.seen = v.seen or time(), nil
+    table.insert(db.visits, 1, v)
+    ShiftView("v")
+end
+function spend.VisitNew(name)
+    local v = NewSegment(name)
+    v.visit, v.waiting = true, true
+    db.zoneOpen[name] = v
+    return v
+end
+function spend.VisitTick()
+    local open, now, z = db.zoneOpen, time(), nil
+    for name, v in pairs(open) do
+        if not db.recordZones or now - (v.seen or now) > spend.ZONE_GRACE then spend.VisitEnd(name) end
+    end
+    if db.recordZones and not (IsInInstance and IsInInstance()) and not (UnitOnTaxi and UnitOnTaxi("player")) then
+        z = spend.zoneSeen
+        if z == "Unknown" then return end -- the name can't be read right now: stay as we are
+    end
+    if db.zoneNow ~= z then
+        local old = db.zoneNow and open[db.zoneNow]
+        if old and old.waiting then open[db.zoneNow] = nil end
+        db.zoneNow = z
+    end
+    local v = z and (open[z] or spend.VisitNew(z))
+    if v then
+        if v.waiting then
+            if v.xp > 0 or v.kills > 0 or v.coin + v.loot > 0 or v.hk > 0 then
+                v.waiting, v.started = nil, now
+            elseif next(v.inc) or next(v.exp) or next(v.skills) then
+                v = spend.VisitNew(z) -- shopping, training or mail before anything happened isn't part of the visit
+            end
+        end
+        v.seen = now
+    end
+    -- the window follows you from zone to zone; where there's no visit it shows the run or session meanwhile
+    if db.view == "zone" then
+        if not v then
+            spend.zoneBack = true
+            SetView(db.run and not db.run.outsideSince and "run" or "session")
+        elseif s ~= v then SetView("zone") end
+    elseif v and spend.zoneBack and db.view == "session" then
+        spend.zoneBack = nil
+        SetView("zone")
+    end
+end
+
+-- your XP per hour over the last 10 minutes of the session (its once-a-minute samples); nil before that
+function spend.PaceNow()
+    local ses = db.session
+    local tl = ses and ses.tl
+    for i = tl and #tl or 0, 1, -1 do
+        local p = tl[i]
+        local dt = ses.elapsed - (p.t or 0)
+        if dt >= 600 then return math.max(0, ses.xp - (p.xp or 0)) / dt * 3600 end
+    end
 end
 
 -- zones of a segment, most time first: { name, t, xp, gold, kills }
@@ -1832,9 +1911,8 @@ function spend.CraftDone(spellID)
         end
     end
     if r then spend.ah.Pr("PrCraft", r) end -- the made item's cost = what its mats cost you
-    local skip = db.run and db.run.waiting and db.run -- a run waiting for its first kill: same as its time
     Each(function(t)
-        if t == skip then return end
+        if t.waiting then return end -- a run or zone visit that hasn't started yet: same as its time
         t.crafts = t.crafts or {}
         local e = t.crafts[prof]
         if not e then e = { t = 0, n = 0, items = {} }; t.crafts[prof] = e end
@@ -1876,12 +1954,11 @@ function spend.CraftTick(dt, act)
     if not (ses and act == "craft") then return end
     if ses.paused and #spend.lifeList == 0 then return end
     local g = spend.gath
-    -- a dungeon run waiting for its first kill doesn't count time yet (same as the Time row), so skip it here too
-    local skip = db.run and db.run.waiting and db.run
+    -- a dungeon run or zone visit that hasn't started doesn't count time yet (same as the Time row): t.waiting
     local paused = ses.paused -- paused: only lifetime totals count the time
     if g.on then
         Each(function(t)
-            if t == skip or (paused and not spend.IsLife(t)) then return end
+            if t.waiting or (paused and not spend.IsLife(t)) then return end
             t.gtime = t.gtime or {} -- gathering time per spell name
             t.gtime[g.prof] = (t.gtime[g.prof] or 0) + dt
         end)
@@ -1890,7 +1967,7 @@ function spend.CraftTick(dt, act)
     local prof = spend.craft.wantProf or spend.craft.prof
     if not prof then return end
     Each(function(t)
-        if t == skip or (paused and not spend.IsLife(t)) then return end
+        if t.waiting or (paused and not spend.IsLife(t)) then return end
         t.crafts = t.crafts or {}
         local e = t.crafts[prof]
         if not e then e = { t = 0, n = 0, items = {} }; t.crafts[prof] = e end
@@ -2042,6 +2119,8 @@ function spend.AddAfk(ses, dt)
     local off = ses.paused and dt or 0
     spend.AfkAdd(ses, dt, off)
     if db.run and not db.run.outsideSince and not db.run.waiting then spend.AfkAdd(db.run, dt, off) end
+    local visit = ViewSeg("zone")
+    if visit and not visit.waiting then spend.AfkAdd(visit, dt, off) end
     spend.AfkAdd(Today(), dt, off)
     for _, seg in ipairs(spend.lifeList) do spend.AfkAdd(seg, dt, 0) end -- lifetime's timer never pauses
 end
@@ -2874,6 +2953,15 @@ end
 function spend.GoalColor(value, goal)
     return (value >= goal) and "|cff66ff66" or "|cffffaa44"
 end
+-- XP and Time row tooltips: time to your next level at the pace you're going right now
+function spend.LevelNowTip()
+    local lvl, cur, max = UnitLevel("player"), UnitXP("player"), UnitXPMax("player")
+    if not (spend.Seen(lvl) and spend.Seen(cur) and spend.Seen(max)) or lvl >= MaxLevel() or (max or 0) <= 0 then return end
+    local rate = spend.PaceNow()
+    TipLine("Time to level " .. (lvl + 1) .. "  |cff999999(last 10 min)|r",
+        not rate and "|cff999999after 10 minutes|r" or rate <= 0 and "|cff999999no XP in that time|r"
+        or ("~" .. Dur((max - cur) / rate * 3600) .. "  |cff999999" .. Short(rate) .. "/hr|r"))
+end
 function spend.ToMaxTip()
     local left, sugg, mine, rate, speed, src = spend.ToMax()
     if not left then return end
@@ -2916,6 +3004,9 @@ local function RowTip(r)
         elseif db.view == "run" then
             TipTitle("Time: " .. s.name, (s.waiting and "|cffffd100Waiting for the first kill: the timer starts then.|r " or "")
                 .. "Time spent inside this dungeon run, from the first kill. Leaving pauses it (walk back in to carry on); it's saved to the run history after 90 min outside, on an instance reset, or with /sst end. Once the last boss is down (see the Bosses row), leaving ends and saves it right away.")
+        elseif db.view == "zone" then
+            TipTitle("Time: " .. s.name, (s.waiting and "|cffffd100Waiting for the first kill, XP or looted gold: the timer starts then.|r " or "")
+                .. "Time in this zone on this visit. It's saved to the zone visits when you've been gone 5 minutes; come back sooner and it carries on. The window follows you to the next zone.")
         elseif db.view == "life" or db.view == "acct" then
             TipTitle("Time: " .. SegmentName(db.view), "All your playing time since lifetime tracking started, while logged in. Pausing the session doesn't stop it.")
         elseif db.view:sub(1, 2) == "p:" then
@@ -2924,7 +3015,7 @@ local function RowTip(r)
             if db.view:sub(1, 2) == "d:" then
                 TipTitle("Time: " .. SegmentName(db.view), "Everything you did on this day, across all sessions. Time counts only while logged in and not paused.")
             else
-                TipTitle("Time: " .. s.name, "A finished dungeon run.")
+                TipTitle("Time: " .. s.name, s.visit and "A past visit to this zone." or "A finished dungeon run.")
             end
         end
         TipLine("Started", When(s.started))
@@ -2935,6 +3026,7 @@ local function RowTip(r)
         end
         if s.fights > 0 then TipLine("In combat", string.format("%d%%  |cff999999(%d fights)|r", CombatPct(s), s.fights)) end
         spend.AfkTip(s)
+        if IsLive() then spend.Try("tooltip", spend.LevelNowTip) end
         if IsLive() then local ok, err = pcall(spend.ToMaxTip); if not ok then spend.Oops("tooltip", err) end end -- time to 60 (own character only)
         GameTooltip:AddLine("Double-click the title to shrink the window to one line.", 0.6, 0.6, 0.6, true)
     elseif k == "xp" then
@@ -2956,6 +3048,7 @@ local function RowTip(r)
             end
             local rate = PerHour(s.xp)
             if rate > 0 then TipLine("Time to level", "~" .. Dur(need / rate * 3600)) end
+            spend.Try("tooltip", spend.LevelNowTip)
             if s.kills > 0 and s.killXP > 0 then TipLine("Kills to level", "~" .. Comma(math.ceil(need / (s.killXP / s.kills)))) end
             local left, sugg, mine = spend.ToMax() -- same numbers as the Time row's "Time to level 60"
             if left then
@@ -3777,11 +3870,12 @@ StaticPopupDialogs["SIMPLESESSIONTRACKER_RESET"] = {
 }
 
 StaticPopupDialogs["SIMPLESESSIONTRACKER_CLEARRUNS"] = {
-    text = "Delete all saved dungeon runs and past sessions?\nYour current session isn't touched.",
+    text = "Delete all saved dungeon runs, zone visits and past sessions?\nYour current session isn't touched.",
     button1 = YES or "Yes",
     button2 = NO or "No",
     OnAccept = function()
         wipe(db.history)
+        wipe(db.visits)
         wipe(db.sessions)
         SetView(db.view)
         print(TAG .. "history cleared.")
@@ -3799,7 +3893,7 @@ local function RestoreDefaults()
     db.xpAtMax = nil -- the XP row hides at max level again
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahSource", "ahUndercut", "prTips", "prMargin" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "recordZones", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahSource", "ahUndercut", "prTips", "prMargin" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -4019,7 +4113,7 @@ local function BuildFrame()
     -- the tooltip shows only while the cursor is over the title text itself, not the empty bar
     local function TitleTip(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        TipTitle("Showing: " .. SegmentName(db.view), "Click to switch between the whole session, past sessions and your dungeon runs."
+        TipTitle("Showing: " .. SegmentName(db.view), "Click to switch between the whole session, past sessions, your dungeon runs and zone visits."
             .. (db.recordDungeons and "" or " Turn on \"Record dungeon runs\" in settings to save runs."))
         GameTooltip:AddLine(db.collapsed and "Double-click to show all rows again." or "Double-click to shrink the window to one line.", 0.6, 0.6, 0.6, true)
         GameTooltip:Show()
@@ -4174,10 +4268,15 @@ local function FillMenu()
     if db.run then
         Add({ text = Mark("run") .. "|cff66ccffNow: " .. db.run.name .. "|r", right = Dur(db.run.elapsed), view = "run", seg = db.run })
     end
+    local visit = ViewSeg("zone")
+    if visit then
+        Add({ text = Mark("zone") .. "|cff73cc8cZone: " .. visit.name .. "|r", right = visit.waiting and "|cff888888not started|r" or Dur(visit.elapsed), view = "zone", seg = visit })
+    end
     if not db.recordDungeons then
         Add({ text = "|cff888888Dungeon runs are off (settings)|r" })
     end
     menu.runPage = math.min(menu.runPage or 0, math.max(0, math.ceil(#db.history / PAGE) - 1))
+    menu.zonePage = math.min(menu.zonePage or 0, math.max(0, math.ceil(#db.visits / PAGE) - 1))
     menu.sesPage = math.min(menu.sesPage or 0, math.max(0, math.ceil(#db.sessions / PAGE) - 1))
     local function Pager(count, key, what)
         local page = menu[key]
@@ -4204,6 +4303,16 @@ local function FillMenu()
     elseif db.recordDungeons and not db.run then
         Add({ text = "|cff888888No runs yet: enter a dungeon|r" })
     end
+    if #db.visits > 0 then
+        Add({ text = "|cffffd100Zone visits|r  |cff888888" .. #db.visits .. "|r" })
+        local first, last, more = Pager(#db.visits, "zonePage", "visits")
+        for i = first, last do
+            local z = db.visits[i]
+            local v = "v:" .. i
+            Add({ text = Mark(v) .. z.name, right = Dur(z.elapsed) .. "  |cff888888" .. date("%b %d", z.ended or z.started) .. "|r", view = v, seg = z })
+        end
+        more()
+    end
     if #db.sessions > 0 then
         Add({ text = "|cffffd100Past sessions|r  |cff888888" .. #db.sessions .. "|r" })
         local first, last, more = Pager(#db.sessions, "sesPage", "sessions")
@@ -4216,7 +4325,7 @@ local function FillMenu()
     end
     Add({ text = "|cffffd100Daily graph...|r", action = function() SetGraphShown(true) end })
     Add({ text = "|cffffd100Your characters|r", right = "|cff888888hover|r", tip = spend.AltsTip })
-    if #db.history > 0 or #db.sessions > 0 then
+    if #db.history > 0 or #db.visits > 0 or #db.sessions > 0 then
         Add({ text = "|cffff6666Delete history|r", clear = true })
     end
 
@@ -4239,7 +4348,7 @@ local function FillMenu()
             menu:Hide()
             if e.clear then StaticPopup_Show("SIMPLESESSIONTRACKER_CLEARRUNS")
             elseif e.action then e.action()
-            else SetView(e.view) end
+            else spend.zoneBack = nil; SetView(e.view) end -- your own pick stays
         end)
         b:Show()
         y = y - 16
@@ -4917,7 +5026,7 @@ end
 -- what can be followed minute by minute in the "This session" view (stored in the session's timeline)
 for _, k in ipairs({ "xp", "gold", "coin", "loot", "net", "kills", "quests", "deaths", "hk", "honor" }) do METRICS[k].session = true end
 
-spend.TICK = { "LevelTick", "FlightTick", "CampTick", "KillCheck", "PvPTick", "ZoneTick", "BrokerText" }
+spend.TICK = { "LevelTick", "FlightTick", "CampTick", "KillCheck", "PvPTick", "ZoneTick", "VisitTick", "BrokerText" }
 -- a past session's graph keeps at most this many points (evenly spread, the last one kept): enough for its
 -- graph, and the saved file stays small (a long session's minute-by-minute points were ~130 KB each)
 spend.PAST_TL = 180
@@ -4932,13 +5041,13 @@ function spend.Thin(tl, max)
 end
 -- how much history is kept: high enough that nobody misses it, so the saved file can't grow forever
 -- (lifetime totals are kept on their own and never shrink)
-spend.KEEP = { sessions = 300, runs = 1000, days = 730 }
+spend.KEEP = { sessions = 300, runs = 1000, visits = 500, days = 730 }
 -- once at login: past sessions' graphs thinned (saved before this), history past the limits dropped,
 -- data older versions left behind removed
 function spend.Cleanup()
     for _, p in ipairs(db.sessions or {}) do if type(p) == "table" then p.tl = spend.Thin(p.tl, spend.PAST_TL) end end
     local K = spend.KEEP
-    for _, l in ipairs({ { db.sessions, K.sessions }, { db.history, K.runs } }) do
+    for _, l in ipairs({ { db.sessions, K.sessions }, { db.history, K.runs }, { db.visits, K.visits } }) do
         local t, max = l[1], l[2]
         if type(t) == "table" then for i = #t, max + 1, -1 do t[i] = nil end end -- newest first: the oldest go
     end
@@ -4959,7 +5068,7 @@ function spend.Cleanup()
     -- pretend runs a pre-release test build added (/sst demo) never stay in your runs
     for i = #(db.history or {}), 1, -1 do if type(db.history[i]) == "table" and db.history[i].demo then table.remove(db.history, i) end end
     -- the window was showing a past session, run or day that's gone now: back to this session
-    if type(db.view) == "string" and db.view:match("^[hpd]:") and not ViewSeg(db.view) then db.view = "session" end
+    if type(db.view) == "string" and db.view:match("^[hpdv]:") and not ViewSeg(db.view) then db.view = "session" end
     db.mealDebug, db.mealLog = nil, nil -- old meal timer diagnostics, no longer used
     db.ahUndercutSilver = nil -- the 1 silver undercut option was dropped
     db.demoLog = nil -- self-test results from a pre-release test build
@@ -6318,6 +6427,10 @@ local function BuildOptions()
         db.recordPvP = v
         if v then CheckZone() elseif db.run and db.run.pvp then FinishRun() end
     end, "Track each battleground or arena on its own (honor, kills, deaths, win or loss) while the session and the day keep counting too.")
+    Box("Record zone visits", function() return db.recordZones end, function(v)
+        db.recordZones = v
+        spend.Try("zone visits", spend.VisitTick)
+    end, "Track each visit to a zone on its own, from the first kill, XP or looted gold there, while the session and the day keep counting too. Find them in the list under the window title. Leaving for under 5 minutes doesn't end a visit.")
     Box("Pause while AFK", function() return db.afkPause end, function(v)
         db.afkPause = v
         local ses = db.session
@@ -7622,6 +7735,8 @@ ev:SetScript("OnUpdate", function(_, dt)
         AddTime(ses, dt)
         local run = db.run
         if run and not run.outsideSince and not run.waiting then AddTime(run, dt) end
+        local visit = db.zoneNow and db.zoneOpen[db.zoneNow]
+        if visit and not visit.waiting then AddTime(visit, dt) end
         AddTime(Today(), dt)
     end
     -- lifetime totals never pause: pausing stops only the session (and today / the run with it)
@@ -8078,6 +8193,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
             Fill(db.session)
             if db.run then Fill(db.run) end
             for _, h in ipairs(db.history) do Fill(h) end
+            for _, v in ipairs(db.visits) do Fill(v) end
+            for _, v in pairs(db.zoneOpen) do Fill(v) end
             for _, p in ipairs(db.sessions) do Fill(p) end
             for k, d in pairs(db.days) do Fill(d); d.day = k end
             if type(db.view) ~= "string" then db.view = "session" end
