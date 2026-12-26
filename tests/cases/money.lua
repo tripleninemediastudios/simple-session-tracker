@@ -274,7 +274,7 @@ test("expense: junk sold and gear repaired in the same moment, durability first"
     Play(); W.repair = 1000; Vendor()
     RepairAllItems(); W.repair = 0
     SetMoney(250); SetMoney(-1000)
-    Only(db.session.exp, "Repairs", 1000)
+    check("repair", Exp("Repairs"), 1000); check("no purchase", Exp("Vendor purchases") or 0, 0)
     Balance()
 end)
 
