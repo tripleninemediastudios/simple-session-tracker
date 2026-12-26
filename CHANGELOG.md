@@ -18,6 +18,7 @@
 - Zone visits: each time you enter a zone it's now recorded on its own, like a dungeon run, while your session keeps counting too. A visit starts with the first kill, XP or looted gold there. Click the window title to open the visit you're on or any past one, with all its rows and breakdowns. Leaving pauses a visit and coming back within 5 minutes carries it on; logging out for longer ends it. Dungeons and battlegrounds stay runs of their own, and flying over a zone doesn't count. The last 500 visits are kept. Turn it off with "Record zone visits" in settings.
 - Time to level at the pace you're going right now: hover the XP or Time row for a line based on your last 10 minutes, next to the one based on the whole session.
 - The list under the window title shows 10 runs, zone visits and sessions at a time (was 15), so it fits the screen.
+- Reminders (each off by default, Settings > Reminders): gathering tracking is off, the sleeping bag's Well-Rested buff or Well Fed (while leveling) is missing or about to run out. A line at the bottom of the window for a minute, plus a chat line if you want one. No sounds, and nothing in a fight, in town, dead, on a flight or AFK.
 
 ## 1.7.0
 
