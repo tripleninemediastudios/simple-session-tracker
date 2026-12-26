@@ -57,6 +57,10 @@
 - Fix: `/sst report` works on clients that moved the chat function, posts to the battleground's group in a battleground, and a mistyped channel posts nothing.
 - Settings update right away when you use a command (size, minimap button, goals, sources) while they're open.
 - Long text in a row is cut short in a narrow window instead of running over the row's name.
+- The settings window is shorter: "Other windows" moved to the left column, so it hardly shrinks on small screens.
+- Fix: the summary of a session or lifetime total with many skill-ups no longer grows taller than the screen (the top 5, then how many more).
+- Fix: making the windows bigger while the graph is open no longer pushes the graph past the edge of the screen.
+- Fix: gold, loot, kills and dungeon runs still count right when the game hides a repair cost, an item's details, the killing blow total or the dungeon's name for a moment.
 - Lighter: open lists, the all-characters graph, the separate timer bars and Open All at the mailbox do less work.
 
 ## 1.7.0
