@@ -25,7 +25,6 @@
 - Fix: the title bar buttons (hide, reset, pause, settings, and the ones on the sources window) show their tooltips.
 - Fix: percentages in the opened Loot (auction) row are shares of the auction value, and AFK's share under Time no longer goes over 100%.
 - Fix: the graph no longer stops drawing with All characters, Split by character and Compare > Previous period on together.
-- Fix: graph days, weeks and the weekly summary no longer skip or repeat a day near midnight after a clock change, and All time includes your first day in the morning too.
 - Fix: the graph stays marked as open when you hide the interface (Alt+Z), so it's back after a /reload. Its lists stay on screen, and a long running total of time no longer crowds the scale with numbers.
 - Fix: the list under the window title shrinks to fit the screen when the window is set to a big size, and clicking the title right after dragging the window opens it on the first click.
 - Fix: `/sst report` works on clients that moved the chat function, posts to the battleground's group in a battleground, and a mistyped channel posts nothing.
