@@ -59,6 +59,7 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 - **Drop rates:** hover an item in an opened row to see how often it dropped from each source ("1 per 3.2 kills", "1.6 per node").
 - **Farm goals:** `/sst farm 40 Thorium Ore` tracks what you loot toward a target, with items per hour and the time left.
 - **Your characters:** every character's level, gold, rested XP and when you last played it, in one list (bottom of the window title's list).
+- **Compare with your group (optional):** party members who also run SST and turn this on see each other's XP and net gold per hour, in the row tooltips or with `/sst group`. Off by default; it sends only your level, those two rates and your session time, only to your party.
 - **Best clears:** your fastest full clear of each dungeon, with "new best clear" when you beat it.
 
 ### Buttons
@@ -97,6 +98,7 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM, Fo
 | `/sst bug` | Report a bug: the link, plus your version and last errors to copy |
 | `/sst farm 40 Thorium Ore` / `/sst farm` / `/sst farm off` | Set a farm goal (or shift-click an item), see progress, clear goals |
 | `/sst alts` | Open the list to see your characters |
+| `/sst group` / `/sst group on` / `/sst group off` | Your party's XP and net gold per hour (members who have it on too), or turn it on or off |
 | `/sst report` (`say`, `party`, `raid`, `guild`) | Post a one-line summary to chat |
 | `/sst minimap` | Show or hide the minimap button |
 | `/sst scale 1.2` | Resize (0.5 to 2) |
@@ -108,7 +110,7 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM, Fo
 - Shows XP and gold per hour on data broker info bars if you use one.
 - Lightweight: no libraries and no dependencies. It only listens to your own buffs and casts, and only works out the rows you have turned on.
 - Never gets in your way: if something goes wrong, it skips that step and keeps going. No error popups, at most one short line in chat.
-- Read-only: it listens to normal game events and draws text. The one exception is the auction house undercut: it only changes the price in the box when you pick a listing (turn it off in settings). It never posts or buys anything.
+- Read-only: it listens to normal game events and draws text. The one exception is the auction house undercut: it only changes the price in the box when you pick a listing (turn it off in settings). It never posts or buys anything. With Compare with your group on (off by default), it also sends your level, rates and session time to your party.
 
 ### Feedback
 
