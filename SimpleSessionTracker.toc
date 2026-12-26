@@ -13,3 +13,4 @@ SimpleSessionTracker.lua
 Profit.lua
 Limits.lua
 Reminders.lua
+Group.lua
