@@ -417,3 +417,13 @@ test("gold spent also counts for today, the run and lifetime", function()
         check(name, seg.exp.Other, 50)
     end
 end)
+
+test("an auction you won, taken again after full bags, counts one bid", function()
+    Play()
+    W.auctions = { [77] = { name = "Fancy Sword", buyout = 50000 } }
+    for _, copper in ipairs({ 20000, 30000 }) do C_AuctionHouse.PlaceBid(77, copper); Advance(0.3); SetMoney(-copper); Advance(6) end
+    W.inbox = { { sender = "Auction House", days = 29, subject = "Auction won: Fancy Sword", items = { { name = "Fancy Sword", n = 1 } } } }
+    Fire("MAIL_SHOW"); Fire("MAIL_INBOX_UPDATE"); Advance(0.3)
+    TakeInboxItem(1, 1); Advance(20); TakeInboxItem(1, 1); Advance(1)
+    check("bought", db.session.ahBuyN["Fancy Sword"], 1); check("still waiting", #db.ahBids, 1)
+end)

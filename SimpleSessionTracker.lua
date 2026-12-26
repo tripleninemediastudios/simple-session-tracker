@@ -1118,8 +1118,8 @@ do
         -- (not by its gold: that can already read 0 on the second call)
         local key = i .. "|" .. subject .. "|" .. tostring(math.floor(tonumber(daysLeft) or 0))
         local now = GetTime()
-        -- an expired auction can be tried again much later (bags full the first time): still that one mail
-        if ah.seen[key] and now - ah.seen[key] < (subject:match(ah.EXPIRED) and 120 or 5) then return end
+        -- an expired or won auction can be tried again much later (bags full the first time): still that one mail
+        if ah.seen[key] and now - ah.seen[key] < ((subject:match(ah.EXPIRED) or subject:match(ah.WON)) and 120 or 5) then return end
         ah.seen[key] = now
         local item = subject:match(ah.SOLD)
         if item then
@@ -4701,7 +4701,7 @@ SyncAccount = function(allDays)
         for k, d in pairs(db.days) do me.days[k] = Summary(d) end
     else
         for i = 0, 1 do -- yesterday too: its last minute before midnight
-            local k = date("%Y-%m-%d", time() - i * 86400)
+            local k = date("%Y-%m-%d", spend.Noon() - i * 86400)
             if db.days[k] then me.days[k] = Summary(db.days[k]) end
         end
     end
