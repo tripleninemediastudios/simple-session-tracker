@@ -7,7 +7,7 @@ A small World of Warcraft addon (Classic / WoW Forever) that tracks your play se
 - **Rows:** time, XP (per hour, time to level), loot value, net gold. Optional rows: quests, expenses, auction house, professions (gathering and crafting), skill-ups, reputation, combat, PvP. Click a row for its breakdown, hover it for details.
 - **Dungeon runs and battlegrounds** are tracked on their own while the session keeps counting.
 - **Zone visits:** each time you enter a zone it's recorded on its own too, from the first kill, XP or looted gold.
-- **History:** past sessions, runs and every day are kept. Click the window title to switch between them.
+- **History:** past sessions, runs and every day are kept. Click the window title to switch between them, or search them by zone, dungeon, boss, mob, item or date.
 - **Graph:** days, weeks or months, for one character or all of them. Pick from 16 stats and show them as a line or bars, per hour or as a running total.
 - **Sources window:** which mobs give the most XP or gold.
 - **Auction profit:** remembers what you paid for items (bought or crafted), shows the real profit when they sell, and puts break-even and profit in item and recipe tooltips.
