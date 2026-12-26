@@ -436,7 +436,7 @@ function SendMail() W.sendMoney = 0 end -- reads 0 before a hook can look
 
 -- auction house: the newer window, and the older functions (list / owner items in W.auctions)
 C_AuctionHouse = { PostItem = noop, PostCommodity = noop, PlaceBid = noop, ConfirmCommoditiesPurchase = noop, CancelAuction = noop,
-    GetAuctionInfoByID = function(id) return W.auctions[id] and { itemKey = { itemID = id } } end,
+    GetAuctionInfoByID = function(id) return W.auctions[id] and { itemKey = { itemID = id }, buyoutAmount = W.auctions[id].buyout, quantity = W.auctions[id].n or 1 } end,
     GetItemKeyInfo = function(key) return { itemName = W.auctions[key.itemID].name } end }
 function GetAuctionItemInfo(_, i)
     local a = W.auctions[i]

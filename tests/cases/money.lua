@@ -274,7 +274,7 @@ end)
 -- newer auction house window, then the older functions
 for name, buy in pairs({
     ["commodity"] = function() C_AuctionHouse.ConfirmCommoditiesPurchase(8846, 8) end,
-    ["item"] = function() W.auctions = { [77] = { name = "Gromsblood" } }; C_AuctionHouse.PlaceBid(77, 28800) end,
+    ["item"] = function() W.auctions = { [77] = { name = "Gromsblood", buyout = 28800 } }; C_AuctionHouse.PlaceBid(77, 28800) end,
     ["buyout, older window"] = function() W.auctions = { { name = "Gromsblood", n = 8, buyout = 28800 } }; PlaceAuctionBid("list", 1, 28800) end,
 }) do
     test("expense: auction bought, " .. name, function()

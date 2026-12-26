@@ -37,11 +37,6 @@ test("your XP", function()
 end)
 
 -- the window drawn and every row hovered while one of these can't be read
-local KNOWN = {
-    UnitLevel = "the XP tooltip, time to level and time on this level compare your level without checking it",
-    UnitXP = "the XP tooltip and time to level do math on your XP without checking it",
-    UnitXPMax = "the XP tooltip and time to level do math on your XP without checking it",
-}
 for _, api in ipairs({ "UnitLevel", "UnitXP", "UnitXPMax", "GetXPExhaustion", "UnitHealth", "UnitHealthMax", "UnitPower", "UnitPowerMax" }) do
     local title, body = "every row, open and hovered, without " .. api, function()
         Login()
@@ -52,7 +47,7 @@ for _, api in ipairs({ "UnitLevel", "UnitXP", "UnitXPMax", "GetXPExhaustion", "U
             for k in pairs(db.rows) do W.Script(Row(k), "OnEnter") end
         end)
     end
-    if KNOWN[api] then T.known(title, KNOWN[api], body) else test(title, body) end
+    test(title, body)
 end
 
 test("AFK, combat, dead, flying, mounted, resting", function()
@@ -92,7 +87,7 @@ test("a mob in a dungeon", function()
     check("same run", #db.history, 0)
 end)
 
-T.known("the mailbox", "taking a mail reads its subject without checking it (spend.ah.Mail)", function()
+test("the mailbox", function()
     Login()
     W.inbox = { { sender = "Cara Jones", subject = "hi", money = 500, items = { { name = "Test", n = 1 } } } }
     While("GetInboxHeaderInfo", function() return nil, nil, Hide("a"), Hide("b"), Hide(500), Hide(0), Hide(3), Hide(1) end, function()

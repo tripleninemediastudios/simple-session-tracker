@@ -1112,7 +1112,7 @@ do
     function ah.Mail(i)
         if not GetInboxHeaderInfo or not db then return end
         local _, _, _, subject, money, _, daysLeft = GetInboxHeaderInfo(i)
-        if type(subject) ~= "string" then return end
+        if type(subject) ~= "string" or not spend.Seen(subject) then return end
         -- the same mail seen twice (two hooks for one take) counts once; two identical mails (same item
         -- expiring together) are told apart by their place in the inbox, which is only reused after it updates
         -- (not by its gold: that can already read 0 on the second call)
