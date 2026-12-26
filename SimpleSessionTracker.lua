@@ -2472,6 +2472,24 @@ local function Top(tbl, n, extra)
     if n then for i = #list, n + 1, -1 do list[i] = nil end end
     return list
 end
+-- An open list is redrawn every second but rarely changes: its sorted entries (and the lines made from them) are
+-- kept and used again while every name and amount is still the same. Don't change the entries it returns.
+spend.kept = setmetatable({}, { __mode = "k" })
+function spend.TopKept(tbl, max)
+    local c = spend.kept[tbl]
+    if c and c.max == max then
+        local n = 0
+        for k, v in pairs(tbl) do
+            if c.v[k] ~= v then n = -1; break end
+            n = n + 1
+        end
+        if n == c.n then return c.list end
+    end
+    c = { v = {}, n = 0, max = max, list = Top(tbl, max) }
+    for k, v in pairs(tbl) do c.v[k] = v; c.n = c.n + 1 end
+    spend.kept[tbl] = c
+    return c.list
+end
 
 local function GoldBySource(seg)
     local t = {}
@@ -2816,10 +2834,14 @@ function spend.NetLine(list, seg, e, sign, side)
     list[#list + 1] = { name = "     " .. (open and "- " or "+ ") .. e.name .. count, v = e.v, sv = sign * e.v, signed = true, child = true, header = key }
     if not open then return end
     local item = spend.NET_ITEMS[e.name]
-    for _, x in ipairs(Top(tbl, SUB_MAX)) do
+    for _, x in ipairs((isSrc and Top or spend.TopKept)(tbl, SUB_MAX)) do -- (looted coin is a new table every time)
         local c = nTbl and nTbl[x.name]
-        list[#list + 1] = { name = "          " .. x.name .. ((c and c > 1) and ("  |cff999999x" .. c .. "|r") or ""),
-            v = x.v, sv = sign * x.v, signed = true, child = true, item = item and x.name or nil, src = isSrc and x.name or nil }
+        if not x.net or x.netN ~= c then
+            x.netN = c
+            x.net = { name = "          " .. x.name .. ((c and c > 1) and ("  |cff999999x" .. c .. "|r") or ""),
+                v = x.v, sv = sign * x.v, signed = true, child = true, item = item and x.name or nil, src = isSrc and x.name or nil }
+        end
+        list[#list + 1] = x.net
     end
     local rest = e.v - SumTbl(tbl)
     if rest > 0 then
@@ -2875,17 +2897,36 @@ local function SubList()
         if ah then pLoot = s.pickAV or 0 end
         local pVals = (ah and s.pItemAV or s.pItemV) or {}
         local list
-        local function ItemLines(names, vals)
-            local items = {}
-            for name, n in pairs(names) do if n > 0 then items[#items + 1] = { name = name, n = n, v = vals[name] or 0 } end end
-            table.sort(items, function(a, b) if a.v ~= b.v then return a.v > b.v end return a.n > b.n end)
-            for i = 1, math.min(#items, SUB_MAX) do
-                local it = items[i]
-                local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[s.itemQ[it.name] or 1]
-                local hex = c and c.hex or "|cffffffff"
-                list[#list + 1] = { name = "     " .. hex .. it.name .. "|r  |cff999999x" .. it.n .. "|r", v = it.v, child = true, item = it.name }
+        -- src: item -> count; Num / Val: the count and value to show. The lines are kept while nothing in them
+        -- changes, like spend.TopKept
+        local function ItemLines(key, src, Num, Val)
+            local m, n = spend.kept[key], 0
+            for name, c in pairs(src) do
+                if not m or m.n[name] ~= Num(name, c) or m.v[name] ~= Val(name) or m.q[name] ~= s.itemQ[name] then n = -1; break end
+                n = n + 1
             end
+            if not m or n ~= m.count then
+                m = { n = {}, v = {}, q = {}, count = 0, lines = {} }
+                spend.kept[key] = m
+                for name, c in pairs(src) do
+                    m.n[name], m.v[name], m.q[name] = Num(name, c), Val(name), s.itemQ[name]
+                    m.count = m.count + 1
+                end
+                local items = {}
+                for name in pairs(key == "items" and m.n or src) do
+                    if m.n[name] > 0 then items[#items + 1] = { name = name, n = m.n[name], v = m.v[name] } end
+                end
+                table.sort(items, function(a, b) if a.v ~= b.v then return a.v > b.v end return a.n > b.n end)
+                for i = 1, math.min(#items, SUB_MAX) do
+                    local it = items[i]
+                    local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[s.itemQ[it.name] or 1]
+                    local hex = c and c.hex or "|cffffffff"
+                    m.lines[i] = { name = "     " .. hex .. it.name .. "|r  |cff999999x" .. it.n .. "|r", v = it.v, child = true, item = it.name }
+                end
+            end
+            for _, l in ipairs(m.lines) do list[#list + 1] = l end
         end
+        local function Same(_, n) return n end
         list = { { name = (open.coin and "- " or "+ ") .. "|cffffd100Gold looted|r", v = s.coin - qGold - pGold, header = "coin" } }
         if open.coin then
             local src = {}
@@ -2896,20 +2937,17 @@ local function SubList()
         list[#list + 1] = { name = (open.items and "- " or "+ ") .. (ah and "|cff4dd959Auction value|r" or "|cff4dd959Vendor value|r") .. "  |cff999999("
             .. looted .. (looted == 1 and " item)" or " items)") .. "|r", v = (ah and (s.lootAH or s.loot) or s.loot) - qLoot - pLoot, header = "items" }
         if open.items then
-            local names, vals = {}, {}
-            local av = s.itemAV or {}
-            for name, n in pairs(s.itemN) do
-                names[name] = n - ((s.qItemN or {})[name] or 0) - ((s.pItemN or {})[name] or 0)
-                vals[name] = ((ah and av[name]) or s.itemV[name] or 0) - ((s.qItemV or {})[name] or 0) - (pVals[name] or 0)
-            end
-            ItemLines(names, vals)
+            local av, qItemN, pItemN, qItemV = s.itemAV or {}, s.qItemN or {}, s.pItemN or {}, s.qItemV or {}
+            ItemLines("items", s.itemN,
+                function(name, n) return n - (qItemN[name] or 0) - (pItemN[name] or 0) end,
+                function(name) return ((ah and av[name]) or s.itemV[name] or 0) - (qItemV[name] or 0) - (pVals[name] or 0) end)
         end
         if pGold > 0 or pLoot > 0 or pN > 0 then
             list[#list + 1] = { name = (open.pick and "- " or "+ ") .. "|cffcc99ffPickpocketing|r"
                 .. (pN > 0 and ("  |cff999999(" .. pN .. (pN == 1 and " item)" or " items)") .. "|r") or ""), v = pGold + pLoot, header = "pick" }
             if open.pick then
                 if pGold > 0 then list[#list + 1] = { name = "     Gold", v = pGold, child = true } end
-                ItemLines(s.pItemN or {}, pVals)
+                ItemLines("pick", s.pItemN or {}, Same, function(name) return pVals[name] or 0 end)
             end
         end
         if qGold > 0 or qLoot > 0 or qN > 0 then
@@ -2917,7 +2955,8 @@ local function SubList()
                 .. (s.quests or 0) .. (s.quests == 1 and " quest)" or " quests)") .. "|r", v = qGold + qLoot, header = "quest" }
             if open.quest then
                 if qGold > 0 then list[#list + 1] = { name = "     Gold", v = qGold, child = true } end
-                ItemLines(s.qItemN or {}, s.qItemV or {})
+                local vals = s.qItemV or {}
+                ItemLines("quest", s.qItemN or {}, Same, function(name) return vals[name] or 0 end)
             end
         end
         return list
@@ -2943,7 +2982,7 @@ local function SubList()
                     local function Lines(title, tbl, sign, nTbl, items, people)
                         if not tbl or not next(tbl) then return end
                         list[#list + 1] = { name = "          |cff999999" .. title .. "|r", v = 0, vtext = "", child = true }
-                        for _, x in ipairs(Top(tbl, SUB_MAX)) do
+                        for _, x in ipairs(spend.TopKept(tbl, SUB_MAX)) do
                             local n = nTbl and nTbl[x.name]
                             -- your own characters: marked, and gray while their gold isn't counted
                             local alt = people and spend.IsAlt(x.name)
@@ -3003,10 +3042,14 @@ local function SubList()
         local function Group(key, title, total, tbl, nTbl, sign)
             list[#list + 1] = { name = (open[key] and "- " or "+ ") .. title, v = total, sv = sign * total, signed = true, header = key }
             if open[key] then
-                for _, e in ipairs(Top(tbl, SUB_MAX)) do
+                for _, e in ipairs(spend.TopKept(tbl, SUB_MAX)) do
                     local n = nTbl and nTbl[e.name]
-                    list[#list + 1] = { name = "     " .. e.name .. (n and n > 0 and ("  |cff999999x" .. n .. "|r") or ""),
-                        v = e.v, sv = sign * e.v, signed = true, child = true, item = e.name }
+                    if not e.ah or e.ahN ~= n then
+                        e.ahN = n
+                        e.ah = { name = "     " .. e.name .. (n and n > 0 and ("  |cff999999x" .. n .. "|r") or ""),
+                            v = e.v, sv = sign * e.v, signed = true, child = true, item = e.name }
+                    end
+                    list[#list + 1] = e.ah
                 end
             end
         end
