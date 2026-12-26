@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fix: the graph draws again with "All characters" split by character while Compare is set to the previous period.
+- Lighter: open lists, the all-characters graph, the separate timer bars and Open All at the mailbox do less work.
+
 ## 1.7.0
 
 - Fix: a mail error from the inbox (bags full) while a gold send was waiting no longer drops the send, so gold mailed to an alt isn't booked as postage.

@@ -6312,9 +6312,13 @@ function spend.FlightBar()
     b.text:SetPoint("TOPLEFT", 6, -4); b.text:SetPoint("TOPRIGHT", -46, -4); b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
     b.time = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     b.time:SetPoint("TOPRIGHT", -6, -4)
-    b:SetScript("OnUpdate", function(self)
+    b:SetScript("OnShow", function(self) self.acc = nil end) -- shown again: drawn right away
+    b:SetScript("OnUpdate", function(self, el)
         local f = spend.flight.cur
         if not f then self:Hide(); return end
+        self.acc = (self.acc or 1) + el
+        if self.acc < 0.1 then return end -- ten times a second is smooth enough (the first one right away)
+        self.acc = 0
         local t = GetTime() - f.start
         local full = self:GetWidth() - 4
         if f.len then
@@ -6770,8 +6774,12 @@ function spend.CampBar()
     b.text:SetPoint("TOPLEFT", 6, -4); b.text:SetPoint("TOPRIGHT", -46, -4); b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
     b.time = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     b.time:SetPoint("TOPRIGHT", -6, -4)
-    b:SetScript("OnUpdate", function(self)
+    b:SetScript("OnShow", function(self) self.acc = nil end) -- shown again: drawn right away
+    b:SetScript("OnUpdate", function(self, el)
         if not spend.CampCur() then self:Hide(); return end
+        self.acc = (self.acc or 1) + el
+        if self.acc < 0.1 then return end -- ten times a second is smooth enough (the first one right away)
+        self.acc = 0
         local label, value, pct = spend.CampText()
         self.text:SetText(label)
         self.time:SetText(value)
@@ -6876,7 +6884,11 @@ function spend.CraftBar()
     b.text:SetPoint("TOPLEFT", 6, -4); b.text:SetPoint("TOPRIGHT", -46, -4); b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
     b.time = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     b.time:SetPoint("TOPRIGHT", -6, -4)
-    b:SetScript("OnUpdate", function(self)
+    b:SetScript("OnShow", function(self) self.acc = nil end) -- shown again: drawn right away
+    b:SetScript("OnUpdate", function(self, el)
+        self.acc = (self.acc or 1) + el
+        if self.acc < 0.1 then return end -- ten times a second is smooth enough (the first one right away)
+        self.acc = 0
         local ok, err = pcall(function()
             local q = db.flightBar and spend.CraftNow(true)
             if not (db.flightBar and spend.craftQ) then self:Hide(); return end
