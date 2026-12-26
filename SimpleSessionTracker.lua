@@ -1456,12 +1456,19 @@ do
         local n = math.min(#list, 12)
         local base = #list - n -- the newest 12: older ones are likelier leftovers
         for mask = 1, 2 ^ n - 1 do
-            local sum, bit, pick = 0, mask, {}
-            for k = 1, n do
-                if bit % 2 == 1 then sum = sum + list[base + k].v; pick[#pick + 1] = base + k end
-                bit = math.floor(bit / 2)
+            local sum, bit, k = 0, mask, 1
+            while bit > 0 and sum <= delta do -- too much already: on to the next set
+                local odd = bit % 2
+                if odd == 1 then sum = sum + list[base + k].v end
+                bit, k = (bit - odd) / 2, k + 1
             end
-            if sum == delta and #pick > 1 then
+            if bit == 0 and sum == delta then
+                local pick = {} -- two or more: a single mail with this amount was matched above
+                bit = mask
+                for j = 1, n do
+                    if bit % 2 == 1 then pick[#pick + 1] = base + j end
+                    bit = math.floor(bit / 2)
+                end
                 local parts = {}
                 for j = #pick, 1, -1 do
                     local p = table.remove(list, pick[j])
@@ -3093,7 +3100,7 @@ Render = function()
                     or (s.quests .. " done  " .. Short(s.questXP) .. " XP  " .. Money(s.questGold, true)),
                 combat = s.fights == 0 and "|cff888888none yet|r"
                     or (string.format("%d%%", CombatPct(s)) .. "  |cff999999(" .. s.fights .. " fights)|r"),
-                pvp = PvPText(s, IsLive()),
+                pvp = function() return PvPText(s, IsLive()) end,
                 bosses = function()
                     local killed, total, cleared = spend.BossCount(s)
                     if not killed then -- a dungeon the boss list doesn't know: just the kills
@@ -3111,7 +3118,7 @@ Render = function()
                     for _, e in ipairs(list) do total = total + e.v end
                     return Signed(total) .. "  |cff999999(" .. #list .. (#list == 1 and " faction)" or " factions)") .. "|r"
                 end,
-                gather = spend.ProfText(s),
+                gather = function() return spend.ProfText(s) end,
                 skills = function()
                     local g, n = SkillTotal(s)
                     if n == 0 then return "|cff888888none yet|r" end
@@ -4537,8 +4544,9 @@ local function DayRecords(key)
         if db.days[key] then out[#out + 1] = { d = db.days[key], who = "me" } end
     end
     if c ~= "me" and acct and acct.chars then
+        local mine = MyKey()
         for k, ch in pairs(acct.chars) do
-            if k ~= MyKey() and (c == "all" or c == k) and ch.days[key] then
+            if k ~= mine and (c == "all" or c == k) and ch.days[key] then
                 out[#out + 1] = { d = ch.days[key], who = k }
             end
         end
@@ -5261,18 +5269,16 @@ function G.Data()
         table.sort(whos, function(a, b) if a == "me" then return true elseif b == "me" then return false end return a < b end)
         if #whos > 1 then
             d.split = {}
-            local used = {}
+            local used, none = {}, {}
+            for _, k in ipairs(METRICS.stats) do none[k] = 0 end -- a period this character didn't play
             for _, who in ipairs(whos) do
                 local list = {}
                 for i, a in ipairs(d.aggs) do
-                    local w = a.who[who] or {}
-                    local t = { days = 0 }
-                    for _, k in ipairs(METRICS.stats) do t[k] = w[k] or 0 end
-                    list[i] = t
+                    list[i] = a.who[who] or none
                 end
                 d.split[#d.split + 1] = { who = who, name = G.WhoName(who), color = G.WhoColor(who, used), vals = G.Values(list, m, rate, running) }
             end
-            d.cmp = nil -- one thing at a time: split replaces compare
+            d.cmp, d.cmpPrev = nil, nil -- one thing at a time: split replaces compare
         end
     end
     local sum, played = 0, 0
