@@ -270,6 +270,14 @@ test("expense: buyback", function()
     check("item", In("Vendor purchases", "Linen Cloth  (buyback)"), 65)
 end)
 
+test("expense: junk sold and gear repaired in the same moment, durability first", function()
+    Play(); W.repair = 1000; Vendor()
+    RepairAllItems(); W.repair = 0
+    SetMoney(250); SetMoney(-1000)
+    Only(db.session.exp, "Repairs", 1000)
+    Balance()
+end)
+
 test("expense: repairs, alone and together with a purchase", function()
     Play(); W.repair = 1000; Vendor()
     W.repair = 0; SetMoney(-1000)

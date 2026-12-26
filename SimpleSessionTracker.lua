@@ -1164,6 +1164,7 @@ function spend.Install()
     -- (each also feeds the Auction house row: deposits, buys and cancels per item)
     local ah = spend.ah
     -- remember the item put in the auction slot (the slot can be empty again by the time the post goes through)
+    spend.Hook("RepairAllItems", function() spend.repairAt = GetTime() end)
     spend.Hook("TakeTaxiNode", function(index) spend.FlightTaken(index) end)
     -- flights a talk option starts, not the flight map (druids in Moonglade): see spend.GossipPicked
     -- an option ID and a place in the list are different numbers: kept apart ("o" / "i") so keys stay stable
@@ -2260,7 +2261,8 @@ local function OnMoneyChanged()
     if questPending > 0 and GetTime() - (spend.questAt or 0) > 10 then questPending = 0 end
     if delta > 0 then
         -- selling a damaged item lowers the repair cost: that's no repair, so the next buy isn't one either
-        if ctx == "merchant" and GetRepairAllCost and lastRepairCost then lastRepairCost = GetRepairAllCost() or 0 end
+        -- (not right after a repair was asked for: its gold is still on the way and is told by the old cost)
+        if ctx == "merchant" and GetRepairAllCost and lastRepairCost and GetTime() - (spend.repairAt or -9) > 5 then lastRepairCost = GetRepairAllCost() or 0 end
         local q = math.min(delta, questPending)
         questPending = questPending - q
         local rest = delta - q
