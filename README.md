@@ -27,6 +27,17 @@ Download from CurseForge, or copy `SimpleSessionTracker.toc`, `SimpleSessionTrac
 - Merge to `main` when it's ready.
 - The Lua file is close to Lua's limit of 200 local variables in one scope. Put new helpers inside a table or a `do ... end` block, not as new top-level locals.
 
+## Tests
+The tests in `tests/` run the addon without the game: real Lua 5.1 with a fake WoW client. They run on every push and pull request (Actions, "Tests"). To run them yourself you need Python 3.12 and, once, `lupa`:
+
+```
+py -m pip install --target tests\.lib -r tests\requirements.txt
+py -I tests\run.py                  (everything; -k repair for some, -v for each one's name)
+py -I tests\run.py --addon <path>   (another working copy)
+```
+
+The run compiles every Lua file, shows how close each is to Lua's limits (200 locals, 60 upvalues), checks that the `.toc`, `dev-install.cmd` and `.pkgmeta` agree on the files, then runs `tests/cases/*.lua`. It exits with 1 if anything fails. A bug that isn't fixed yet can have a test marked `T.known`: it's listed, but doesn't fail the run. Use made-up names and data in tests, never your own saved data.
+
 ## Branches
 Feature branches go into `dev` by pull request. When a batch is ready for play testing, `dev` is merged into `rcqa` (release candidate) and that's what gets played. Once it checks out in game, `rcqa` goes into `main` and is tagged (below). Hotfixes branch from `main` and are merged back into `rcqa` and `dev`.
 

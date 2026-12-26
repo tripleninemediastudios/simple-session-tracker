@@ -3,3 +3,5 @@ old-SessionHUD/
 .release/
 art/screens/
 pending-workflows/
+tests/.lib/
+__pycache__/
