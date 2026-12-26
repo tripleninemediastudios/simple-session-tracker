@@ -6,6 +6,7 @@ ignore:
   - README.md
   - dev-install.cmd
   - tools
+  - tests
 
 manual-changelog:
   filename: CHANGELOG.md

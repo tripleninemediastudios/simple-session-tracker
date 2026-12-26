@@ -6,7 +6,7 @@ A small World of Warcraft addon (Classic / WoW Forever) that tracks your play se
 
 - **Rows:** time, XP (per hour, time to level), loot value, net gold. Optional rows: quests, expenses, auction house, professions (gathering and crafting), skill-ups, reputation, combat, PvP. Click a row for its breakdown, hover it for details.
 - **Dungeon runs and battlegrounds** are tracked on their own while the session keeps counting.
-- **History:** past sessions, runs and every day are kept. Click the window title to switch between them.
+- **History:** the last 300 sessions, 1,000 runs and 2 years of days are kept. Click the window title to switch between them.
 - **Graph:** days, weeks or months, for one character or all of them. Pick from 16 stats and show them as a line or bars, per hour or as a running total.
 - **Sources window:** which mobs give the most XP or gold.
 - **Auction house undercut** (on by default): a price filled in from a listing on the default auction house goes 1 copper under it. A listing that's only yours and typed prices are left alone.
@@ -18,7 +18,7 @@ Read-only: it listens to game events and draws text, no libraries. The one excep
 The full player-facing description is in `curseforge-page.md`. Changes are listed in `CHANGELOG.md`.
 
 ## Install
-Download from CurseForge, or copy `SimpleSessionTracker.toc`, `SimpleSessionTracker.lua` and `icon.tga` into `World of Warcraft\_forever_\Interface\AddOns\SimpleSessionTracker\`, then restart the game.
+Download from CurseForge, or copy `SimpleSessionTracker.toc`, `SimpleSessionTracker.lua`, `FlightTimes.lua`, `BossData.lua` and `icon.tga` into `World of Warcraft\_forever_\Interface\AddOns\SimpleSessionTracker\`, then restart the game.
 
 ## Development
 - Work on the `dev` branch; it is merged to `main` for a release. Every push builds a test zip (Actions, "Test build"), and nothing is uploaded.
@@ -26,6 +26,17 @@ Download from CurseForge, or copy `SimpleSessionTracker.toc`, `SimpleSessionTrac
 - Add a line under `## Unreleased` in `CHANGELOG.md` for anything players will notice.
 - Merge to `main` when it's ready.
 - The Lua file is close to Lua's limit of 200 local variables in one scope. Put new helpers inside a table or a `do ... end` block, not as new top-level locals.
+
+## Tests
+The tests in `tests/` run the addon without the game: real Lua 5.1 with a fake WoW client. They run on every push and pull request (Actions, "Tests"). To run them yourself you need Python 3.12 and, once, `lupa`:
+
+```
+py -m pip install --target tests\.lib -r tests\requirements.txt
+py -I tests\run.py                  (everything; -k repair for some, -v for each one's name)
+py -I tests\run.py --addon <path>   (another working copy)
+```
+
+The run compiles every Lua file, shows how close each is to Lua's limits (200 locals, 60 upvalues), checks that the `.toc`, `dev-install.cmd` and `.pkgmeta` agree on the files, then runs `tests/cases/*.lua`. It exits with 1 if anything fails. A bug that isn't fixed yet can have a test marked `T.known`: it's listed, but doesn't fail the run. Use made-up names and data in tests, never your own saved data.
 
 ## Branches
 Feature branches go into `dev` by pull request. When a batch is ready for play testing, `dev` is merged into `rcqa` (release candidate) and that's what gets played. Once it checks out in game, `rcqa` goes into `main` and is tagged (below). Hotfixes branch from `main` and are merged back into `rcqa` and `dev`.
