@@ -32,7 +32,6 @@
 - Restore defaults also puts the auction price source back to TSM.
 - Settings update right away when you use a command (size, minimap button, goals, sources) while they're open.
 - Long text in a row is cut short in a narrow window instead of running over the row's name.
-- Fix: the graph draws again with "All characters" split by character while Compare is set to the previous period.
 - Lighter: open lists, the all-characters graph, the separate timer bars and Open All at the mailbox do less work.
 
 ## 1.7.0
