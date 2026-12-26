@@ -2885,11 +2885,14 @@ end
 
 -- your saved runs of one dungeon: how many, average time, XP and loot per run and per hour
 -- (skip: a run to leave out, so a saved run is compared with the others). Runs under a minute don't count.
-function spend.DungeonStats(name, skip)
+-- like: a run whose wing counts too (Scarlet Monastery's Graveyard only next to other Graveyard runs)
+function spend.DungeonStats(name, skip, like)
     if not (db and name) then return nil end
+    local wing = like and like.id and spend.ClearKey(like)
+    if type(wing) ~= "string" then wing = nil end -- no wings there, or none started yet
     local n, el, xp, gold = 0, 0, 0, 0
     for _, h in ipairs(db.history) do
-        if h ~= skip and h.name == name and not h.pvp and (h.elapsed or 0) >= 60 then
+        if h ~= skip and h.name == name and not h.pvp and (h.elapsed or 0) >= 60 and (not wing or h.id and spend.ClearKey(h) == wing) then
             n, el = n + 1, el + h.elapsed
             xp, gold = xp + (h.xp or 0), gold + (h.coin or 0) + (h.loot or 0)
         end
@@ -2900,7 +2903,7 @@ end
 -- tooltip lines: this run next to your other runs of the same dungeon
 function spend.DungeonStatsTip(seg)
     if not (seg and seg.id and not seg.pvp) then return end
-    local st = spend.DungeonStats(seg.name, seg)
+    local st = spend.DungeonStats(seg.name, seg, seg)
     if not st then return end
     local function Vs(mine, avg) -- this run against the average: green when better
         if not (mine and avg and avg > 0 and (seg.elapsed or 0) >= 60) then return "" end
@@ -3071,7 +3074,7 @@ local function RowTip(r)
                 .. (db.resetOnLogin and "Starts over when you log in or click R." or "It keeps going until you click R."))
         elseif db.view == "run" then
             TipTitle("Time: " .. s.name, (s.waiting and "|cffffd100Waiting for the first kill: the timer starts then.|r " or "")
-                .. "Time spent inside this dungeon run, from the first kill. Leaving pauses it (walk back in to carry on); it's saved to the run history after 90 min outside, on an instance reset, or with /sst end. Once the last boss is down (see the Bosses row), leaving ends and saves it right away.")
+                .. "Time spent inside this dungeon run, from the first kill. Leaving pauses it (walk back in to carry on); it's saved to the run history after 90 min outside, on an instance reset, or with /sst endrun. Once the last boss is down (see the Bosses row), leaving ends and saves it right away.")
         elseif db.view == "zone" then
             TipTitle("Time: " .. s.name, (s.waiting and "|cffffd100Waiting for the first kill, XP or looted gold: the timer starts then.|r " or "")
                 .. "Time in this zone on this visit. It's saved to the zone visits when you've been gone 5 minutes; come back sooner and it carries on. The window follows you to the next zone.")
@@ -3123,7 +3126,7 @@ local function RowTip(r)
             if s.kills > 0 and s.killXP > 0 then TipLine("Kills to level", "~" .. Comma(math.ceil(need / (s.killXP / s.kills)))) end
             -- in a dungeon: how many more runs like your average one here
             local run = db.run
-            local st = run and not run.pvp and not run.outsideSince and spend.DungeonStats(run.name)
+            local st = run and not run.pvp and not run.outsideSince and spend.DungeonStats(run.name, nil, run)
             if st and st.xp > 0 then
                 -- need is what's left on your bar, so this run's XP so far is already taken off
                 TipLine("Runs to level  |cff999999(" .. run.name .. ")|r", "~" .. Comma(math.max(1, math.ceil(need / st.xp))))
@@ -4407,7 +4410,7 @@ local function FillMenu()
     end
     Add({ text = "|cffffd100Daily graph...|r", action = function() SetGraphShown(true) end })
     Add({ text = "|cffffd100Your characters|r", right = "|cff888888hover|r", tip = spend.AltsTip })
-    Add({ text = "|cffffd100Copy as text...|r", action = function() spend.ShowExport() end })
+    Add({ text = "|cffffd100Copy as text...|r", action = function() spend.Try("copy as text", spend.ShowExport) end })
     if #db.history > 0 or #db.visits > 0 or #db.sessions > 0 then
         Add({ text = "|cffff6666Delete history|r", clear = true })
     end
@@ -4652,10 +4655,9 @@ FinishRun = function()
         if not ok then spend.Oops("best clear", err) end
         table.insert(db.history, 1, run)
         print(TAG .. "saved " .. (run.pvp and "battleground" or "dungeon run") .. ": " .. run.name .. (run.result and (" (" .. run.result .. ", ") or " (") .. Dur(run.elapsed) .. "). Click the window title to see it.")
-        -- only for a run that ends while you're inside or soon after you left: later (the 90-minute limit, the next
-        -- dungeon, a login) you may be in another group that wasn't in it
+        -- only for a run that ends while you're inside or soon after you left (not the 90-minute limit or a login)
         if db.runSummary and not run.pvp and spend.seenReady and (not leftAt or time() - leftAt < 600) then
-            local ok, err = pcall(spend.PostRunSummary, run); if not ok then spend.Oops("run summary", err) end
+            local ok, err = pcall(spend.PostRunSummary, run, leftAt); if not ok then spend.Oops("run summary", err) end
         end
     end
     if db.view == "run" then
@@ -5115,7 +5117,7 @@ end
 -- what can be followed minute by minute in the "This session" view (stored in the session's timeline)
 for _, k in ipairs({ "xp", "gold", "coin", "loot", "net", "kills", "quests", "deaths", "hk", "honor" }) do METRICS[k].session = true end
 
-spend.TICK = { "LevelTick", "FlightTick", "CampTick", "KillCheck", "PvPTick", "ZoneTick", "VisitTick", "BrokerText" }
+spend.TICK = { "LevelTick", "FlightTick", "CampTick", "KillCheck", "GroupTick", "PvPTick", "ZoneTick", "VisitTick", "BrokerText" }
 -- a past session's graph keeps at most this many points (evenly spread, the last one kept): enough for its
 -- graph, and the saved file stays small (a long session's minute-by-minute points were ~130 KB each)
 spend.PAST_TL = 180
@@ -8556,7 +8558,8 @@ function spend.ExportText()
     local function Signed(c) return (c < 0 and "-" or "+") .. PlainMoney(math.abs(c)) end
     local out = {}
     local function Add(a, b) out[#out + 1] = b and (a .. ": " .. b) or a end
-    Add(Plain(SegmentName(db.view)) .. (seg.started and ("  (" .. date("%Y-%m-%d %H:%M", seg.started) .. ")") or ""))
+    Add(Plain(SegmentName(db.view)) .. (seg.started and ("  (" .. (seg.visit and "zone visit, " or "") .. date("%Y-%m-%d %H:%M", seg.started) .. ")") or ""))
+    if seg.result then Add("Result", seg.result) end
     Add("Time", Dur(seg.elapsed))
     Add("XP", Comma(seg.xp) .. "  (" .. Comma(PerHourOf(seg, seg.xp)) .. "/hr)")
     Add("Loot", PlainMoney(seg.coin + seg.loot) .. "  (" .. PlainMoney(PerHourOf(seg, seg.coin + seg.loot)) .. "/hr): gold "
@@ -8567,10 +8570,14 @@ function spend.ExportText()
         for _, e in ipairs(Top(seg.exp, 50)) do Add("  - " .. e.name, PlainMoney(e.v)) end
     end
     Add("Kills", Comma(seg.kills or 0))
+    local killed, total
+    if seg.id and not seg.pvp then killed, total = spend.BossCount(seg) end
+    if killed and total > 0 then Add("Bosses", killed .. " of " .. total) end
+    if HasPvP(seg) then Add("PvP", seg.hk .. " honorable kills, " .. Comma(seg.honor) .. " honor, " .. seg.kb .. " killing blows") end
     if (seg.quests or 0) > 0 then Add("Quests", seg.quests .. "  (" .. Comma(seg.questXP or 0) .. " XP)") end
     if (seg.deaths or 0) > 0 then Add("Deaths", seg.deaths) end
     if (seg.levels or 0) > 0 then Add("Levels gained", seg.levels) end
-    local st = seg.id and not seg.pvp and spend.DungeonStats(seg.name, seg)
+    local st = seg.id and not seg.pvp and spend.DungeonStats(seg.name, seg, seg)
     if st then
         Add("Your other runs here", st.n .. ", average " .. Dur(st.time) .. ", " .. Short(st.xpHr) .. " XP/hr, " .. PlainMoney(st.goldHr) .. " loot/hr")
     end
@@ -8600,16 +8607,57 @@ function spend.ShowExport()
         sf:SetScrollChild(e)
         f:SetScript("OnMouseDown", function() e:SetFocus(); e:HighlightText() end) -- click anywhere: selected again, Esc closes
         f.edit = e
+        tinsert(UISpecialFrames, "SimpleSessionTrackerExport") -- Escape closes it
         spend.exportFrame = f
     end
     f.text = spend.ExportText()
     f.edit:SetText(f.text)
     f:Show()
+    spend.FitScreen(f)
     f.edit:SetFocus(); f.edit:HighlightText()
 end
--- a dungeon run just ended: one line to your group (party, or the instance group), never in a raid
-function spend.PostRunSummary(run)
-    if IsInRaid and IsInRaid() then return end
+-- who's in your group while you're in a dungeon run (once a second, only with the summary on)
+function spend.PartyName(i)
+    local u = "party" .. i
+    if not UnitExists(u) then return nil end
+    local n = GetUnitName and GetUnitName(u, true) or UnitName(u)
+    return spend.Seen(n) and n or nil
+end
+function spend.GroupTick()
+    local run = db.run
+    if not (db.runSummary and run and not run.pvp and not run.outsideSince) then return end
+    local g = spend.runGroup
+    if not g or g.run ~= run then g = { run = run, who = {} }; spend.runGroup = g end
+    if IsInRaid and IsInRaid() then g.raid = true end
+    wipe(g.who)
+    for i = 1, 4 do
+        local n = spend.PartyName(i)
+        if n then g.who[n] = true end
+    end
+end
+-- a dungeon run just ended: one line to your group (party, or the instance group), never in a raid or a
+-- battleground. Once you've left the dungeon (leftAt), only while someone who was in the run is still with you.
+function spend.PostRunSummary(run, leftAt, g, try)
+    if not db.runSummary then return end
+    local inside, kind = IsInInstance()
+    if kind == "pvp" or kind == "arena" then return end
+    g = g or (spend.runGroup and spend.runGroup.run == run and spend.runGroup) or { who = {} }
+    if g.raid or (IsInRaid and IsInRaid()) then return end
+    if leftAt or not inside or select(8, GetInstanceInfo()) ~= run.id then
+        local same = false
+        for i = 1, 4 do
+            local n = spend.PartyName(i)
+            if n and g.who[n] then same = true end
+        end
+        if not same then return end
+    end
+    -- the game can close chat to addons for a moment (a boss fight): tried again a little later
+    local locked = C_ChatInfo and C_ChatInfo.InChatMessagingLockdown and C_ChatInfo.InChatMessagingLockdown()
+    if locked ~= nil and (not spend.Seen(locked) or locked) then
+        try = (try or 0) + 1
+        if try <= 12 then C_Timer.After(5, function() spend.Try("run summary", spend.PostRunSummary, run, leftAt, g, try) end) end
+        return
+    end
     local chan
     if IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then chan = "INSTANCE_CHAT"
     elseif (IsInGroup and IsInGroup()) or (GetNumPartyMembers and GetNumPartyMembers() > 0) then chan = "PARTY" end
@@ -8703,7 +8751,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "report" then
         Report(arg)
     elseif cmd == "export" or cmd == "copy" then
-        spend.ShowExport()
+        spend.Try("copy as text", spend.ShowExport)
     elseif cmd == "minimap" then
         db.minimap.show = not db.minimap.show
         if db.minimap.show then minimapBtn:Show() else minimapBtn:Hide() end
