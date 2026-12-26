@@ -123,9 +123,13 @@ local function PerHour(v) return PerHourOf(s, v) end
 -- chat parsing (built from the game's own strings, so it follows the client language)
 ------------------------------------------------------------------------
 local function Pattern(fmt, open)
+    -- some languages number the parts ("%2$d ... %1$s"). When the second one comes first, the pattern starts with
+    -- "()": spend.Match sees it and hands the parts back in the usual order.
+    local swap = fmt:match("%%(%d)%$") == "2"
+    fmt = fmt:gsub("%%%d%$", "%%")
     local p = fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
     p = p:gsub("%%s", "(.+)"):gsub("%%d", "(%%d+)")
-    return "^" .. p .. (open and "" or "$")
+    return (swap and "^()" or "^") .. p .. (open and "" or "$")
 end
 local LOOT_MULTI = Pattern(LOOT_ITEM_SELF_MULTIPLE or "You receive loot: %sx%d.")
 local LOOT_ONE = Pattern(LOOT_ITEM_SELF or "You receive loot: %s.")
@@ -139,15 +143,25 @@ local HONOR_KILL_P = COMBATLOG_HONORGAIN and Pattern(COMBATLOG_HONORGAIN)
 local HONOR_KILL_NR_P = COMBATLOG_HONORGAIN_NO_RANK and Pattern(COMBATLOG_HONORGAIN_NO_RANK)
 -- "Your reputation with Stormwind has increased by 25." (newer clients may add a bonus note, so only the start is matched)
 local function RepPattern(fmt, fallback)
-    return Pattern(((fmt or fallback):match("^(.-%%d)")) or fallback, true)
+    fmt = fmt or fallback
+    local head = fmt:match("^(.-%%%d?%$?d)")
+    return Pattern(head and head:find("%%%d?%$?s") and head or fmt, true) -- number first: the whole line is needed
 end
 local REP_UP_P = RepPattern(FACTION_STANDING_INCREASED, "Your reputation with %s has increased by %d")
 local REP_DOWN_P = RepPattern(FACTION_STANDING_DECREASED, "Your reputation with %s has decreased by %d")
 local HONOR_AWARD_P = Pattern(COMBATLOG_HONORAWARD or "You have been awarded %d honor points.")
 local SKILL_P = Pattern(SKILL_RANK_UP or "Your skill in %s has increased to %d.")
-local KILL_P = Pattern(((COMBATLOG_XPGAIN_FIRSTPERSON or "%s dies, you gain %d experience."):match("^(.-%%d)")) or "%s dies, you gain %d", true)
-local SPLIT_PREFIX = (LOOT_MONEY_SPLIT or "Your share of the loot is %s."):match("^(.-)%%s") or "Your share of the loot is"
-local LOOT_PREFIX = (YOU_LOOT_MONEY or "You loot %s"):match("^(.-)%%s") or "You loot"
+local KILL_P = RepPattern(COMBATLOG_XPGAIN_FIRSTPERSON, "%s dies, you gain %d")
+-- your coin: matched by the words before the amount, or the whole line in a language that starts with the amount
+local SPLIT_PREFIX, LOOT_PREFIX
+do
+    local function CoinLine(fmt)
+        local head = fmt:match("^(.+%%%d?%$?s)")
+        return Pattern(head or fmt, head ~= nil)
+    end
+    SPLIT_PREFIX = CoinLine(LOOT_MONEY_SPLIT or "Your share of the loot is %s.")
+    LOOT_PREFIX = CoinLine(YOU_LOOT_MONEY or "You loot %s")
+end
 
 local function CoinPattern(fmt, fallback)
     return ((fmt or fallback):gsub("%%d", "(%%d+)"))
@@ -522,6 +536,13 @@ local function NoteGatherCast(spellID)
 end
 
 local spend = {} -- shared helpers live in this one table (the main chunk is close to Lua's 200-local limit)
+
+-- the name and number in a game line, in that order whatever the language's own order (see Pattern)
+function spend.Match(msg, p)
+    local a, b, c = msg:match(p)
+    if p:sub(1, 3) == "^()" then return c, b end
+    return a, b
+end
 
 -- pickpocketing: a Pick Pocket cast just before the loot window. It gets its own line in Loot and Net gold.
 spend.PICK = "Pickpocketing"
@@ -7244,11 +7265,11 @@ local function QuestItemWindow()
 end
 
 local function OnLoot(msg)
-    local link, count = msg:match(LOOT_MULTI)
+    local link, count = spend.Match(msg, LOOT_MULTI)
     if not link then link = msg:match(LOOT_ONE); count = 1 end
     local quest = false
     if not link and QuestItemWindow() then
-        link, count = msg:match(PUSH_MULTI)
+        link, count = spend.Match(msg, PUSH_MULTI)
         if not link then link = msg:match(PUSH_ONE); count = 1 end
         quest = link ~= nil
     end
@@ -7703,7 +7724,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         lastXP, lastMaxXP = cur, max
         if gain > 0 then Each(function(t) t.xp = t.xp + gain end) end
     elseif event == "CHAT_MSG_COMBAT_XP_GAIN" then
-        local mob, amount = (...):match(KILL_P)
+        local mob, amount = spend.Match((...), KILL_P)
         amount = tonumber(amount)
         if mob and amount then
             spend.pvp.xpk, spend.pvp.xpkAt = (spend.pvp.xpk or 0) + 1, GetTime() -- this kill is counted: the killing blow check skips it
@@ -7720,9 +7741,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
         local msg = ...
         local coin = CoinFromMessage(msg)
         -- quest reward gold is counted from the turn-in itself, so skip any copy of it here
-        local looted = msg:sub(1, #LOOT_PREFIX) == LOOT_PREFIX or msg:sub(1, #SPLIT_PREFIX) == SPLIT_PREFIX
+        local share = msg:find(SPLIT_PREFIX) ~= nil
+        local looted = share or msg:find(LOOT_PREFIX) ~= nil
         if coin > 0 and (looted or not QuestItemWindow()) then
-            local src = (msg:sub(1, #SPLIT_PREFIX) == SPLIT_PREFIX) and SRC_GROUP or CurrentLootSource()
+            local src = share and SRC_GROUP or CurrentLootSource()
             Each(function(t)
                 t.coin = t.coin + coin
                 AddTo(t.src.coin, src, coin)
@@ -7848,9 +7870,9 @@ ev:SetScript("OnEvent", function(_, event, ...)
         if ctxOpen and moneyCtx == "merchant" and GetRepairAllCost and lastRepairCost == nil then lastRepairCost = GetRepairAllCost() or 0 end
     elseif event == "CHAT_MSG_COMBAT_FACTION_CHANGE" then
         local msg = ...
-        local faction, amount = msg:match(REP_UP_P)
+        local faction, amount = spend.Match(msg, REP_UP_P)
         local sign = 1
-        if not faction then faction, amount = msg:match(REP_DOWN_P); sign = -1 end
+        if not faction then faction, amount = spend.Match(msg, REP_DOWN_P); sign = -1 end
         amount = tonumber(amount)
         if faction and amount then
             Each(function(t) AddTo(t.rep, faction, sign * amount) end)
@@ -7860,7 +7882,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "UPDATE_BATTLEFIELD_STATUS" then
         spend.BGResult()
     elseif event == "CHAT_MSG_SKILL" then
-        local name, rank = (...):match(SKILL_P)
+        local name, rank = spend.Match((...), SKILL_P)
         rank = tonumber(rank)
         if name and rank then
             Each(function(t)
