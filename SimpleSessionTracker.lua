@@ -1154,8 +1154,8 @@ do
         -- (not by its gold: that can already read 0 on the second call)
         local key = i .. "|" .. subject .. "|" .. tostring(math.floor(tonumber(daysLeft) or 0))
         local now = GetTime()
-        -- an expired auction can be tried again much later (bags full the first time): still that one mail
-        if ah.seen[key] and now - ah.seen[key] < (subject:match(ah.EXPIRED) and 120 or 5) then return end
+        -- an expired or won auction can be tried again much later (bags full the first time): still that one mail
+        if ah.seen[key] and now - ah.seen[key] < ((subject:match(ah.EXPIRED) or subject:match(ah.WON)) and 120 or 5) then return end
         ah.seen[key] = now
         local item = subject:match(ah.SOLD)
         if item then
@@ -1179,10 +1179,7 @@ do
         if item then Pr("PrLost", Name(item)); return Add("ahExp", Name(item), 1) end
         item = subject:match(ah.OUTBID)
         if item then
-            if not PopBid(Name(item)) and C_AuctionHouse and C_AuctionHouse.PlaceBid then
-                money = spend.Seen(money) and tonumber(money) or 0
-                Pr("PrOutbid", Name(item), money > 0 and money or spend.SnapMoney(subject, i))
-            end
+            PopBid(Name(item))
             Each(function(t) t.ahOutbid = (t.ahOutbid or 0) + 1 end)
             return
         end
@@ -5286,7 +5283,7 @@ SyncAccount = function(allDays)
         for k, d in pairs(db.days) do me.days[k] = Summary(d) end
     else
         for i = 0, 1 do -- yesterday too: its last minute before midnight
-            local k = date("%Y-%m-%d", time() - i * 86400)
+            local k = date("%Y-%m-%d", spend.Noon() - i * 86400)
             if db.days[k] then me.days[k] = Summary(db.days[k]) end
         end
     end
@@ -8988,7 +8985,8 @@ function spend.PostRunSummary(run, leftAt, g, try)
     local chan
     if IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then chan = "INSTANCE_CHAT"
     elseif (IsInGroup and IsInGroup()) or (GetNumPartyMembers and GetNumPartyMembers() > 0) then chan = "PARTY" end
-    if chan then SendChatMessage(spend.SegLine(run, run.name), chan) end
+    local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage -- newer clients moved it
+    if chan then send(spend.SegLine(run, run.name), chan) end
 end
 
 local function Report(where)

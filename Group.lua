@@ -309,6 +309,7 @@ function spend.GroupCmd(arg)
     if arg == "on" or arg == "off" then
         db.groupShare = arg == "on"
         spend.GroupApply()
+        spend.SyncOptions()
         if arg == "off" then print(TAG .. "group compare is off: nothing is sent or shown."); return end
     end
     if not g.on then

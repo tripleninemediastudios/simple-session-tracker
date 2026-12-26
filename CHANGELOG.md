@@ -28,7 +28,7 @@
 - Post a summary to my group (Settings > Tracking, off by default): when a dungeon run ends, one line to your party with time, XP, loot and kills. Never in a raid or battleground, and after you've left the dungeon only while someone from that run is still in your group.
 - Copy as text (in the title list, or /sst export): what the window shows as plain text, ready to copy into a chat, a forum post or a spreadsheet.
 - Fix: auction sales no longer show up as Mail from players when the mailbox is still loading item names. Mail gold now goes to the right line in Net gold.
-- Fix: an expired auction you can't take because your bags are full counts as one failed auction, not two, when you try again.
+- Fix: an expired auction you can't take because your bags are full counts as one failed auction, not two, when you try again. The same for an auction you won: it no longer counts another bid on that item as won too.
 - Fix: a mail whose subject the game hides no longer causes an error when you take it.
 - Fix: quest gold counts as Quest rewards every time. It could land under Looted coin (or Vendor sales, or Other mail), and the coin you looted next was then called quest gold.
 - Fix: after a trade at the mailbox or a vendor, gold from that window goes to the right line again.
@@ -54,10 +54,8 @@
 - Fix: the graph stays marked as open when you hide the interface (Alt+Z), so it's back after a /reload. Its lists stay on screen, and a long running total of time no longer crowds the scale with numbers.
 - Fix: the list under the window title shrinks to fit the screen when the window is set to a big size, and clicking the title right after dragging the window opens it on the first click.
 - Fix: `/sst report` works on clients that moved the chat function, posts to the battleground's group in a battleground, and a mistyped channel posts nothing.
-- Restore defaults also puts the auction price source back to TSM.
 - Settings update right away when you use a command (size, minimap button, goals, sources) while they're open.
 - Long text in a row is cut short in a narrow window instead of running over the row's name.
-- Fix: the graph draws again with "All characters" split by character while Compare is set to the previous period.
 - Lighter: open lists, the all-characters graph, the separate timer bars and Open All at the mailbox do less work.
 
 ## 1.7.0
