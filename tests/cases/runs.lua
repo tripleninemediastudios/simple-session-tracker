@@ -117,6 +117,18 @@ test("battleground: runs from the start, win counted once, ends when you leave",
     check("saved", db.history[1].result, "Win"); check("wins", db.session.wins, 1); check("losses", db.session.losses, 0); check("hk", db.history[1].hk, 1)
 end)
 
+test("battleground: a winner the game gives before the match is over isn't a result", function()
+    for _, record in ipairs({ true, false }) do
+        W.done, GetBattlefieldWinner = false, nil
+        C_PvP = { IsMatchComplete = function() return W.done end, GetActiveMatchWinner = function() return W.done and 1 or 0 end }
+        Login(); db.recordPvP = record
+        Zone("Warsong Gulch", { kind = "pvp", id = 489 }); Fire("UPDATE_BATTLEFIELD_STATUS"); Advance(60)
+        check("not over", db.session.losses, 0)
+        W.done = true; Fire("UPDATE_BATTLEFIELD_STATUS"); Fire("PVP_MATCH_COMPLETE", 1); Out()
+        check("wins", db.session.wins, 1); check("losses", db.session.losses, 0)
+    end
+end)
+
 test("a battleground during a dungeon run pauses it", function()
     Login(); Enter(); Kill("Test Inmate", 50); Advance(60)
     Zone("Warsong Gulch", { kind = "pvp", id = 489 }); check("paused", db.run.outsideSince ~= nil, true); Advance(60)

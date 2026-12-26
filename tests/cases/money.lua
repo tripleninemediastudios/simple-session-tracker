@@ -160,6 +160,32 @@ test("income: several mails' gold landing at once", function()
     check("sales", Inc("Auction sales"), 3000); check("player", Inc("Mail from players"), 500); Balance()
 end)
 
+test("income: a sale and a refund for the same gold, both gone before either lands", function()
+    Play()
+    local function Mails() return { sender = "Auction House", subject = "Auction successful: Dense Stone", money = 800, invoice = "Dense Stone" },
+        { sender = "Auction House", subject = "Outbid on Gromsblood", money = 800 } end
+    Mailbox(Mails())
+    TakeInboxMoney(1); TakeInboxMoney(2); W.inbox = {}; Fire("MAIL_INBOX_UPDATE"); SetMoney(800); Advance(0.1); SetMoney(800); Advance(3); CloseMail()
+    check("sales", Inc("Auction sales"), 800); check("refunds", Inc("Outbid refunds"), 800); Balance()
+end)
+
+test("income: quest gold at the mailbox, the turn-in after the mail was placed", function()
+    Play()
+    Mailbox({ sender = "Auction House", subject = "Auction successful: Dense Stone", money = 800, invoice = "Dense Stone" })
+    SetMoney(800); Advance(0.5); W.inbox = {}; Fire("MAIL_INBOX_UPDATE"); Advance(1.5)
+    check("placed", Inc("Auction sales"), 800)
+    Fire("QUEST_TURNED_IN", 7, 0, 800); SetMoney(800); Advance(2); CloseMail()
+    check("sales", Inc("Auction sales"), 800); check("quest", Inc("Quest rewards"), 800); Balance()
+end)
+
+test("income: old quest gold that never came isn't added to the next quest's", function()
+    Play()
+    Fire("QUEST_TURNED_IN", 7, 0, 900); SetMoney(-100); Advance(60) -- landed together with a bigger cost
+    Fire("QUEST_TURNED_IN", 8, 0, 500); SetMoney(500); Advance(1)
+    Fire("CHAT_MSG_MONEY", "You loot 40 Copper"); SetMoney(40)
+    check("quest", Inc("Quest rewards"), 500); check("looted", Inc("Looted coin & other"), 40); Balance()
+end)
+
 local function Send(to, gold)
     if gold then SetSendMailMoney(gold) end
     SendMail(to, "x", ""); Fire("MAIL_SEND_SUCCESS"); Advance(0.3); SetMoney(-(gold or 0) - 30)
