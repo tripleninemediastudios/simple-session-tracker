@@ -154,7 +154,7 @@ function spend.PrOutbid(x, amt)
     local id, a = pr.ID(x), Acct()
     local e = id and a and a.prCost[id]
     if not e then return end
-    e.n, e.c = e.n - 1, math.max(0, e.c - (Num(amt) or 0))
+    e.n, e.c = e.n - 1, math.max(e.d or 0, e.c - (Num(amt) or 0)) -- (deposits still out stay in the cost)
     if e.n <= 0.001 then a.prCost[id] = nil end
 end
 -- an auction sale (gold taken from the mail, after the cut and with the deposit back): its real profit where

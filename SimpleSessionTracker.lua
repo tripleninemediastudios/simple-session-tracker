@@ -1060,7 +1060,7 @@ do
     ah.REMOVED = P(AUCTION_REMOVED_MAIL_SUBJECT, "Auction cancelled: %s") -- your cancelled auction, items back
     ah.PENDING = P(AUCTION_INVOICE_MAIL_SUBJECT, "Sale Pending: %s")
     local function Name(n)
-        if type(n) ~= "string" or n == "" then return "Unknown item" end
+        if type(n) ~= "string" or not spend.Seen(n) or n == "" then return "Unknown item" end
         return (n:gsub("%s*%(%d+%)$", ""))
     end
     local function Sum(tbl) local n = 0; for _, v in pairs(tbl or {}) do n = n + v end; return n end
@@ -1641,12 +1641,17 @@ local function SignedMoney(c, short)
     return "|cff66ff66+|r" .. Money(c, short)
 end
 
+function spend.RepairCost() -- nil: the game hides it now
+    local v = GetRepairAllCost()
+    if issecretvalue and issecretvalue(v) then return nil end
+    return v or 0
+end
 local function SetMoneyContext(ctx, open)
     if open then
         -- a trade while the mailbox or a vendor is open: that window is still there once the trade is done
         if ctx ~= "trade" then spend.ctxUnder = nil elseif ctxOpen and moneyCtx ~= "trade" then spend.ctxUnder = moneyCtx end
         moneyCtx, ctxOpen = ctx, true
-        if ctx == "merchant" and GetRepairAllCost then lastRepairCost = GetRepairAllCost() or 0 end
+        if ctx == "merchant" and GetRepairAllCost then lastRepairCost = spend.RepairCost() end
     elseif moneyCtx == ctx or (spend.ctxUnder == ctx and not ctxOpen and GetTime() >= ctxUntil) then
         if spend.ctxUnder == ctx then spend.ctxUnder, moneyCtx = nil, ctx end
         ctxOpen, ctxUntil = false, GetTime() + 2 -- the charge can land just after the window closes
@@ -1913,7 +1918,7 @@ function spend.ItemValue(link)
     local id = link and tonumber(link:match("item:(%d+)"))
     if not id then return 0, 0, false end
     local iname, _, _, _, _, _, _, _, _, _, vend = GetInfo(link)
-    vend = vend or 0
+    vend = spend.Seen(vend) and vend or 0
     spend.NoteItem(iname, id)
     local first = spend.PriceFirst()
     local ah = spend.priceFrom[first](id)
@@ -2473,7 +2478,7 @@ local function OnMoneyChanged()
     if questPending > 0 and GetTime() - (spend.questAt or 0) > 10 then questPending = 0 end
     if delta > 0 then
         -- selling a damaged item lowers the repair cost: that's no repair, so the next buy isn't one either
-        if ctx == "merchant" and GetRepairAllCost and lastRepairCost then lastRepairCost = GetRepairAllCost() or 0 end
+        if ctx == "merchant" and GetRepairAllCost and lastRepairCost then lastRepairCost = spend.RepairCost() end
         local q = math.min(delta, questPending)
         questPending = questPending - q
         local rest = delta - q
@@ -2527,8 +2532,8 @@ local function OnMoneyChanged()
     else
         local cost, repair = -delta, 0
         if ctx == "merchant" and GetRepairAllCost then
-            local rc = GetRepairAllCost() or 0
-            if lastRepairCost and rc < lastRepairCost then repair = math.min(cost, lastRepairCost - rc) end
+            local rc = spend.RepairCost()
+            if lastRepairCost and rc and rc < lastRepairCost then repair = math.min(cost, lastRepairCost - rc) end
             lastRepairCost = rc
         end
         local rest = cost - repair
@@ -2887,7 +2892,7 @@ do
         if id then spend.NoteItem(name, tonumber(id))
         else -- typed: use the item's real spelling ("thorium ore" -> "Thorium Ore"), as loot is counted by it
             local real = GetInfo(name)
-            if type(real) == "string" then name = real
+            if spend.Seen(real) and type(real) == "string" then name = real
             else for k in pairs(spend.ItemIDs() or {}) do if k:lower() == name:lower() then name = k; break end end end
         end
         for i = #goals, 1, -1 do if goals[i].item:lower() == name:lower() then table.remove(goals, i) end end
@@ -3113,7 +3118,9 @@ local function SegmentTip(seg)
     end
     if #sk > 0 then
         GameTooltip:AddLine(" "); GameTooltip:AddLine("Skill-ups", 0.95, 0.55, 0.25)
-        for _, e in ipairs(sk) do TipLine(e.name, "+" .. e.v) end
+        local show = #sk > 6 and 5 or #sk -- (lifetime totals have dozens: the tooltip would be taller than the screen)
+        for i = 1, show do TipLine(sk[i].name, "+" .. sk[i].v) end
+        if #sk > show then TipLine("|cff999999and " .. (#sk - show) .. " more|r", "") end
     end
     local xpTop = Top(seg.src.xp, 3)
     if #xpTop > 0 then
@@ -4066,7 +4073,7 @@ Layout = function()
     frame:SetHeight(y)
     ScaleWindow(frame)
     if srcFrame then ScaleWindow(srcFrame); srcFrame.bg:SetColorTexture(0.05, 0.05, 0.06, db.alpha) end
-    if graphFrame then ScaleWindow(graphFrame); graphFrame.bg:SetColorTexture(0.05, 0.05, 0.06, math.max(db.alpha, 0.6)) end
+    if graphFrame then ScaleWindow(graphFrame); graphFrame.bg:SetColorTexture(0.05, 0.05, 0.06, math.max(db.alpha, 0.6)); if graphFrame:IsShown() then pcall(spend.FitSize, graphFrame) end end
     SnapFrame()
     bg:SetColorTexture(0.05, 0.05, 0.06, db.alpha)
     Render()
@@ -4940,6 +4947,8 @@ local function CheckZone()
     local pvpZone = kind == "pvp" or kind == "arena"
     if inInstance and ((db.recordDungeons and (kind == "party" or kind == "raid")) or (db.recordPvP and pvpZone)) then
         local name, _, _, _, _, _, _, id = GetInstanceInfo()
+        if not spend.Seen(name) then name = nil end
+        if not spend.Seen(id) then id = run and run.id end -- hidden: taken as the dungeon the open run is in
         if pvpZone and ((run and not run.pvp) or spend.bgSkip) then
             -- a battleground during a dungeon run (queue popped inside, or joined while it's paused): the run
             -- pauses and waits for you, and this battleground isn't recorded as a run (even if the run ends meanwhile)
@@ -6590,7 +6599,7 @@ local function BuildOptions()
     local function RowBox(key, label, tip)
         if key == "xp" then
             -- at max level the box shows whether the row is really there: ticking it shows the row anyway
-            local function AtMax() local ok, l = pcall(UnitLevel, "player") return ok and type(l) == "number" and l >= MaxLevel() end
+            local function AtMax() local l = spend.MyLevel() return l ~= nil and l >= MaxLevel() end
             return Box(label, function() return db.rows.xp and not (AtMax() and not db.xpAtMax) end, function(v)
                 if AtMax() then db.xpAtMax = v or nil; if v then db.rows.xp = true end else db.rows.xp = v end
                 Layout()
@@ -6921,7 +6930,8 @@ local function BuildOptions()
         local ok, err = pcall(xpSl.Refresh); if not ok then spend.Oops("settings", err) end
     end)
     y = y - 100 -- slider, its ends, and up to three info lines
-    y = y - 6
+    local rightY = y
+    x, y = 14, col1Y - 6 -- back under column 1, the shortest
     Section("Other windows")
     Box("Show sources window", function() return db.sources.show end, function(v) SetSourcesShown(v) end,
         "A second window with bars: which mobs give you the most XP or gold.")
@@ -6937,10 +6947,9 @@ local function BuildOptions()
     end)
     graph:SetScript("OnLeave", function() GameTooltip:Hide() end)
     y = y - 28
-    local rightY = y
 
     -- buttons along the bottom
-    y = math.min(leftY, rightY) - 6
+    y = math.min(leftY, rightY, y) - 6
     local reset = CreateFrame("Button", nil, o, "UIPanelButtonTemplate")
     reset:SetSize(160, 22); reset:SetPoint("TOPLEFT", 14, y)
     reset:SetText("Reset session")
@@ -7047,7 +7056,7 @@ local activity = "other"
 spend.flight = {}
 function spend.FlightName(i)
     local n = TaxiNodeName and TaxiNodeName(i)
-    return n and (n:match("^([^,]+)") or n)
+    return spend.Seen(n) and (n:match("^([^,]+)") or n) or nil
 end
 
 function spend.FlightTaken(index)
@@ -8206,7 +8215,9 @@ local function OnLoot(msg)
     if not link or not link:find("|Hitem:") then return end
     count = tonumber(count) or 1
     local itemName, _, quality, _, _, _, _, _, _, _, price = GetInfo(link)
-    local value = (price or 0) * count
+    if not spend.Seen(itemName) then itemName = nil end
+    if not spend.Seen(quality) then quality = nil end
+    local value = (spend.Seen(price) and price or 0) * count
     local src, prof
     if quest then src = SRC_QUEST else src, prof = CurrentLootSource() end
     itemName = itemName or link:match("%[(.-)%]") or link
@@ -8398,6 +8409,8 @@ function spend.PvPTick()
         if before and before > 0 and now > before and now - before <= 20 then
             p.kbPend = p.kbPend + (now - before); p.kbAt = p.kbAt or t0
         end
+    elseif (p.xpk or 0) > 0 then
+        p.xpkAt = t0 -- hidden now: kills counted from the XP line wait for it, or they'd count again once it shows
     end
     if p.kbPend > 0 and t0 - p.kbAt >= 4 then
         local d = p.kbPend
@@ -8826,7 +8839,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "TRANSMOGRIFY_OPEN" or event == "TRANSMOGRIFY_CLOSE" then
         SetMoneyContext("transmog", event == "TRANSMOGRIFY_OPEN")
     elseif event == "UPDATE_INVENTORY_DURABILITY" then
-        if ctxOpen and moneyCtx == "merchant" and GetRepairAllCost and lastRepairCost == nil then lastRepairCost = GetRepairAllCost() or 0 end
+        if ctxOpen and moneyCtx == "merchant" and GetRepairAllCost and lastRepairCost == nil then lastRepairCost = spend.RepairCost() end
     elseif event == "CHAT_MSG_COMBAT_FACTION_CHANGE" then
         local msg = ...
         local faction, amount = spend.Match(msg, REP_UP_P)

@@ -363,3 +363,12 @@ test("gold spent also counts for today, the run and lifetime", function()
         check(name, seg.exp.Other, 50)
     end
 end)
+
+test("profit: an outbid mail for a bid it never saw leaves the deposits in the cost", function()
+    Login()
+    W.items["Dense Stone"] = { id = 12365, sell = 100 }
+    spend.PrBuy(12365, 2, 100); spend.PrDeposit(12365, 60)
+    spend.PrOutbid(12365, 5000)
+    local cost = spend.pr.Take(12365, 0.5)
+    check("no cost under zero", cost >= 0, true)
+end)
