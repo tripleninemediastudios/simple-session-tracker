@@ -2174,6 +2174,10 @@ function spend.Merge(dst, src, top)
     if top then -- saved before auction values: their auction value is the vendor value
         if src.lootAH == nil and src.loot then src.lootAH = src.loot end
         if dst.lootAH == nil and dst.loot then dst.lootAH = dst.loot end
+        if not src.srcItems and src.src and src.src.kills then -- from before drop rates: its kills don't count in them
+            dst.k0 = dst.k0 or {}
+            spend.Merge(dst.k0, src.src.kills, false)
+        end
     end
     for k, v in pairs(src) do
         if top and (k == "gather" or k == "crafts") and type(v) == "table" then
@@ -2238,7 +2242,7 @@ function spend.LifePrune(seg)
         for _, t in ipairs({ ... }) do for k in pairs(t) do if not keep[k] then t[k] = nil end end end
     end
     Trim(seg.itemV, seg.itemV, seg.itemN, seg.itemQ)
-    Trim(seg.src.xp, seg.src.xp, seg.src.kills, seg.src.coin, seg.src.loot)
+    Trim(seg.src.xp, seg.src.xp, seg.src.kills, seg.src.coin, seg.src.loot, seg.k0 or {})
     if seg.pItemV then Trim(seg.pItemV, seg.pItemV, seg.pItemN, seg.pItemAV) end
     Trim(seg.zones, seg.zones)
     if seg.prIn and Count(seg.prIn) > 120 then -- profit per item: the smallest are folded into one line, so the total stays right
@@ -2261,6 +2265,22 @@ function spend.LifePrune(seg)
     end
 end
 
+-- drop rates: records from before drops were kept per source remember the kills they already had (k0), so an
+-- item's rate only counts kills whose loot was seen. Once per character; lifetime totals when they have no drops yet.
+function spend.DropBase(life)
+    local function Old(t)
+        if type(t) ~= "table" or not t.src or t.srcItems then return end
+        t.k0, t.srcItems = {}, {}
+        for mob, n in pairs(t.src.kills or {}) do t.k0[mob] = n end
+    end
+    if life then
+        Old(db.life); Old(SimpleSessionTrackerAccountDB.life)
+    elseif not db.dropBase then
+        db.dropBase = true
+        Old(db.session); Old(db.run); Old(db.days[date("%Y-%m-%d")])
+        for _, v in pairs(db.zoneOpen) do Old(v) end
+    end
+end
 -- turn on / set up: the first time, fill the totals from the history that's already saved
 function spend.LifeSetup()
     spend.lifeList = {}
@@ -2296,6 +2316,7 @@ function spend.LifeSetup()
         acct.life = seg
     end
     Fill(acct.life)
+    spend.DropBase(true)
     spend.LifePrune(db.life); spend.LifePrune(acct.life)
     spend.lifeList = { db.life, acct.life }
 end
@@ -2665,7 +2686,8 @@ do
         for src, items in pairs(seg.srcItems or {}) do
             local n = items[item]
             if n and n > 0 then
-                local kills, nodes = (seg.src.kills or {})[src] or 0, (seg.nodes or {})[src] or 0
+                -- only kills since drops are kept per source (k0 = the ones before, see spend.DropBase)
+                local kills, nodes = ((seg.src.kills or {})[src] or 0) - ((seg.k0 or {})[src] or 0), (seg.nodes or {})[src] or 0
                 local word = src == "Fishing" and "catch" or src == "Skinning" and "skin" or "node"
                 local r = nodes > 0 and Rate(n, nodes, word, word == "catch" and "catches" or word .. "s")
                     or kills > 0 and Rate(n, kills, "kill", "kills")
@@ -8308,6 +8330,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         lastMoney = GetMoney()
         spend.Install()
         SyncAccount(true)
+        spend.Try("drop rates", spend.DropBase)
         spend.LifeSetup()
         if (db.view == "life" or db.view == "acct") and not spend.LifeOn() then db.view = "session" end
         if db.view == "life" or db.view == "acct" then s = ViewSeg(db.view) or db.session end
