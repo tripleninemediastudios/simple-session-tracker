@@ -36,6 +36,7 @@ local DEFAULTS = {
     recordDungeons = true,
     recordPvP = true,
     recordZones = true, -- each visit to a zone recorded on its own (visits = saved, zoneOpen = running or just left)
+    showLimits = true, -- new instances entered in the last hour and day, in tooltips (Limits.lua; they're counted either way)
     visits = {}, zoneOpen = {},
     history = {},
     sessions = {},
@@ -3028,6 +3029,7 @@ local function RowTip(r)
         spend.AfkTip(s)
         if IsLive() then spend.Try("tooltip", spend.LevelNowTip) end
         if IsLive() then local ok, err = pcall(spend.ToMaxTip); if not ok then spend.Oops("tooltip", err) end end -- time to 60 (own character only)
+        if spend.LimitTip and (db.view == "run" or db.view == "session") then spend.Try("tooltip", spend.LimitTip, true) end
         GameTooltip:AddLine("Double-click the title to shrink the window to one line.", 0.6, 0.6, 0.6, true)
     elseif k == "xp" then
         TipTitle("XP", "All XP gained: kills, quests, exploring and anything else.")
@@ -3893,7 +3895,7 @@ local function RestoreDefaults()
     db.xpAtMax = nil -- the XP row hides at max level again
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "recordZones", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahSource", "ahUndercut", "prTips", "prMargin" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "recordZones", "showLimits", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahSource", "ahUndercut", "prTips", "prMargin" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -4830,6 +4832,7 @@ do
         if type(msg) ~= "string" or (issecretvalue and issecretvalue(msg)) then return end
         local ok, name = pcall(string.match, msg, pat)
         local function Same(a, b) return type(a) == "string" and type(b) == "string" and a:lower():match("^%s*(.-)%s*$") == b:lower():match("^%s*(.-)%s*$") end
+        if ok and name and spend.LimitReset then spend.Try("instance limits", spend.LimitReset, name) end
         if ok and name and db.cleared and Same(name, db.cleared.name) then db.cleared = nil end -- the cleared copy is gone
         local run = db.run
         if not (run and run.outsideSince and not run.pvp) then return end
@@ -4847,12 +4850,9 @@ end
 -- makes a new copy. A mob from a different copy means the old run is over: save it, start a new one.
 -- Only hostile mobs of this dungeon count (not pets, guardians or friendly NPCs, and not a unit whose
 -- GUID names another map, as can happen while zoning), so a stray GUID can't end a run by mistake.
-function spend.RunCopyCheck(unit)
+-- UnitCopy: the copy a mob is from (nil when it can't tell), and the map you're on
+function spend.UnitCopy(unit)
     local function Plainly(ok, v) return ok and not (issecretvalue and issecretvalue(v)) and v end
-    local run = db and db.run
-    -- after a clear there's no run: a mob from a new copy (you reset it) starts the next one at once
-    local cl = not run and db and db.cleared
-    if not (run or (cl and cl.copy)) or (run and (run.pvp or run.outsideSince)) or not IsInInstance() then return end
     local guid = UnitGUID(unit)
     if type(guid) ~= "string" or (issecretvalue and issecretvalue(guid)) then return end
     local kind, _, server, map, zone = strsplit("-", guid)
@@ -4861,7 +4861,16 @@ function spend.RunCopyCheck(unit)
     if instMap and tonumber(map) and tonumber(map) ~= tonumber(instMap) then return end
     if Plainly(pcall(UnitPlayerControlled, unit)) then return end -- a pet or a mind-controlled mob
     if not Plainly(pcall(UnitCanAttack, "player", unit)) then return end -- friendly NPCs, or the game won't say
-    local copy = tostring(server) .. ":" .. zone
+    return tostring(server) .. ":" .. zone, instMap
+end
+function spend.RunCopyCheck(unit)
+    if spend.LimitCopy then spend.Try("instance limits", spend.LimitCopy, unit) end
+    local run = db and db.run
+    -- after a clear there's no run: a mob from a new copy (you reset it) starts the next one at once
+    local cl = not run and db and db.cleared
+    if not (run or (cl and cl.copy)) or (run and (run.pvp or run.outsideSince)) or not IsInInstance() then return end
+    local copy, instMap = spend.UnitCopy(unit)
+    if not copy then return end
     if cl then
         if cl.copy == copy or not (instMap and tonumber(cl.id) == tonumber(instMap)) then return end
         db.cleared = nil
@@ -6042,6 +6051,7 @@ BuildMinimapButton = function()
         TipLine("XP", Comma(ses.xp))
         TipLine("Gold + loot", Money(ses.coin + ses.loot))
         if db.run then TipLine("Dungeon run", db.run.name .. "  " .. Dur(db.run.elapsed)) end
+        if spend.LimitTip then spend.Try("tooltip", spend.LimitTip) end
         GameTooltip:AddLine(" ")
         GameTooltip:AddLine("Left-click: show / hide window", 0.7, 0.7, 0.7)
         GameTooltip:AddLine("Shift-click: reset session", 0.7, 0.7, 0.7)
@@ -6431,6 +6441,8 @@ local function BuildOptions()
         db.recordZones = v
         spend.Try("zone visits", spend.VisitTick)
     end, "Track each visit to a zone on its own, from the first kill, XP or looted gold there, while the session and the day keep counting too. Find them in the list under the window title. Leaving for under 5 minutes doesn't end a visit.")
+    Box("Show instance limits", function() return db.showLimits end, function(v) db.showLimits = v end,
+        "How many new dungeon and raid copies you entered in the last hour and 24 hours, on all your characters, and when the next slot frees up. Shows when you hover the minimap button, or the Time row inside a dungeon. /sst limits shows it any time.")
     Box("Pause while AFK", function() return db.afkPause end, function(v)
         db.afkPause = v
         local ses = db.session
@@ -8534,6 +8546,8 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         SetShown(true)
         if not (menu and menu:IsShown()) then ToggleMenu() end
         print(TAG .. "hover \"Your characters\" at the bottom of the list.")
+    elseif (cmd == "limits" or cmd == "limit") and spend.LimitCmd then
+        spend.LimitCmd()
     elseif cmd == "report" then
         Report(arg)
     elseif cmd == "minimap" then
@@ -8543,7 +8557,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
         print(TAG .. "window scale " .. db.scale .. (db.scale ~= tonumber(arg) and " (0.5 to 2)" or "") .. ".")
     else
-        print(TAG .. "/sst (settings) | help | reset | defaults | week | pause | endrun | lock | hide | show | runs | sources | days | goal | bug | farm | alts | report [say/party/raid/guild] | minimap | scale <0.5-2>")
+        print(TAG .. "/sst (settings) | help | reset | defaults | week | pause | endrun | lock | hide | show | runs | sources | days | goal | bug | farm | alts | limits | report [say/party/raid/guild] | minimap | scale <0.5-2>")
     end
     Render()
 end
@@ -8604,14 +8618,14 @@ do
     end
 end
 
--- the addon's other file (Profit.lua) shares the helpers through the addon's own table
+-- the addon's other files (Profit.lua, Limits.lua) share the helpers through the addon's own table
 do
     local _, ns = ...
     if type(ns) == "table" then
         ns.spend = spend
         ns.api = { DB = function() return db end, Seg = function() return s end, Each = Each, AddTo = AddTo,
             Money = Money, SignedMoney = SignedMoney, TipTitle = TipTitle, TipLine = TipLine, Top = Top, SumTbl = SumTbl,
-            TAG = TAG, IsLive = IsLive,
+            TAG = TAG, IsLive = IsLive, Dur = Dur,
             Render = function() Render() end }
     end
 end

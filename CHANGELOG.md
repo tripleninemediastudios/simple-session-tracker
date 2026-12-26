@@ -17,6 +17,7 @@
 - XP tooltip: under Rested XP, where your rested XP runs out (the level and how far into it) and how big the pool is in levels.
 - Zone visits: each time you enter a zone it's now recorded on its own, like a dungeon run, while your session keeps counting too. A visit starts with the first kill, XP or looted gold there. Click the window title to open the visit you're on or any past one, with all its rows and breakdowns. Leaving pauses a visit and coming back within 5 minutes carries it on; logging out for longer ends it. Dungeons and battlegrounds stay runs of their own, and flying over a zone doesn't count. The last 500 visits are kept. Turn it off with "Record zone visits" in settings.
 - Time to level at the pace you're going right now: hover the XP or Time row for a line based on your last 10 minutes, next to the one based on the whole session.
+- Instance limits: hover the minimap button, or the Time row inside a dungeon, to see how many new dungeon and raid copies you entered in the last hour (of 5) and 24 hours (of 30), on all your characters, and when the next slot frees up. Walking back in, a corpse run or a /reload doesn't count again; battlegrounds don't count. `/sst limits` shows it any time, and "Show instance limits" in settings hides it.
 - The list under the window title shows 10 runs, zone visits and sessions at a time (was 15), so it fits the screen.
 
 ## 1.7.0

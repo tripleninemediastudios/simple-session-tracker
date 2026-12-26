@@ -97,6 +97,7 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM, Fo
 | `/sst bug` | Report a bug: the link, plus your version and last errors to copy |
 | `/sst farm 40 Thorium Ore` / `/sst farm` / `/sst farm off` | Set a farm goal (or shift-click an item), see progress, clear goals |
 | `/sst alts` | Open the list to see your characters |
+| `/sst limits` | New dungeon and raid copies entered in the last hour and 24 hours |
 | `/sst report` (`say`, `party`, `raid`, `guild`) | Post a one-line summary to chat |
 | `/sst minimap` | Show or hide the minimap button |
 | `/sst scale 1.2` | Resize (0.5 to 2) |
