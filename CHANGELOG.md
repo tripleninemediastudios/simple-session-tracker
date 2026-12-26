@@ -8,7 +8,6 @@
 - Crafting calculator: a recipe's tooltip shows what its mats cost (what you paid, else the market or vendor price), the break-even price, and the profit per craft, also for the number you asked to make.
 - At the auction house, other items show their usual price (from your own sales first, else the price addon, with how much history backs it) and what to buy under for your margin.
 - What you paid is kept for up to 1,000 items; one untouched for 4 months is dropped. Vendor food, water and ammo aren't counted (they're used, not sold). A sale whose mail doesn't say how many sold is counted only for items that don't stack.
-- The flight, camp-fire and crafting bars redraw 10 times a second instead of every frame (less work while they show).
 - Auction prices can now come from Forever Profiteer too (its usual price), next to TSM and Auctionator. Pick which one is asked first in the new "Prices from" drop-down (Settings > Extra rows); the others fill in items it doesn't know, and the list shows which ones you have. Restore defaults sets it back to TSM too.
 - Drop rates: hover an item in an opened row (Loot, Professions) to see how often it came from each source: "1 per 3.2 kills" for mobs, "1.6 per node" for mining and herbs, per catch for fishing.
 - Farm goals: `/sst farm 40 Thorium Ore` (or shift-click the item) counts what you loot from then on, with items per hour and the time left. Progress shows when you hover the Loot rows or the item, and a chat line tells you when it's reached. `/sst farm` shows progress, `/sst farm off` clears them.
@@ -30,6 +29,7 @@
 - Copy as text (in the title list, or /sst export): what the window shows as plain text, ready to copy into a chat, a forum post or a spreadsheet.
 - Fix: auction sales no longer show up as Mail from players when the mailbox is still loading item names. Mail gold now goes to the right line in Net gold.
 - Fix: an expired auction you can't take because your bags are full counts as one failed auction, not two, when you try again.
+- Fix: a mail whose subject the game hides no longer causes an error when you take it.
 - Fix: quest gold counts as Quest rewards every time. It could land under Looted coin (or Vendor sales, or Other mail), and the coin you looted next was then called quest gold.
 - Fix: after a trade at the mailbox or a vendor, gold from that window goes to the right line again.
 - Fix: buying from a vendor after selling a damaged item no longer counts part of the price as repairs.
@@ -57,6 +57,8 @@
 - Restore defaults also puts the auction price source back to TSM.
 - Settings update right away when you use a command (size, minimap button, goals, sources) while they're open.
 - Long text in a row is cut short in a narrow window instead of running over the row's name.
+- Fix: the graph draws again with "All characters" split by character while Compare is set to the previous period.
+- Lighter: open lists, the all-characters graph, the separate timer bars and Open All at the mailbox do less work.
 
 ## 1.7.0
 
