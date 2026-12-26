@@ -1881,7 +1881,8 @@ end
 
 -- weekly summary: last week (Monday to Sunday) once, the first time you log in on a new week
 function spend.WeekKeys(back)
-    local now = time()
+    local d = date("*t", time())
+    local now = time({ year = d.year, month = d.month, day = d.day, hour = 12 }) -- from noon: a clock change can't land it on another day
     local wd = tonumber(date("%w", now))
     local monday = now - ((wd + 6) % 7) * 86400 - back * 7 * 86400
     local keys = {}
@@ -1954,7 +1955,7 @@ end
 function spend.BrokerText()
     local o, ses = spend.ldb, db.session
     if not (o and ses) then return end
-    local lvl = UnitLevel("player") < MaxLevel()
+    local lvl = (spend.MyLevel() or MaxLevel()) < MaxLevel() -- a hidden level counts as max: no XP shown
     o.text = (lvl and (Short(PerHourOf(ses, ses.xp)) .. " XP/hr  ") or "") .. Money(PerHourOf(ses, ses.coin + ses.loot), true) .. "/hr"
 end
 
@@ -2570,7 +2571,7 @@ local NO_EXPAND = { quests = true, combat = true, pvp = true }
 -- the XP row hides by itself at max level (nothing left to gain), unless you tick it back on there
 function spend.XpHiddenAtMax()
     local ok, lvl = pcall(UnitLevel, "player")
-    return ok and type(lvl) == "number" and lvl >= MaxLevel() and not db.xpAtMax
+    return ok and spend.Seen(lvl) and type(lvl) == "number" and lvl >= MaxLevel() and not db.xpAtMax
 end
 function spend.RowOn(k)
     if not db.rows[k] then return false end
@@ -2656,12 +2657,13 @@ local function RowTip(r)
         TipLine("From quests", Comma(s.questXP or 0))
         TipLine("Exploring and other", Comma(math.max(0, s.xp - s.killXP - QuestXPInSources(s))))
         if s.kills > 0 then TipLine("Kills", Comma(s.kills) .. "  |cff999999(~" .. Comma(s.killXP / s.kills) .. " XP each)|r") end
-        if IsLive() and UnitLevel("player") < MaxLevel() then
-            local need = UnitXPMax("player") - UnitXP("player")
+        local lvl, xpNow, xpMax = UnitLevel("player"), UnitXP("player"), UnitXPMax("player")
+        if IsLive() and spend.Seen(lvl) and spend.Seen(xpNow) and spend.Seen(xpMax) and lvl < MaxLevel() then
+            local need = xpMax - xpNow
             GameTooltip:AddLine(" ")
             TipLine("To next level", Comma(need))
             local lt = db.lvlTime
-            if lt and lt.level == UnitLevel("player") then
+            if lt and lt.level == lvl then
                 TipLine("Time on this level", (lt.exact and "" or "~") .. Dur(lt.t)) -- ~ = counted since install; /played makes it exact
             end
             local rate = PerHour(s.xp)
@@ -3061,10 +3063,12 @@ local function SubList()
 end
 
 local function TimeToLevel()
-    if not (IsLive() and db.showETA) or UnitLevel("player") >= MaxLevel() then return nil end
+    if not (IsLive() and db.showETA) then return nil end
+    local lvl, xp, xpMax = UnitLevel("player"), UnitXP("player"), UnitXPMax("player")
+    if not (spend.Seen(lvl) and spend.Seen(xp) and spend.Seen(xpMax)) or lvl >= MaxLevel() then return nil end -- hidden: no time shown
     local rate = PerHour(s.xp)
     if rate <= 0 then return nil end
-    return (UnitXPMax("player") - UnitXP("player")) / rate * 3600
+    return (xpMax - xp) / rate * 3600
 end
 
 Render = function()
@@ -6398,13 +6402,14 @@ function spend.FlightRow()
     end
 end
 
+-- asked to land early (the leave button on the action bar): not the whole route, so its time isn't learned
+spend.Hook("TaxiRequestEarlyLanding", function() if spend.flight.cur then spend.flight.cur.early = true end end)
+
 -- once a second: notice take-off and landing
 function spend.FlightTick()
     local fl = spend.flight
     local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
--- asked to land early (the leave button on the action bar): not the whole route, so its time isn't learned
-spend.Hook("TaxiRequestEarlyLanding", function() if spend.flight.cur then spend.flight.cur.early = true end end)
-
+    if issecretvalue and issecretvalue(onTaxi) then return end -- hidden: whatever it was before still holds
     -- a saved flight you didn't come back to (landed while logged out): forget it after 10 s on the ground
     if onTaxi then fl.ground = 0 elseif db.flightSave and not fl.cur then
         fl.ground = (fl.ground or 0) + 1
@@ -7196,9 +7201,11 @@ function spend.LevelTick()
     spend.lvlLast = now
     local lvl = UnitLevel("player")
     local lt = db.lvlTime
+    if not spend.Seen(lvl) then lvl = lt and lt.level end -- hidden: the level it was
+    if not lvl then return end
     if not lt or lt.level ~= lvl then
-        -- seen the level-up happen: the count starts exactly at 0
-        db.lvlTime = { level = lvl, t = 0, exact = lt and lt.level == lvl - 1 or false }
+        -- seen the level-up happen (not a first look after logging in): the count starts exactly at 0
+        db.lvlTime = { level = lvl, t = 0, exact = dt > 0 and lt and lt.level == lvl - 1 or false }
         return
     end
     if dt > 0 and dt < 10 then lt.t = lt.t + dt end
@@ -7222,6 +7229,7 @@ ev:SetScript("OnUpdate", function(_, dt)
     end
     -- lifetime totals never pause: pausing stops only the session (and today / the run with it)
     for _, seg in ipairs(spend.lifeList) do AddTime(seg, dt) end
+    if ses and ses.paused then spend.fightOff = (spend.fightOff or 0) + dt end -- the part of a fight the timer was paused
     if ses and spend.isAfk then spend.AddAfk(ses, dt) end
     acc = acc + dt
     if acc >= 1 then
@@ -7229,7 +7237,6 @@ ev:SetScript("OnUpdate", function(_, dt)
         -- the second just gone goes to its profession under the same activity the Time row counted it as,
         -- so the Professions lines add up to the Professions total
         local sec = acc
-    if ses and ses.paused then spend.fightOff = (spend.fightOff or 0) + dt end -- the part of a fight the timer was paused
         acc = 0 -- reset first, and wrapped: an error in CraftTick must not stop the once-a-second work
         local ok, err = pcall(spend.CraftTick, sec, activity)
         if not ok then spend.Oops("professions time", err) end
@@ -7726,6 +7733,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_XP_UPDATE" then
         local cur, max = UnitXP("player"), UnitXPMax("player")
         if issecretvalue and (issecretvalue(cur) or issecretvalue(max)) then return end -- hidden: count it on the next update
+        if not (spend.Seen(lastXP) and spend.Seen(lastMaxXP)) then lastXP, lastMaxXP = cur, max; return end -- hidden at login or reset: count from here
         local gain
         if cur >= lastXP then gain = cur - lastXP
         else gain = (lastMaxXP - lastXP) + cur end -- leveled up
@@ -7909,7 +7917,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
         spend.XpGoalLevelUp(...) -- kept out of this handler: it is at Lua's 60-upvalue limit
     elseif event == "TIME_PLAYED_MSG" then
         local _, atLevel = ...
-        if tonumber(atLevel) then db.lvlTime = { level = UnitLevel("player"), t = tonumber(atLevel), exact = true } end
+        local lvl = spend.MyLevel()
+        if lvl and tonumber(atLevel) then db.lvlTime = { level = lvl, t = tonumber(atLevel), exact = true } end
     elseif event == "PLAYER_FLAGS_CHANGED" then
         spend.AfkCheck()
     end
