@@ -884,7 +884,10 @@ function spend.VendorBuyback(index)
     if not GetBuybackItemInfo then return end
     local name, _, price, n = GetBuybackItemInfo(index)
     if not (spend.Seen(name) and spend.Seen(price)) or (tonumber(price) or 0) <= 0 then return end
-    spend.Tag("Vendor purchases", tonumber(price), function(take) spend.Det("Vendor purchases", name .. "  (buyback)", take, tonumber(n) or 1) end)
+    spend.Tag("Vendor purchases", tonumber(price), function(take)
+        spend.Det("Vendor purchases", name .. "  (buyback)", take, tonumber(n) or 1)
+        spend.ah.Pr("PrBack", name, n)
+    end)
 end
 -- selling to a vendor: each item waits (10 s) for its gold to come in, then is filed under Vendor sales
 spend.sales = {}
@@ -1084,7 +1087,8 @@ do
     function ah.Cancelled(name)
         name = Name(name)
         Add("ahCan", name, 1)
-        spend.Tag("Auction cancel fees", nil, function(amt) Add("ahDep", name, amt); spend.Det("Auction cancel fees", name, amt, 1); Pr("PrDeposit", name, amt) end)
+        spend.Tag("Auction cancel fees", nil, function(amt) Add("ahDep", name, amt); spend.Det("Auction cancel fees", name, amt, 1); Pr("PrDeposit", name, amt, true) end)
+        Pr("PrLost", name)
     end
     local function PopBid(name)
         for i, b in ipairs(db.ahBids) do
@@ -1122,10 +1126,13 @@ do
             return
         end
         item = subject:match(ah.EXPIRED)
-        if item then return Add("ahExp", Name(item), 1) end
+        if item then Pr("PrLost", Name(item)); return Add("ahExp", Name(item), 1) end
         item = subject:match(ah.OUTBID)
         if item then
-            PopBid(Name(item))
+            if not PopBid(Name(item)) and C_AuctionHouse and C_AuctionHouse.PlaceBid then
+                money = spend.Seen(money) and tonumber(money) or 0
+                Pr("PrOutbid", Name(item), money > 0 and money or spend.SnapMoney(subject, i))
+            end
             Each(function(t) t.ahOutbid = (t.ahOutbid or 0) + 1 end)
             return
         end

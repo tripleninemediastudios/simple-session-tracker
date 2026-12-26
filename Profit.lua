@@ -23,7 +23,7 @@ local function DB() return api.DB() end
 local function Acct()
     local a = SimpleSessionTrackerAccountDB
     if type(a) ~= "table" then return nil end
-    a.prCost = a.prCost or {} -- [itemID] = { n = held, c = total cost of those, t = last change }
+    a.prCost = a.prCost or {} -- [itemID] = { n = held, c = total cost of those, t = last change, d = deposits in c for auctions still up, dn = how many }
     a.prSales = a.prSales or {} -- [itemID] = { n = sold, sum = got, p = profit where the cost was known, kn = how many of those, t, name }
     return a
 end
@@ -101,12 +101,21 @@ function spend.PrBuy(x, n, amt, vendor)
     if not e then e = { n = 0, c = 0, t = time() }; a.prCost[id] = e; pr.PruneCost(a) end
     e.n, e.c, e.t = e.n + n, e.c + amt, time()
 end
--- an auction deposit or cancel fee: part of what the items cost you (it comes back with the sale money if it sells)
-function spend.PrDeposit(x, amt)
+-- an auction deposit or cancel fee: part of what the items cost you (a deposit comes back with the sale money if it
+-- sells: PrSold takes it out again). fee: gone for good.
+function spend.PrDeposit(x, amt, fee)
     local id, a = pr.ID(x), Acct()
     amt = Num(amt) or 0
     local e = id and a and a.prCost[id]
-    if e and e.n > 0 and amt > 0 then e.c, e.t = e.c + amt, time() end
+    if not (e and e.n > 0 and amt > 0) then return end
+    e.c, e.t = e.c + amt, time()
+    if not fee then e.d, e.dn = (e.d or 0) + amt, (e.dn or 0) + 1 end
+end
+-- an auction expired or was cancelled: its deposit isn't coming back, so it stays a cost
+function spend.PrLost(x)
+    local id, a = pr.ID(x), Acct()
+    local e = id and a and a.prCost[id]
+    if e and (e.dn or 0) > 0 then e.d, e.dn = e.d - e.d / e.dn, e.dn - 1 end
 end
 -- gone without an auction sale (vendored, used in a craft): its share of the cost goes with it
 function pr.Take(id, n)
@@ -114,13 +123,39 @@ function pr.Take(id, n)
     local e = id and a and a.prCost[id]
     if not e or e.n <= 0 then return 0, 0 end
     local k = math.min(n, e.n)
-    local cost = e.c / e.n * k
+    -- deposits of auctions still up aren't part of these ones' cost; with the last one everything left goes
+    local cost = k >= e.n and e.c or (e.c - (e.d or 0)) / e.n * k
     e.n, e.c, e.t = e.n - k, e.c - cost, time()
     if e.n <= 0.001 then a.prCost[id] = nil end
     return cost, k
 end
 function spend.PrGone(x, n)
-    pr.Take(pr.ID(x), Num(n) or 1)
+    local id = pr.ID(x)
+    local cost, k = pr.Take(id, Num(n) or 1)
+    if k <= 0 then return end
+    local g = pr.gone[id] or { n = 0, c = 0 } -- sold to a vendor: what it cost, in case you buy it back
+    g.n, g.c = g.n + k, g.c + cost
+    pr.gone[id] = g
+end
+pr.gone = {}
+-- bought back from the vendor: it costs you what it did before (the vendor's gold went in and out again)
+function spend.PrBack(x, n)
+    local id = pr.ID(x)
+    local g = id and pr.gone[id]
+    if not g then return end
+    local k = math.min(Num(n) or 1, g.n)
+    local cost = g.c / g.n * k
+    spend.PrBuy(id, k, cost)
+    g.n, g.c = g.n - k, g.c - cost
+    if g.n <= 0.001 then pr.gone[id] = nil end
+end
+-- outbid on the newer auction house (there a bid counts as bought when you place it): you don't have it after all
+function spend.PrOutbid(x, amt)
+    local id, a = pr.ID(x), Acct()
+    local e = id and a and a.prCost[id]
+    if not e then return end
+    e.n, e.c = e.n - 1, math.max(0, e.c - (Num(amt) or 0))
+    if e.n <= 0.001 then a.prCost[id] = nil end
 end
 -- an auction sale (gold taken from the mail, after the cut and with the deposit back): its real profit where
 -- the cost is known. How many sold comes from the mail; when it doesn't say, only an item that can't stack counts.
@@ -134,10 +169,17 @@ function spend.PrSold(x, cnt, money, deposit)
         cnt = 1
     end
     cnt = math.max(1, cnt)
+    -- the deposit in the mail is your own gold coming back: no profit, and no longer a cost
+    local dep, held = math.min(money, math.max(0, Num(deposit) or 0)), a.prCost[id]
+    if held and (held.dn or 0) > 0 then
+        local back = math.min(dep, held.d)
+        held.c, held.d, held.dn = held.c - back, held.d - back, held.dn - 1
+    end
+    money = money - dep
     local cost, k = pr.Take(id, cnt)
     local name = type(x) == "string" and not x:find("item:", 1, true) and x or Name(id)
     local h = a.prSales[id] or { n = 0, sum = 0, p = 0, kn = 0 }
-    h.n, h.sum, h.t, h.name = h.n + cnt, h.sum + math.max(0, money - (Num(deposit) or 0)), time(), name -- usual price: without the deposit
+    h.n, h.sum, h.t, h.name = h.n + cnt, h.sum + money, time(), name
     if k > 0 then
         local got = money * k / cnt -- the part of the sale whose cost is known
         h.p, h.kn = h.p + got - cost, h.kn + k
@@ -168,16 +210,24 @@ function spend.PrCraft(r)
     if out and total > 0 and made > 0 then spend.PrBuy(out, made, total) end
 end
 -- keep the saved data small: the oldest entries go first
-local function Trim(tbl, max)
+local function Trim(tbl, max, gone)
     local n = 0
     for _ in pairs(tbl) do n = n + 1 end
     if n <= max then return end
     local list = {}
     for id, h in pairs(tbl) do list[#list + 1] = { id = id, t = h.t or 0 } end
     table.sort(list, function(x, y) return x.t < y.t end)
-    for i = 1, n - max do tbl[list[i].id] = nil end
+    for i = 1, n - max do
+        if gone then gone(tbl[list[i].id]) end
+        tbl[list[i].id] = nil
+    end
 end
-function pr.Prune(a) Trim(a.prSales, MAX_SALES) end
+function pr.Prune(a)
+    Trim(a.prSales, MAX_SALES, function(h) -- its profit stays in the total so far
+        a.prOld = a.prOld or { p = 0, kn = 0 }
+        a.prOld.p, a.prOld.kn = a.prOld.p + (h.p or 0), a.prOld.kn + (h.kn or 0)
+    end)
+end
 function pr.PruneCost(a) Trim(a.prCost, MAX_COST) end
 -- once a session: what you paid for items untouched for months goes (used, or sold where SST couldn't see it)
 function pr.DropStale()
@@ -301,18 +351,18 @@ function pr.SegProfit(seg)
     local got, cost = Sum(seg and seg.prIn), Sum(seg and seg.prCost)
     return got - cost, got, cost
 end
-function pr.Open()
+function pr.Open() -- how many items, what they cost, what they'd bring, and for how many of them that's known
     local a = Acct()
-    local n, paid, worth = 0, 0, 0
+    local n, paid, worth, known = 0, 0, 0, 0
     for id, e in pairs(a and a.prCost or {}) do
         if e.n > 0 then
             n = n + 1
             paid = paid + e.c
             local u = pr.Usual(id)
-            worth = worth + (u or 0) * e.n
+            if u then worth, known = worth + u * e.n, known + 1 end
         end
     end
-    return n, paid, worth
+    return n, paid, worth, known
 end
 -- what posting everything in your bags would bring after the cut (items a price addon knows, not soulbound)
 function pr.Bags()
@@ -334,9 +384,10 @@ function spend.PrRowTip(seg)
     local db = DB()
     local p, got, cost = pr.SegProfit(seg)
     local a = Acct()
-    local life, kn = 0, 0
+    local old = a and a.prOld
+    local life, kn = old and old.p or 0, old and old.kn or 0
     for _, h in pairs(a and a.prSales or {}) do life, kn = life + (h.p or 0), kn + (h.kn or 0) end
-    local n, paid, worth = pr.Open()
+    local n, paid, worth, known = pr.Open()
     local bags, bn = pr.Bags()
     if kn == 0 and n == 0 and bn == 0 then return end -- nothing bought, sold or priced yet: no lines
     GameTooltip:AddLine(" ")
@@ -357,7 +408,8 @@ function spend.PrRowTip(seg)
         api.TipLine("  Today  |cff999999·|r  last 7 days", Signed(today) .. "  |cff999999·|r  " .. Signed(week))
     end
     if kn > 0 then api.TipLine("  All your characters, so far", Signed(life)) end
-    if n > 0 then api.TipLine("Bought or crafted, not sold", n .. " items  |cff999999paid|r " .. M(paid) .. "  |cff999999worth|r " .. M(worth)) end
+    if n > 0 then api.TipLine("Bought or crafted, not sold", n .. " items  |cff999999paid|r " .. M(paid)
+        .. (known > 0 and ("  |cff999999worth|r " .. M(worth) .. (known < n and ("  |cff999999(" .. known .. " of " .. n .. " priced)|r") or "")) or "")) end
     if bn > 0 then api.TipLine("Your bags at market", M(bags) .. "  |cff999999(after the cut)|r") end
     -- best flips and crafts so far
     local best = {}
