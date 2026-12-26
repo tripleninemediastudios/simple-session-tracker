@@ -133,9 +133,13 @@ local function PerHour(v) return PerHourOf(s, v) end
 -- chat parsing (built from the game's own strings, so it follows the client language)
 ------------------------------------------------------------------------
 local function Pattern(fmt, open)
+    -- some languages number the parts ("%2$d ... %1$s"). When the second one comes first, the pattern starts with
+    -- "()": spend.Match sees it and hands the parts back in the usual order.
+    local swap = fmt:match("%%(%d)%$") == "2"
+    fmt = fmt:gsub("%%%d%$", "%%")
     local p = fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
     p = p:gsub("%%s", "(.+)"):gsub("%%d", "(%%d+)")
-    return "^" .. p .. (open and "" or "$")
+    return (swap and "^()" or "^") .. p .. (open and "" or "$")
 end
 local LOOT_MULTI = Pattern(LOOT_ITEM_SELF_MULTIPLE or "You receive loot: %sx%d.")
 local LOOT_ONE = Pattern(LOOT_ITEM_SELF or "You receive loot: %s.")
@@ -149,15 +153,25 @@ local HONOR_KILL_P = COMBATLOG_HONORGAIN and Pattern(COMBATLOG_HONORGAIN)
 local HONOR_KILL_NR_P = COMBATLOG_HONORGAIN_NO_RANK and Pattern(COMBATLOG_HONORGAIN_NO_RANK)
 -- "Your reputation with Stormwind has increased by 25." (newer clients may add a bonus note, so only the start is matched)
 local function RepPattern(fmt, fallback)
-    return Pattern(((fmt or fallback):match("^(.-%%d)")) or fallback, true)
+    fmt = fmt or fallback
+    local head = fmt:match("^(.-%%%d?%$?d)")
+    return Pattern(head and head:find("%%%d?%$?s") and head or fmt, true) -- number first: the whole line is needed
 end
 local REP_UP_P = RepPattern(FACTION_STANDING_INCREASED, "Your reputation with %s has increased by %d")
 local REP_DOWN_P = RepPattern(FACTION_STANDING_DECREASED, "Your reputation with %s has decreased by %d")
 local HONOR_AWARD_P = Pattern(COMBATLOG_HONORAWARD or "You have been awarded %d honor points.")
 local SKILL_P = Pattern(SKILL_RANK_UP or "Your skill in %s has increased to %d.")
-local KILL_P = Pattern(((COMBATLOG_XPGAIN_FIRSTPERSON or "%s dies, you gain %d experience."):match("^(.-%%d)")) or "%s dies, you gain %d", true)
-local SPLIT_PREFIX = (LOOT_MONEY_SPLIT or "Your share of the loot is %s."):match("^(.-)%%s") or "Your share of the loot is"
-local LOOT_PREFIX = (YOU_LOOT_MONEY or "You loot %s"):match("^(.-)%%s") or "You loot"
+local KILL_P = RepPattern(COMBATLOG_XPGAIN_FIRSTPERSON, "%s dies, you gain %d")
+-- your coin: matched by the words before the amount, or the whole line in a language that starts with the amount
+local SPLIT_PREFIX, LOOT_PREFIX
+do
+    local function CoinLine(fmt)
+        local head = fmt:match("^(.+%%%d?%$?s)")
+        return Pattern(head or fmt, head ~= nil)
+    end
+    SPLIT_PREFIX = CoinLine(LOOT_MONEY_SPLIT or "Your share of the loot is %s.")
+    LOOT_PREFIX = CoinLine(YOU_LOOT_MONEY or "You loot %s")
+end
 
 local function CoinPattern(fmt, fallback)
     return ((fmt or fallback):gsub("%%d", "(%%d+)"))
@@ -541,6 +555,13 @@ end
 
 local spend = {} -- shared helpers live in this one table (the main chunk is close to Lua's 200-local limit)
 
+-- the name and number in a game line, in that order whatever the language's own order (see Pattern)
+function spend.Match(msg, p)
+    local a, b, c = msg:match(p)
+    if p:sub(1, 3) == "^()" then return c, b end
+    return a, b
+end
+
 -- pickpocketing: a Pick Pocket cast just before the loot window. It gets its own line in Loot and Net gold.
 spend.PICK = "Pickpocketing"
 function spend.PickSeen(spellID)
@@ -593,6 +614,10 @@ local function FindLootSource()
     end
     spend.pickGold = nil
     -- fishing loot can come up to ~25 s after the cast, the others right after
+    if gatherProf and gatherProf == SpellName(7620) and GetLootSourceInfo then
+        local g = GetLootSourceInfo(1)
+        if spend.Seen(g) and type(g) == "string" and g:match("^Creature") then gatherProf = nil end -- a body looted after a cast that caught nothing
+    end
     if gatherProf and GetTime() - gatherTime < 25 then
         lootSource, lootSourceTime, lootGather = gatherProf, GetTime(), gatherProf
         local prof = gatherProf
@@ -1087,6 +1112,22 @@ do
         end
         bid = tonumber(bid) or 0
         if buyout and buyout > 0 and bid >= buyout then return ah.Bought(name, count or 1) end
+        ah.BidPlaced(name, count, bid)
+    end
+    -- the newer auction house: a bid under the buyout price is a plain bid; anything SST can't tell counts as a buy
+    function ah.BidByID(id, bid)
+        local name = ah.IDName(id)
+        local ok, info = pcall(function() return C_AuctionHouse.GetAuctionInfoByID(id) end)
+        info = ok and type(info) == "table" and info or nil
+        local buyout = info and spend.Num(info.buyoutAmount) or 0 -- 0: no buyout, bids only
+        bid = spend.Num(bid)
+        if name and info and bid and bid > 0 and (buyout <= 0 or bid < buyout) then
+            ah.PruneBids()
+            return ah.BidPlaced(name, spend.Num(info.quantity), bid)
+        end
+        ah.Bought(name, 1, ah.IDItem(id))
+    end
+    function ah.BidPlaced(name, count, bid)
         spend.Tag("Auction purchases")
         table.insert(db.ahBids, { name = Name(name), amount = bid, count = count or 1, t = time() })
         for i = #db.ahBids, 51, -1 do table.remove(db.ahBids, 1) end
@@ -1112,7 +1153,8 @@ do
         -- (not by its gold: that can already read 0 on the second call)
         local key = i .. "|" .. subject .. "|" .. tostring(math.floor(tonumber(daysLeft) or 0))
         local now = GetTime()
-        if ah.seen[key] and now - ah.seen[key] < 5 then return end
+        -- an expired auction can be tried again much later (bags full the first time): still that one mail
+        if ah.seen[key] and now - ah.seen[key] < (subject:match(ah.EXPIRED) and 120 or 5) then return end
         ah.seen[key] = now
         local item = subject:match(ah.SOLD)
         if item then
@@ -1214,7 +1256,7 @@ function spend.Install()
     spend.HookIn(C_AuctionHouse, "PostItem", function(loc) ah.Posted(ah.LocName(loc), 1) end)
     spend.HookIn(C_AuctionHouse, "PostCommodity", function(loc) ah.Posted(ah.LocName(loc), 1) end)
     spend.Hook("PlaceAuctionBid", function(list, index, bid) ah.Bid(list, index, bid) end)
-    spend.HookIn(C_AuctionHouse, "PlaceBid", function(id) ah.Bought(ah.IDName(id), 1, ah.IDItem(id)) end)
+    spend.HookIn(C_AuctionHouse, "PlaceBid", function(id, bid) ah.BidByID(id, bid) end)
     spend.HookIn(C_AuctionHouse, "ConfirmCommoditiesPurchase", function(itemID, qty)
         ah.Bought(GetItemInfo and GetItemInfo(itemID), qty, itemID)
     end)
@@ -1353,8 +1395,15 @@ do
     local function Visible(v) return v ~= nil and not (issecretvalue and issecretvalue(v)) end
     local function Tbl(t, key) t[key] = t[key] or {}; return t[key] end
     -- auction house mail: an invoice, or a subject the auction house uses
-    local function IsAH(i, subject)
-        if GetInboxInvoiceInfo and GetInboxInvoiceInfo(i) then return true end
+    -- An auction mail's subject and invoice can load a moment after the inbox shows it (the item's name comes
+    -- from the server), so a sender seen with an invoice is remembered: gold from them is the auction house's.
+    m.ahWho = {}
+    local function IsAH(i, subject, sender)
+        if GetInboxInvoiceInfo and GetInboxInvoiceInfo(i) then
+            if Visible(sender) then m.ahWho[sender] = true end
+            return true
+        end
+        if Visible(sender) and m.ahWho[sender] then return true end
         if type(subject) ~= "string" then return false end
         local ah = spend.ah
         for _, p in ipairs({ ah.SOLD, ah.EXPIRED, ah.OUTBID, ah.WON, ah.REMOVED, ah.PENDING }) do
@@ -1363,7 +1412,7 @@ do
         return false
     end
     function spend.MailKind(i, sender, subject, money)
-        local ahMail = IsAH(i, subject)
+        local ahMail = IsAH(i, subject, sender)
         local refund = ahMail and type(subject) == "string" and ((spend.ah.OUTBID and subject:match(spend.ah.OUTBID))
             or (spend.ah.REMOVED and subject:match(spend.ah.REMOVED) and (tonumber(money) or 0) > 0)) -- a bid back when the seller cancels
         return (refund and "refund") or (ahMail and "ah") or (spend.IsAlt(sender) and "alt" or "player")
@@ -1394,10 +1443,21 @@ do
         local function Used(list, key, val) -- this gone mail is one we already know about: use that note up
             for n, x in ipairs(list) do if x[key] == val then table.remove(list, n) return true end end
         end
+        -- a mail whose subject just loaded is the same mail under a new name, not one that left: for each gold
+        -- amount, mails that weren't in the last look cancel out as many that are "gone"
+        local fresh = {}
+        for sig, e in pairs(cur) do
+            local more = e.n - (m.snap and m.snap[sig] and m.snap[sig].n or 0)
+            if more > 0 then fresh[e.v] = (fresh[e.v] or 0) + more end
+        end
         for sig, e in pairs(m.snap or {}) do
             for _ = 1, e.n - (cur[sig] and cur[sig].n or 0) do
-                if not (Used(m.returned, "sig", sig) or Used(m.booked, "v", e.v)) then
-                    m.left[#m.left + 1] = { v = e.v, kind = e.kind, t = now, who = e.who }
+                if (fresh[e.v] or 0) > 0 then fresh[e.v] = fresh[e.v] - 1
+                elseif not (Used(m.returned, "sig", sig) or Used(m.booked, "v", e.v)) then
+                    local kind = e.kind -- what it was when you took it beats what an earlier look made of it
+                    for _, p in ipairs(m.pending) do if p.v == e.v and p.who == e.who then kind = p.kind or kind break end end
+                    if kind == "player" and m.ahWho[e.who] then kind = "ah" end
+                    m.left[#m.left + 1] = { v = e.v, kind = kind, t = now, who = e.who }
                 end
             end
         end
@@ -1429,7 +1489,7 @@ do
         if not GetInboxHeaderInfo or not db then return end
         local _, _, sender, subject, money, _, daysLeft, itemCount = GetInboxHeaderInfo(i)
         if not Visible(subject) or not Visible(money) then return end
-        local ahMail = IsAH(i, subject)
+        local ahMail = IsAH(i, subject, sender)
         m.kind, m.kindAt = spend.MailKind(i, sender, subject, money), GetTime() -- names the gold that lands next
         m.who = Visible(sender) and sender or nil
         if not ((tonumber(money) or 0) > 0) then m.kind = nil end -- a mail with no gold can't name any
@@ -1580,10 +1640,15 @@ end
 
 local function SetMoneyContext(ctx, open)
     if open then
+        -- a trade while the mailbox or a vendor is open: that window is still there once the trade is done
+        if ctx ~= "trade" then spend.ctxUnder = nil elseif ctxOpen and moneyCtx ~= "trade" then spend.ctxUnder = moneyCtx end
         moneyCtx, ctxOpen = ctx, true
         if ctx == "merchant" and GetRepairAllCost then lastRepairCost = GetRepairAllCost() or 0 end
-    elseif moneyCtx == ctx then
+    elseif moneyCtx == ctx or (spend.ctxUnder == ctx and not ctxOpen and GetTime() >= ctxUntil) then
+        if spend.ctxUnder == ctx then spend.ctxUnder, moneyCtx = nil, ctx end
         ctxOpen, ctxUntil = false, GetTime() + 2 -- the charge can land just after the window closes
+    elseif spend.ctxUnder == ctx then
+        spend.ctxUnder = nil
     end
 end
 
@@ -1630,7 +1695,7 @@ function spend.ToMax(xpIn, secIn, srcIn, minSec)
     local xp, sec, src = 0, 0, "last 7 days"
     if xpIn then xp, sec, src = xpIn, secIn or 0, srcIn else
     for i = 0, 6 do
-        local d = db.days and db.days[date("%Y-%m-%d", time() - i * 86400)]
+        local d = db.days and db.days[date("%Y-%m-%d", spend.Noon() - i * 86400)]
         if d then xp, sec = xp + (d.xp or 0), sec + (d.elapsed or 0) end
     end
     if sec < 7200 then
@@ -1659,6 +1724,7 @@ function spend.ToMax(xpIn, secIn, srcIn, minSec)
 end
 
 -- stats by zone: once a second, whatever the session gained goes to the zone you're in
+-- (a dungeon run waiting for its first kill counts no time yet, same as its Time row)
 function spend.ZoneTick(dt)
     local ses = db.session
     if not ses then return end
@@ -2034,9 +2100,15 @@ function spend.CraftTimeLines(s, total, list)
     if total >= 1 then list[#list + 1] = { name = "     Other", v = total, time = true, child = true } end
 end
 
+-- noon today: whole days counted back from here land on the right date, also across a daylight saving change
+function spend.Noon()
+    local d = date("*t")
+    return time({ year = d.year, month = d.month, day = d.day, hour = 12 })
+end
+
 -- weekly summary: last week (Monday to Sunday) once, the first time you log in on a new week
 function spend.WeekKeys(back)
-    local now = time()
+    local now = spend.Noon()
     local wd = tonumber(date("%w", now))
     local monday = now - ((wd + 6) % 7) * 86400 - back * 7 * 86400
     local keys = {}
@@ -2109,7 +2181,7 @@ end
 function spend.BrokerText()
     local o, ses = spend.ldb, db.session
     if not (o and ses) then return end
-    local lvl = UnitLevel("player") < MaxLevel()
+    local lvl = (spend.MyLevel() or MaxLevel()) < MaxLevel() -- a hidden level counts as max: no XP shown
     o.text = (lvl and (Short(PerHourOf(ses, ses.xp)) .. " XP/hr  ") or "") .. Money(PerHourOf(ses, ses.coin + ses.loot), true) .. "/hr"
 end
 
@@ -2361,7 +2433,28 @@ end
 
 local function MoneyContext()
     if moneyCtx and (ctxOpen or GetTime() < ctxUntil) then return moneyCtx end
-    return nil
+    return spend.ctxUnder -- a window still open from before a trade (nil: none)
+end
+
+-- Quest gold often lands just before the game says the quest was turned in. Each gain nothing else explains is
+-- noted for a moment (which line it went to, in which totals); a turn-in for exactly that amount moves it to
+-- Quest rewards. True = moved, so no more gold is waited for.
+function spend.GainNote(v, label)
+    local note = { v = v, label = label, t = GetTime(), tables = {} }
+    Each(function(t) note.tables[#note.tables + 1] = t end)
+    spend.gain = note
+    return note
+end
+function spend.QuestPaid(money)
+    local note = spend.gain
+    if money <= 0 or not note or note.v ~= money or GetTime() - note.t > 3 then return false end
+    spend.gain, note.moved = nil, true
+    for _, t in ipairs(note.tables) do
+        t.inc[note.label] = (t.inc[note.label] or 0) - money
+        if t.inc[note.label] <= 0 then t.inc[note.label] = nil end
+        AddTo(t.inc, "Quest rewards", money)
+    end
+    return true
 end
 
 local function OnMoneyChanged()
@@ -2373,7 +2466,11 @@ local function OnMoneyChanged()
     if delta ~= 0 then local ok, err = pcall(spend.ReachCheck); if not ok then spend.Oops("gold goal", err) end end
     if delta == 0 or not db then return end
     local ctx = MoneyContext()
+    -- quest gold that never came by itself (it landed together with a bigger cost) must not claim later loot
+    if questPending > 0 and GetTime() - (spend.questAt or 0) > 10 then questPending = 0 end
     if delta > 0 then
+        -- selling a damaged item lowers the repair cost: that's no repair, so the next buy isn't one either
+        if ctx == "merchant" and GetRepairAllCost and lastRepairCost then lastRepairCost = GetRepairAllCost() or 0 end
         local q = math.min(delta, questPending)
         questPending = questPending - q
         local rest = delta - q
@@ -2394,11 +2491,13 @@ local function OnMoneyChanged()
                 -- the gold landed before the inbox showed which mail it came from: booked now under the best
                 -- guess (so a /reload can't lose it), and moved to the right line once the inbox catches up
                 local guess = spend.MailIncomeParts(rest, true, true)
-                local tables = {}
-                Each(function(t) tables[#tables + 1] = t end)
+                local note = spend.GainNote(rest, guess[1][1])
+                local tables = note.tables
+                if q > 0 or (note.label == "Mail from your characters" and not db.countAltMail) then spend.gain = nil end
                 Book(q, guess)
                 spend.Try("net gold", spend.Ledger, delta, ctx, q, guess, "guess")
                 C_Timer.After(1.5, function()
+                    if note.moved then return end -- it was quest gold
                     local ok2, r2 = pcall(spend.MailIncomeParts, rest)
                     if not (db and ok2 and r2) then return end
                     local function Counted(label) return not (label == "Mail from your characters" and not db.countAltMail) end
@@ -2419,6 +2518,7 @@ local function OnMoneyChanged()
             parts = { { INC_LABEL[ctx] or spend.LootLabel(rest), rest } }
             if ctx == "merchant" then spend.Try("net gold", spend.SaleIncome, rest) end
             spend.Try("net gold", spend.CtxDet, ctx, rest)
+            if q == 0 and ctx ~= "trade" and parts[1][1] ~= spend.PICK then spend.GainNote(rest, parts[1][1]) end
         end
         if parts or rest == 0 then Book(q, parts or {}); spend.Try("net gold", spend.Ledger, delta, ctx, q, parts or {}) end
     else
@@ -3013,7 +3113,7 @@ local NO_EXPAND = { quests = true, combat = true, pvp = true }
 -- the XP row hides by itself at max level (nothing left to gain), unless you tick it back on there
 function spend.XpHiddenAtMax()
     local ok, lvl = pcall(UnitLevel, "player")
-    return ok and type(lvl) == "number" and lvl >= MaxLevel() and not db.xpAtMax
+    return ok and spend.Seen(lvl) and type(lvl) == "number" and lvl >= MaxLevel() and not db.xpAtMax
 end
 function spend.RowOn(k)
     if not db.rows[k] then return false end
@@ -3149,12 +3249,13 @@ local function RowTip(r)
         TipLine("From quests", Comma(s.questXP or 0))
         TipLine("Exploring and other", Comma(math.max(0, s.xp - s.killXP - QuestXPInSources(s))))
         if s.kills > 0 then TipLine("Kills", Comma(s.kills) .. "  |cff999999(~" .. Comma(s.killXP / s.kills) .. " XP each)|r") end
-        if IsLive() and UnitLevel("player") < MaxLevel() then
-            local need = UnitXPMax("player") - UnitXP("player")
+        local lvl, xpNow, xpMax = UnitLevel("player"), UnitXP("player"), UnitXPMax("player")
+        if IsLive() and spend.Seen(lvl) and spend.Seen(xpNow) and spend.Seen(xpMax) and lvl < MaxLevel() then
+            local need = xpMax - xpNow
             GameTooltip:AddLine(" ")
             TipLine("To next level", Comma(need))
             local lt = db.lvlTime
-            if lt and lt.level == UnitLevel("player") then
+            if lt and lt.level == lvl then
                 TipLine("Time on this level", (lt.exact and "" or "~") .. Dur(lt.t)) -- ~ = counted since install; /played makes it exact
             end
             local rate = PerHour(s.xp)
@@ -3578,10 +3679,12 @@ local function SubList()
 end
 
 local function TimeToLevel()
-    if not (IsLive() and db.showETA) or UnitLevel("player") >= MaxLevel() then return nil end
+    if not (IsLive() and db.showETA) then return nil end
+    local lvl, xp, xpMax = UnitLevel("player"), UnitXP("player"), UnitXPMax("player")
+    if not (spend.Seen(lvl) and spend.Seen(xp) and spend.Seen(xpMax)) or lvl >= MaxLevel() then return nil end -- hidden: no time shown
     local rate = PerHour(s.xp)
     if rate <= 0 then return nil end
-    return (UnitXPMax("player") - UnitXP("player")) / rate * 3600
+    return (xpMax - xp) / rate * 3600
 end
 
 Render = function()
@@ -3971,7 +4074,7 @@ end
 local function ArchiveSession()
     local ses = db.session
     if not ses or ses.elapsed < 60 then return end
-    ses.ended = time()
+    ses.ended = spend.loggedOutAt or time() -- reset on login: it ended when you logged out
     ses.paused, ses.afkPaused, ses.manual = nil, nil, nil
     pcall(function() ses.tl = spend.Thin(ses.tl, spend.PAST_TL) end)
     table.insert(db.sessions, 1, ses)
@@ -4695,9 +4798,9 @@ FinishRun = function()
     if not run then return end
     db.run = nil
     local leftAt = run.outsideSince
-    run.ended = run.outsideSince or time() -- a paused run ended when you left, not when the pause ran out
+    run.ended = run.outsideSince or spend.loggedOutAt or time() -- a paused run ended when you left, not when the pause ran out
     run.outsideSince, run.resumedFrom, run.viewBack, run.finalOut = nil, nil, nil, nil
-    local saved = run.elapsed >= 30
+    local saved = run.elapsed >= 30 or next(run.bosses or {}) ~= nil -- a boss kill is always kept (a lone boss is the first kill: no time yet)
     if saved then
         local ok, err = pcall(spend.BestClear, run)
         if not ok then spend.Oops("best clear", err) end
@@ -4717,7 +4820,7 @@ FinishRun = function()
 end
 
 local function CheckZone()
-    if not (db.recordDungeons or db.recordPvP) then return end
+    if not (db.recordDungeons or db.recordPvP) then spend.loggedOutAt = nil return end
     local inInstance, kind = IsInInstance()
     if not (inInstance and (kind == "pvp" or kind == "arena")) then spend.bgSkip = nil end -- out of that battleground
     local run = db.run
@@ -5069,8 +5172,10 @@ SyncAccount = function(allDays)
     if allDays then
         for k, d in pairs(db.days) do me.days[k] = Summary(d) end
     else
-        local k = date("%Y-%m-%d")
-        if db.days[k] then me.days[k] = Summary(db.days[k]) end
+        for i = 0, 1 do -- yesterday too: its last minute before midnight
+            local k = date("%Y-%m-%d", time() - i * 86400)
+            if db.days[k] then me.days[k] = Summary(db.days[k]) end
+        end
     end
 end
 
@@ -5246,7 +5351,7 @@ function G.Key(t) return date("%Y-%m-%d", t) end
 function G.Period(i, n, extra)
     local group = db.graph.group or "day"
     local back = n - i + (db.graph.offset or 0) + (extra or 0)
-    local now = time()
+    local now = spend.Noon()
     if group == "week" then
         local wd = tonumber(date("%w", now)) -- 0 = Sunday
         local monday = now - ((wd + 6) % 7) * 86400 - back * 7 * 86400
@@ -5282,7 +5387,7 @@ function G.Count()
     end
     local y, m, d = first:match("^(%d+)-(%d+)-(%d+)$")
     local t0 = time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 12 })
-    local days = math.floor((time() - t0) / 86400) + 1
+    local days = math.floor((spend.Noon() - t0) / 86400 + 0.5) + 1
     local group = db.graph.group or "day"
     local n = group == "week" and math.ceil(days / 7) + 1 or group == "month" and math.ceil(days / 30) + 1 or days
     return math.max(7, math.min(n, 400))
@@ -5924,7 +6029,7 @@ function G.Draw(f)
         local span = d.longs[1] .. " - " .. d.longs[d.n]
         if group == "day" then
             local function Day(t) return date("%b ", t) .. tonumber(date("%d", t)) end
-            span = Day(time() - (d.n - 1 + (gr.offset or 0)) * 86400) .. " - " .. Day(time() - (gr.offset or 0) * 86400)
+            span = Day(spend.Noon() - (d.n - 1 + (gr.offset or 0)) * 86400) .. " - " .. Day(spend.Noon() - (gr.offset or 0) * 86400)
         end
         f.info:SetText(span .. "   " .. (d.rate and (d.played .. " days played") or ("total " .. METRICS.Fmt(m, d.sum))))
     end
@@ -7086,10 +7191,14 @@ function spend.FlightRow()
     end
 end
 
+-- asked to land early (the leave button on the action bar): not the whole route, so its time isn't learned
+spend.Hook("TaxiRequestEarlyLanding", function() if spend.flight.cur then spend.flight.cur.early = true end end)
+
 -- once a second: notice take-off and landing
 function spend.FlightTick()
     local fl = spend.flight
     local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
+    if issecretvalue and issecretvalue(onTaxi) then return end -- hidden: whatever it was before still holds
     -- a saved flight you didn't come back to (landed while logged out): forget it after 10 s on the ground
     if onTaxi then fl.ground = 0 elseif db.flightSave and not fl.cur then
         fl.ground = (fl.ground or 0) + 1
@@ -7146,7 +7255,7 @@ function spend.FlightTick()
         local f = fl.cur
         fl.cur = nil
         if spend.flightBar then spend.flightBar:Hide() end
-        if not f.unknown and not f.resumed then
+        if not f.unknown and not f.resumed and not f.early then
             local t = GetTime() - f.start
             local acct = SimpleSessionTrackerAccountDB
             -- a talk-option flight to a place not known yet (or only learned): where you landed is where it goes
@@ -7885,9 +7994,11 @@ function spend.LevelTick()
     spend.lvlLast = now
     local lvl = UnitLevel("player")
     local lt = db.lvlTime
+    if not spend.Seen(lvl) then lvl = lt and lt.level end -- hidden: the level it was
+    if not lvl then return end
     if not lt or lt.level ~= lvl then
-        -- seen the level-up happen: the count starts exactly at 0
-        db.lvlTime = { level = lvl, t = 0, exact = lt and lt.level == lvl - 1 or false }
+        -- seen the level-up happen (not a first look after logging in): the count starts exactly at 0
+        db.lvlTime = { level = lvl, t = 0, exact = dt > 0 and lt and lt.level == lvl - 1 or false }
         return
     end
     if dt > 0 and dt < 10 then lt.t = lt.t + dt end
@@ -7913,6 +8024,7 @@ ev:SetScript("OnUpdate", function(_, dt)
     end
     -- lifetime totals never pause: pausing stops only the session (and today / the run with it)
     for _, seg in ipairs(spend.lifeList) do AddTime(seg, dt) end
+    if ses and ses.paused then spend.fightOff = (spend.fightOff or 0) + dt end -- the part of a fight the timer was paused
     if ses and spend.isAfk then spend.AddAfk(ses, dt) end
     acc = acc + dt
     if acc >= 1 then
@@ -7942,7 +8054,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         if ses and not ses.paused then pcall(spend.Sample, ses) end -- one timeline point a minute for the session graph
         -- each job on its own: an error in one must not stop the others (or the window) every second
         for _, job in ipairs(spend.TICK) do
-            ok, err = pcall(spend[job], job == "ZoneTick" and 1 or nil)
+            ok, err = pcall(spend[job], job == "ZoneTick" and sec or nil)
             if not ok then spend.Oops(job, err) end
         end
         syncAcc = syncAcc + 1
@@ -7963,11 +8075,11 @@ local function QuestItemWindow()
 end
 
 local function OnLoot(msg)
-    local link, count = msg:match(LOOT_MULTI)
+    local link, count = spend.Match(msg, LOOT_MULTI)
     if not link then link = msg:match(LOOT_ONE); count = 1 end
     local quest = false
     if not link and QuestItemWindow() then
-        link, count = msg:match(PUSH_MULTI)
+        link, count = spend.Match(msg, PUSH_MULTI)
         if not link then link = msg:match(PUSH_ONE); count = 1 end
         quest = link ~= nil
     end
@@ -8093,10 +8205,15 @@ function spend.PvPFix1()
         t.kills = (t.kills or 0) + n
         t.nhk = 0
     end
+    -- the account's total holds every character's: only this character's part of it moves
+    local acct = SimpleSessionTrackerAccountDB
+    local al, mine = acct and acct.life, db.life and tonumber(db.life.nhk) or 0
+    if type(al) == "table" and mine > 0 then
+        local n = math.min(mine, tonumber(al.nhk) or 0)
+        al.nhk, al.kb, al.kills = (al.nhk or 0) - n, math.max(0, (al.kb or 0) - n), (al.kills or 0) + n
+    end
     Fix(db.session); Fix(db.run); Fix(db.life)
     for _, list in ipairs({ db.days or {}, db.sessions or {}, db.history or {} }) do for _, t in pairs(list) do Fix(t) end end
-    local acct = SimpleSessionTrackerAccountDB
-    if acct then Fix(acct.life) end
 end
 -- read the starting counts once (login or reload): nothing before this point is counted. Later loading
 -- screens keep them, so honor that lands while you zone out of a battleground still counts.
@@ -8268,10 +8385,10 @@ function spend.MyKillingBlows()
     return nil
 end
 
--- a finished battleground: record the win or loss once
+-- a finished battleground: record the win or loss once, also when it isn't recorded as a run (db.bgDone)
 function spend.BGResult(winnerArg)
-    local run = db.run
-    if not (run and run.pvp and not run.result) then return end
+    local run = db.run and db.run.pvp and db.run
+    if db.bgDone or (run and run.result) or not spend.InPvPZone() then return end
     local winner = spend.Num(winnerArg)
     if winner == nil and type(GetBattlefieldWinner) == "function" then
         local ok, w = pcall(GetBattlefieldWinner); winner = ok and spend.Num(w) or nil
@@ -8282,9 +8399,10 @@ function spend.BGResult(winnerArg)
     if winner == nil or winner > 1 then return end -- unknown or a draw
     local mine = UnitFactionGroup("player") == "Alliance" and 1 or 0
     local won = winner == mine
-    run.result = won and "Win" or "Loss"
+    db.bgDone = true
+    if run then run.result = won and "Win" or "Loss" end
     local function Count(t) if won then t.wins = t.wins + 1 else t.losses = t.losses + 1 end end
-    Count(db.session); Count(Today()); Count(run)
+    Count(db.session); Count(Today()); if run then Count(run) end
     for _, seg in ipairs(spend.lifeList) do Count(seg) end
 end
 
@@ -8404,7 +8522,11 @@ ev:SetScript("OnEvent", function(_, event, ...)
     if not db or not db.session then return end
 
     if event == "PLAYER_ENTERING_WORLD" then
-        local isInitialLogin = ...
+        local isInitialLogin, isReload = ...
+        if not (isInitialLogin or isReload) then db.bgDone = nil end -- zoned: the next battleground result counts again
+        -- logged in outside: the pause started at logout (lastSeen is kept fresh every minute, so a crash
+        -- doesn't leave an old time behind; never earlier than the run's own start)
+        spend.loggedOutAt = isInitialLogin and db.lastSeen and math.max(db.lastSeen, db.run and db.run.started or 0) or nil
         if isInitialLogin and db.resetOnLogin then
             if db.run then FinishRun() end
             ArchiveSession()
@@ -8412,9 +8534,6 @@ ev:SetScript("OnEvent", function(_, event, ...)
             print(TAG .. "new session started (reset on login is on).")
         end
         if db.run and not (db.run.pvp and db.recordPvP or not db.run.pvp and db.recordDungeons) then FinishRun() end
-        -- logged in outside: the pause started at logout (lastSeen is kept fresh every minute, so a crash
-        -- doesn't leave an old time behind; never earlier than the run's own start)
-        spend.loggedOutAt = isInitialLogin and db.lastSeen and math.max(db.lastSeen, db.run and db.run.started or 0) or nil
         spend.seenReady = true -- the logout time has been read: lastSeen can now be refreshed
         CheckZone()
         local _, kind = IsInInstance()
@@ -8430,13 +8549,14 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_XP_UPDATE" then
         local cur, max = UnitXP("player"), UnitXPMax("player")
         if issecretvalue and (issecretvalue(cur) or issecretvalue(max)) then return end -- hidden: count it on the next update
+        if not (spend.Seen(lastXP) and spend.Seen(lastMaxXP)) then lastXP, lastMaxXP = cur, max; return end -- hidden at login or reset: count from here
         local gain
         if cur >= lastXP then gain = cur - lastXP
         else gain = (lastMaxXP - lastXP) + cur end -- leveled up
         lastXP, lastMaxXP = cur, max
         if gain > 0 then Each(function(t) t.xp = t.xp + gain end) end
     elseif event == "CHAT_MSG_COMBAT_XP_GAIN" then
-        local mob, amount = (...):match(KILL_P)
+        local mob, amount = spend.Match((...), KILL_P)
         amount = tonumber(amount)
         if mob and amount then
             spend.pvp.xpk, spend.pvp.xpkAt = (spend.pvp.xpk or 0) + 1, GetTime() -- this kill is counted: the killing blow check skips it
@@ -8453,9 +8573,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
         local msg = ...
         local coin = CoinFromMessage(msg)
         -- quest reward gold is counted from the turn-in itself, so skip any copy of it here
-        local looted = msg:sub(1, #LOOT_PREFIX) == LOOT_PREFIX or msg:sub(1, #SPLIT_PREFIX) == SPLIT_PREFIX
+        local share = msg:find(SPLIT_PREFIX) ~= nil
+        local looted = share or msg:find(LOOT_PREFIX) ~= nil
         if coin > 0 and (looted or not QuestItemWindow()) then
-            local src = (msg:sub(1, #SPLIT_PREFIX) == SPLIT_PREFIX) and SRC_GROUP or CurrentLootSource()
+            local src = share and SRC_GROUP or CurrentLootSource()
             Each(function(t)
                 t.coin = t.coin + coin
                 AddTo(t.src.coin, src, coin)
@@ -8513,7 +8634,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         local qid, xp, money = ...
         spend.Try("net gold", spend.QuestDet, qid, money)
         xp, money = tonumber(xp) or 0, tonumber(money) or 0
-        questPending = questPending + money
+        if not spend.QuestPaid(money) then questPending, spend.questAt = questPending + money, GetTime() end
         questItemsUntil = GetTime() + 3 -- reward items can land just after the turn-in
         Each(function(t)
             t.quests = t.quests + 1
@@ -8535,12 +8656,18 @@ ev:SetScript("OnEvent", function(_, event, ...)
         -- the next quest's starting items ("Torwa's Pouch") aren't rewards
         questItemsOpen, questItemsUntil = false, 0
     elseif event == "PLAYER_REGEN_DISABLED" then
-        combatStart = GetTime()
+        combatStart, spend.fightOff = GetTime(), 0
     elseif event == "PLAYER_REGEN_ENABLED" then
         if combatStart then
             local d = GetTime() - combatStart
             combatStart = nil
-            Each(function(t) t.combat = t.combat + d; t.fights = t.fights + 1 end)
+            -- only the time the timer counted: not while paused, nor from before a reset or a run's first kill
+            local on = math.max(0, d - (spend.fightOff or 0))
+            Each(function(t)
+                local add = spend.IsLife(t) and d or on
+                t.combat = t.combat + math.min(add, math.max(0, t.elapsed - t.combat))
+                t.fights = t.fights + 1
+            end)
         end
     elseif event == "MERCHANT_SHOW" or event == "MERCHANT_CLOSED" then
         SetMoneyContext("merchant", event == "MERCHANT_SHOW")
@@ -8563,6 +8690,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
         pcall(spend.MailSnapReset)
         spend.inboxN = nil
+        if spend.ah and spend.ah.seen then wipe(spend.ah.seen) end -- the places may hold other mails next time
         SetMoneyContext("mail", event == "MAIL_SHOW")
     elseif event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then
         SetMoneyContext("auction", event == "AUCTION_HOUSE_SHOW")
@@ -8581,9 +8709,9 @@ ev:SetScript("OnEvent", function(_, event, ...)
         if ctxOpen and moneyCtx == "merchant" and GetRepairAllCost and lastRepairCost == nil then lastRepairCost = GetRepairAllCost() or 0 end
     elseif event == "CHAT_MSG_COMBAT_FACTION_CHANGE" then
         local msg = ...
-        local faction, amount = msg:match(REP_UP_P)
+        local faction, amount = spend.Match(msg, REP_UP_P)
         local sign = 1
-        if not faction then faction, amount = msg:match(REP_DOWN_P); sign = -1 end
+        if not faction then faction, amount = spend.Match(msg, REP_DOWN_P); sign = -1 end
         amount = tonumber(amount)
         if faction and amount then
             Each(function(t) AddTo(t.rep, faction, sign * amount) end)
@@ -8593,7 +8721,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "UPDATE_BATTLEFIELD_STATUS" then
         spend.BGResult()
     elseif event == "CHAT_MSG_SKILL" then
-        local name, rank = (...):match(SKILL_P)
+        local name, rank = spend.Match((...), SKILL_P)
         rank = tonumber(rank)
         if name and rank then
             Each(function(t)
@@ -8606,7 +8734,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
         spend.XpGoalLevelUp(...) -- kept out of this handler: it is at Lua's 60-upvalue limit
     elseif event == "TIME_PLAYED_MSG" then
         local _, atLevel = ...
-        if tonumber(atLevel) then db.lvlTime = { level = UnitLevel("player"), t = tonumber(atLevel), exact = true } end
+        local lvl = spend.MyLevel()
+        if lvl and tonumber(atLevel) then db.lvlTime = { level = lvl, t = tonumber(atLevel), exact = true } end
     elseif event == "PLAYER_FLAGS_CHANGED" then
         spend.AfkCheck()
     end
