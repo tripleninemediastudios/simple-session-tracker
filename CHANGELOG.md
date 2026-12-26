@@ -21,6 +21,7 @@
 - The list under the window title shows 10 runs, zone visits and sessions at a time (was 15), so it fits the screen.
 - Reminders (each off by default, Settings > Reminders): gathering tracking is off, the sleeping bag's Well-Rested buff or Well Fed (while leveling) is missing or about to run out. A line at the bottom of the window for a minute, plus a chat line if you want one. No sounds, and nothing in a fight, in town, dead, on a flight or AFK.
 - Compare with your group (off by default): party members who also run SST and turn this on see each other's XP and net gold per hour. Hover the XP or Net gold row, or type `/sst group` (`/sst group on` / `off`, or "Compare with your group" in settings). Only your level, those two rates and your session time are sent, only to your party, never in a raid or battleground. Where the game blocks addon messages (boss fights, some instances) it waits.
+- Search your history: a box at the top of the list under the window title finds past runs, zone visits and sessions as you type, by zone, dungeon, boss, mob, looted item or date ("dec 24"). Every word has to match, and all saved history is searched. Escape brings the normal list back. `/sst find thorium ore` opens the list with the search done.
 
 ## 1.7.0
 

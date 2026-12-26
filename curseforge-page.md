@@ -92,6 +92,7 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM, Fo
 | `/sst hide` / `/sst show` | Hide or show the window |
 | `/sst options` | Open settings |
 | `/sst runs` | Open the history list |
+| `/sst find thorium ore` | Search the history (zone, dungeon, boss, mob, item or date) |
 | `/sst sources` | Show or hide the sources window |
 | `/sst days` | Show or hide the graph |
 | `/sst week` | Show last week's and this week's summary |
