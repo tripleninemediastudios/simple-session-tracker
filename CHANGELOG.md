@@ -5,6 +5,9 @@
 - Fix: a run with a boss kill is always saved. A lone boss (Lord Kazzak, Herod) could be dropped, with chat saying it was saved.
 - Fix: battleground wins and losses count in your session, day and lifetime also when the battleground isn't recorded as a run (a dungeon run is paused, or recording is off).
 - Fix: with "Reset session on login" on, the old session and run show when you logged out as their end, not when you logged back in. Same for a battleground you were disconnected from.
+- Fix: around a daylight saving change, the weekly summary and the daily graph could count one day twice and skip another. The all-time graph no longer misses your first day before noon.
+- Fix: the last minute before midnight reaches your account's daily records right away, so your other characters see the whole day.
+- Fix: the first login of a new character no longer moves the account's lifetime "kills with no honor" into kills.
 
 ## 1.7.0
 

@@ -1548,7 +1548,7 @@ function spend.ToMax(xpIn, secIn, srcIn, minSec)
     local xp, sec, src = 0, 0, "last 7 days"
     if xpIn then xp, sec, src = xpIn, secIn or 0, srcIn else
     for i = 0, 6 do
-        local d = db.days and db.days[date("%Y-%m-%d", time() - i * 86400)]
+        local d = db.days and db.days[date("%Y-%m-%d", spend.Noon() - i * 86400)]
         if d then xp, sec = xp + (d.xp or 0), sec + (d.elapsed or 0) end
     end
     if sec < 7200 then
@@ -1854,9 +1854,15 @@ function spend.CraftTimeLines(s, total, list)
     if total >= 1 then list[#list + 1] = { name = "     Other", v = total, time = true, child = true } end
 end
 
+-- noon today: whole days counted back from here land on the right date, also across a daylight saving change
+function spend.Noon()
+    local d = date("*t")
+    return time({ year = d.year, month = d.month, day = d.day, hour = 12 })
+end
+
 -- weekly summary: last week (Monday to Sunday) once, the first time you log in on a new week
 function spend.WeekKeys(back)
-    local now = time()
+    local now = spend.Noon()
     local wd = tonumber(date("%w", now))
     local monday = now - ((wd + 6) % 7) * 86400 - back * 7 * 86400
     local keys = {}
@@ -4469,8 +4475,10 @@ SyncAccount = function(allDays)
     if allDays then
         for k, d in pairs(db.days) do me.days[k] = Summary(d) end
     else
-        local k = date("%Y-%m-%d")
-        if db.days[k] then me.days[k] = Summary(db.days[k]) end
+        for i = 0, 1 do -- yesterday too: its last minute before midnight
+            local k = date("%Y-%m-%d", time() - i * 86400)
+            if db.days[k] then me.days[k] = Summary(db.days[k]) end
+        end
     end
 end
 
@@ -4639,7 +4647,7 @@ function G.Key(t) return date("%Y-%m-%d", t) end
 function G.Period(i, n, extra)
     local group = db.graph.group or "day"
     local back = n - i + (db.graph.offset or 0) + (extra or 0)
-    local now = time()
+    local now = spend.Noon()
     if group == "week" then
         local wd = tonumber(date("%w", now)) -- 0 = Sunday
         local monday = now - ((wd + 6) % 7) * 86400 - back * 7 * 86400
@@ -4675,7 +4683,7 @@ function G.Count()
     end
     local y, m, d = first:match("^(%d+)-(%d+)-(%d+)$")
     local t0 = time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 12 })
-    local days = math.floor((time() - t0) / 86400) + 1
+    local days = math.floor((spend.Noon() - t0) / 86400 + 0.5) + 1
     local group = db.graph.group or "day"
     local n = group == "week" and math.ceil(days / 7) + 1 or group == "month" and math.ceil(days / 30) + 1 or days
     return math.max(7, math.min(n, 400))
@@ -5317,7 +5325,7 @@ function G.Draw(f)
         local span = d.longs[1] .. " - " .. d.longs[d.n]
         if group == "day" then
             local function Day(t) return date("%b ", t) .. tonumber(date("%d", t)) end
-            span = Day(time() - (d.n - 1 + (gr.offset or 0)) * 86400) .. " - " .. Day(time() - (gr.offset or 0) * 86400)
+            span = Day(spend.Noon() - (d.n - 1 + (gr.offset or 0)) * 86400) .. " - " .. Day(spend.Noon() - (gr.offset or 0) * 86400)
         end
         f.info:SetText(span .. "   " .. (d.rate and (d.played .. " days played") or ("total " .. METRICS.Fmt(m, d.sum))))
     end
@@ -7364,10 +7372,15 @@ function spend.PvPFix1()
         t.kills = (t.kills or 0) + n
         t.nhk = 0
     end
+    -- the account's total holds every character's: only this character's part of it moves
+    local acct = SimpleSessionTrackerAccountDB
+    local al, mine = acct and acct.life, db.life and tonumber(db.life.nhk) or 0
+    if type(al) == "table" and mine > 0 then
+        local n = math.min(mine, tonumber(al.nhk) or 0)
+        al.nhk, al.kb, al.kills = (al.nhk or 0) - n, math.max(0, (al.kb or 0) - n), (al.kills or 0) + n
+    end
     Fix(db.session); Fix(db.run); Fix(db.life)
     for _, list in ipairs({ db.days or {}, db.sessions or {}, db.history or {} }) do for _, t in pairs(list) do Fix(t) end end
-    local acct = SimpleSessionTrackerAccountDB
-    if acct then Fix(acct.life) end
 end
 -- read the starting counts once (login or reload): nothing before this point is counted. Later loading
 -- screens keep them, so honor that lands while you zone out of a battleground still counts.
