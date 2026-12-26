@@ -8,6 +8,7 @@
 - Fix: around a daylight saving change, the weekly summary and the daily graph could count one day twice and skip another. The all-time graph no longer misses your first day before noon.
 - Fix: the last minute before midnight reaches your account's daily records right away, so your other characters see the whole day.
 - Fix: the first login of a new character no longer moves the account's lifetime "kills with no honor" into kills.
+- Fix: time by zone matches the Time row: it fell behind at a low frame rate and after loading screens, and a dungeon run counted zone time before its first kill.
 
 ## 1.7.0
 

@@ -1577,6 +1577,7 @@ function spend.ToMax(xpIn, secIn, srcIn, minSec)
 end
 
 -- stats by zone: once a second, whatever the session gained goes to the zone you're in
+-- (a dungeon run waiting for its first kill counts no time yet, same as its Time row)
 function spend.ZoneTick(dt)
     local ses = db.session
     if not ses then return end
@@ -1592,7 +1593,7 @@ function spend.ZoneTick(dt)
         t.zones = t.zones or {}
         local e = t.zones[z]
         if not e then e = { t = 0, xp = 0, gold = 0, kills = 0 }; t.zones[z] = e end
-        if counting or spend.IsLife(t) then e.t = e.t + dt end
+        if (counting and not t.waiting) or spend.IsLife(t) then e.t = e.t + dt end
         e.xp, e.gold, e.kills = e.xp + dxp, e.gold + dgold, e.kills + dkills
     end)
 end
@@ -7231,7 +7232,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         if ses and not ses.paused then pcall(spend.Sample, ses) end -- one timeline point a minute for the session graph
         -- each job on its own: an error in one must not stop the others (or the window) every second
         for _, job in ipairs(spend.TICK) do
-            ok, err = pcall(spend[job], job == "ZoneTick" and 1 or nil)
+            ok, err = pcall(spend[job], job == "ZoneTick" and sec or nil)
             if not ok then spend.Oops(job, err) end
         end
         syncAcc = syncAcc + 1
@@ -7552,10 +7553,10 @@ function spend.MyKillingBlows()
     return nil
 end
 
--- a finished battleground: record the win or loss once
+-- a finished battleground: record the win or loss once, also when it isn't recorded as a run (db.bgDone)
 function spend.BGResult(winnerArg)
-    local run = db.run
-    if not (run and run.pvp and not run.result) then return end
+    local run = db.run and db.run.pvp and db.run
+    if db.bgDone or (run and run.result) or not spend.InPvPZone() then return end
     local winner = spend.Num(winnerArg)
     if winner == nil and type(GetBattlefieldWinner) == "function" then
         local ok, w = pcall(GetBattlefieldWinner); winner = ok and spend.Num(w) or nil
