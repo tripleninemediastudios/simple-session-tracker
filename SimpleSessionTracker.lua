@@ -427,7 +427,7 @@ end
 --   resting: in a WoW Forever sleeping bag ("Resting"); fire: at a campfire ("Welcoming Campfire")
 --   wrStacks / wrExp: the sleeping bag's Well-Rested stacks and when they run out
 -- (one table rather than several locals: the main chunk is close to Lua's 200-local limit)
-local aura = { state = {}, dirty = true, WELL_RESTED_ID = 429959 }
+local aura = { state = {}, dirty = true, WELL_RESTED_ID = 429959, RESTING_ID = 1331671 }
 function aura.Scan()
     local foodNames = aura.foodNames
     if not foodNames then
@@ -479,7 +479,7 @@ function aura.Scan()
                     break
                 end
             end
-            if n == "resting" then st.resting, st.restDur, st.restExp = true, dur, expires; canon = "resting" end
+            if n == "resting" or id == aura.RESTING_ID then st.resting, st.restDur, st.restExp = true, dur, expires; canon = "resting" end
             if n == "frequent flier" or n == "frequent flyer" then st.flier = true end -- Legacy perk: flights 20% faster
             -- Well Fed (any buff food): only its end time is kept, so the eating bar can see it land or refresh
             if n == "well fed" or n == aura.fedName then -- the game's own name too, for other languages
@@ -6709,7 +6709,7 @@ local function BuildOptions()
         y = y - 6
         Section("Reminders")
         Remind("Gathering tracking is off", "gather", "Reminds you when you know Find Herbs or Find Minerals but neither is on.")
-        Remind("Sleeping bag buff missing", "rest", "Reminds you when the sleeping bag's Well-Rested buff is about to run out or missing.")
+        Remind("Sleeping bag buff missing", "rest", "Reminds you when the sleeping bag's Well-Rested buff (more XP) is about to run out or missing, while you're under max level.")
         Remind("Well Fed missing (leveling)", "fed", "Reminds you when Well Fed is about to run out or missing, while you're under max level.")
         Box("Also say it in chat", function() return db.remindChat end, function(v) db.remindChat = v end,
             "Each reminder also posts one short line in your chat window (only you see it). Handy if the window is small or hidden.")
