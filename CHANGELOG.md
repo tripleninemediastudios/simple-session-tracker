@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Auction profit: SST now remembers what you paid for items (auction buys, COD, vendor buys, and crafted items at what their mats cost you), account-wide. Auction deposits and cancel fees add to it; selling, vendoring or crafting with the items takes from it.
+- Auction profit: SST now remembers what you paid for items (auction buys, COD, vendor buys, and crafted items at what their mats cost you), account-wide. Auction deposits and cancel fees add to it (a deposit is taken out again when the item sells, as it comes back with the gold); selling, vendoring or crafting with the items takes from it. Buying an item back from a vendor puts its cost back.
 - Profit tracker: when an item sells at the auction house, its real profit (what you got after the cut, minus what it cost you) shows in the Auction house row: "Profit on sales" with the return on what they cost, today and the last 7 days, all your characters so far, what you hold that's not sold yet, your bags at market, and your best flips. Click the row for a Profit list per item.
 - Flip calculator: an item you bought or crafted shows in its tooltip what you paid, the break-even price after the 5% auction cut, a target price (10% margin, change it under Settings > Auction house) and the profit at the market price now.
 - Crafting calculator: a recipe's tooltip shows what its mats cost (what you paid, else the market or vendor price), the break-even price, and the profit per craft, also for the number you asked to make.
@@ -22,6 +22,12 @@
 - Reminders (each off by default, Settings > Reminders): gathering tracking is off, the sleeping bag's Well-Rested buff or Well Fed (while leveling) is missing or about to run out. A line at the bottom of the window for a minute, plus a chat line if you want one. No sounds, and nothing in a fight, in town, dead, on a flight or AFK.
 - Compare with your group (off by default): party members who also run SST and turn this on see each other's XP and net gold per hour. Hover the XP or Net gold row, or type `/sst group` (`/sst group on` / `off`, or "Compare with your group" in settings). Only your level, those two rates and your session time are sent, only to your party, never in a raid or battleground. Where the game blocks addon messages (boss fights, some instances) it waits.
 - Search your history: a box at the top of the list under the window title finds past runs, zone visits and sessions as you type, by zone, dungeon, boss, mob, looted item or date ("dec 24"). Every word has to match, and all saved history is searched. Escape brings the normal list back. `/sst find thorium ore` opens the list with the search done.
+- Dungeon runs: hover a run (the Time row, or a run in the title list) to see your other runs of the same dungeon: how many, average time, XP and loot per hour, and how this run compares (+12% / -8%). In a dungeon with wings (Scarlet Monastery), only runs of the same wing.
+- Runs to level: inside a dungeon, the XP tooltip shows about how many more runs like your average one there it takes to level.
+- Gold to reach: a new goal under Goals in settings (or /sst goal reach 100), like saving up for a mount. Hover Net gold for how much is left and the time to get there at your net gold per hour; one chat line when you reach it.
+- Net gold has its own tooltip: per hour, and the gold goal.
+- Post a summary to my group (Settings > Tracking, off by default): when a dungeon run ends, one line to your party with time, XP, loot and kills. Never in a raid or battleground, and after you've left the dungeon only while someone from that run is still in your group.
+- Copy as text (in the title list, or /sst export): what the window shows as plain text, ready to copy into a chat, a forum post or a spreadsheet.
 
 ## 1.7.0
 

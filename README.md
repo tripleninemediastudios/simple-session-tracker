@@ -18,6 +18,7 @@ A small World of Warcraft addon (Classic / WoW Forever) that tracks your play se
 Title bar: padlock (lock), gear (settings), pause/play, reset, hide. Minimap button: left-click show/hide, right-click settings, shift-click reset, drag to move. Commands: `/sst` opens settings, `/sst help` lists the rest (`/sst defaults` resets the settings).
 
 Read-only: it listens to game events and draws text, no libraries. The one exception is the auction house undercut, which only changes the price in the box; it never posts or buys anything. With "Compare with your group" on, it also sends your level, rates and session time to your party.
+Read-only: it listens to game events and draws text, no libraries. The one exception is the auction house undercut, which only changes the price in the box; it never posts or buys anything. It writes in chat to others only when you ask: `/sst report`, or one line to your party after a dungeon run if you turn that on.
 
 The full player-facing description is in `curseforge-page.md`. Changes are listed in `CHANGELOG.md`.
 
