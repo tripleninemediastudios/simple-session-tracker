@@ -2999,7 +2999,7 @@ function spend.NetLine(list, seg, e, sign, side)
     local item = spend.NET_ITEMS[e.name]
     for _, x in ipairs((isSrc and Top or spend.TopKept)(tbl, SUB_MAX)) do -- (looted coin is a new table every time)
         local c = nTbl and nTbl[x.name]
-        if not x.net or x.netN ~= c then
+        if not x.net or x.netN ~= c or x.net.sv ~= sign * x.v then -- (Trades has one list for both gained and spent)
             x.netN = c
             x.net = { name = "          " .. x.name .. ((c and c > 1) and ("  |cff999999x" .. c .. "|r") or ""),
                 v = x.v, sv = sign * x.v, signed = true, child = true, item = item and x.name or nil, src = isSrc and x.name or nil }
