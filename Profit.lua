@@ -149,14 +149,6 @@ function spend.PrBack(x, n)
     g.n, g.c = g.n - k, g.c - cost
     if g.n <= 0.001 then pr.gone[id] = nil end
 end
--- outbid on the newer auction house (there a bid counts as bought when you place it): you don't have it after all
-function spend.PrOutbid(x, amt)
-    local id, a = pr.ID(x), Acct()
-    local e = id and a and a.prCost[id]
-    if not e then return end
-    e.n, e.c = e.n - 1, math.max(0, e.c - (Num(amt) or 0))
-    if e.n <= 0.001 then a.prCost[id] = nil end
-end
 -- an auction sale (gold taken from the mail, after the cut and with the deposit back): its real profit where
 -- the cost is known. How many sold comes from the mail; when it doesn't say, only an item that can't stack counts.
 function spend.PrSold(x, cnt, money, deposit)
@@ -400,7 +392,7 @@ function spend.PrRowTip(seg)
     if kn > 0 and db and db.days then
         local today, week = 0, 0
         for i = 0, 6 do
-            local d = db.days[date("%Y-%m-%d", time() - i * 86400)]
+            local d = db.days[date("%Y-%m-%d", spend.Noon() - i * 86400)]
             local dp = d and pr.SegProfit(d) or 0
             week = week + dp
             if i == 0 then today = dp end
