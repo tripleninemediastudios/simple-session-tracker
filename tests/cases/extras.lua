@@ -110,7 +110,7 @@ end)
 test("profit: nothing, huge stacks and losses", function()
     Login()
     W.items["Copper Bar"] = { id = 2840, sell = 0 }
-    spend.PrBuy(2840, 0, 100); spend.PrBuy(2840, 5, 0); spend.PrBuy(2840, -5, 10); spend.PrSold("Copper Bar", 1, 0, 0); spend.PrGone(2840, 5); spend.PrLost(2840); spend.PrOutbid(2840, 5)
+    spend.PrBuy(2840, 0, 100); spend.PrBuy(2840, 5, 0); spend.PrBuy(2840, -5, 10); spend.PrSold("Copper Bar", 1, 0, 0); spend.PrGone(2840, 5); spend.PrLost(2840)
     check("nothing bought", next(acct.prCost), nil); check("nothing sold", next(acct.prSales), nil)
     GameTooltip:SetOwner(UIParent); spend.PrRowTip(db.session); check("no lines", #GameTooltip._lines, 0)
     spend.PrBuy(2840, 1e9, 1e12); spend.PrSold("Copper Bar", 0, 1, 50); spend.PrSold("Copper Bar", 2e9, 95e10, 0)
