@@ -2,8 +2,34 @@
 
 ## Unreleased
 
+- Auction profit: SST now remembers what you paid for items (auction buys, COD, vendor buys, and crafted items at what their mats cost you), account-wide. Auction deposits and cancel fees add to it (a deposit is taken out again when the item sells, as it comes back with the gold); selling, vendoring or crafting with the items takes from it. Buying an item back from a vendor puts its cost back.
+- Profit tracker: when an item sells at the auction house, its real profit (what you got after the cut, minus what it cost you) shows in the Auction house row: "Profit on sales" with the return on what they cost, today and the last 7 days, all your characters so far, what you hold that's not sold yet, your bags at market, and your best flips. Click the row for a Profit list per item.
+- Flip calculator: an item you bought or crafted shows in its tooltip what you paid, the break-even price after the 5% auction cut, a target price (10% margin, change it under Settings > Auction house) and the profit at the market price now.
+- Crafting calculator: a recipe's tooltip shows what its mats cost (what you paid, else the market or vendor price), the break-even price, and the profit per craft, also for the number you asked to make.
+- At the auction house, other items show their usual price (from your own sales first, else the price addon, with how much history backs it) and what to buy under for your margin.
+- What you paid is kept for up to 1,000 items; one untouched for 4 months is dropped. Vendor food, water and ammo aren't counted (they're used, not sold). A sale whose mail doesn't say how many sold is counted only for items that don't stack.
+- Auction prices can now come from Forever Profiteer too (its usual price), next to TSM and Auctionator. Pick which one is asked first in the new "Prices from" drop-down (Settings > Extra rows); the others fill in items it doesn't know, and the list shows which ones you have. Restore defaults sets it back to TSM too.
+- Drop rates: hover an item in an opened row (Loot, Professions) to see how often it came from each source: "1 per 3.2 kills" for mobs, "1.6 per node" for mining and herbs, per catch for fishing.
+- Farm goals: `/sst farm 40 Thorium Ore` (or shift-click the item) counts what you loot from then on, with items per hour and the time left. Progress shows when you hover the Loot rows or the item, and a chat line tells you when it's reached. `/sst farm` shows progress, `/sst farm off` clears them.
+- Your characters: hover "Your characters" at the bottom of the window title's list (or `/sst alts`) for each character's level, gold, rested XP (estimated while logged out) and when you last played it, plus your gold on all of them. Each character shows after its next login.
+- Best clear: a dungeon run with every boss down that beats your fastest one (per wing, like Scarlet Monastery's; your saved runs count too) says "new best clear" in chat, and the run's hover shows your best time.
+- XP tooltip: under Rested XP, where your rested XP runs out (the level and how far into it) and how big the pool is in levels.
+- Zone visits: each time you enter a zone it's now recorded on its own, like a dungeon run, while your session keeps counting too. A visit starts with the first kill, XP or looted gold there. Click the window title to open the visit you're on or any past one, with all its rows and breakdowns. Leaving pauses a visit and coming back within 5 minutes carries it on; logging out for longer ends it. Dungeons and battlegrounds stay runs of their own, and flying over a zone doesn't count. The last 500 visits are kept. Turn it off with "Record zone visits" in settings.
+- Time to level at the pace you're going right now: hover the XP or Time row for a line based on your last 10 minutes, next to the one based on the whole session.
+- Instance limits: hover the minimap button, or the Time row inside a dungeon, to see how many new dungeon and raid copies you entered in the last hour (of 5) and 24 hours (of 30), on all your characters, and when the next slot frees up. Walking back in, a corpse run or a /reload doesn't count again; battlegrounds don't count. `/sst limits` shows it any time, and "Show instance limits" in settings hides it.
+- The list under the window title shows 10 runs, zone visits and sessions at a time (was 15), so it fits the screen.
+- Reminders (each off by default, Settings > Reminders): gathering tracking is off, the sleeping bag's Well-Rested buff or Well Fed is missing or about to run out (these two only while leveling). A line at the bottom of the window for a minute, plus a chat line if you want one. No sounds, and nothing in a fight, in town, dead, on a flight or AFK.
+- Compare with your group (off by default): party members who also run SST and turn this on see each other's XP and net gold per hour. Hover the XP or Net gold row, or type `/sst group` (`/sst group on` / `off`, or "Compare with your group" in settings). Only your level, those two rates and your session time are sent, only to your party, never in a raid or battleground. Where the game blocks addon messages (boss fights, some instances) it waits.
+- Search your history: a box at the top of the list under the window title finds past runs, zone visits and sessions as you type, by zone, dungeon, boss, mob, looted item or date ("dec 24"). Every word has to match, and all saved history is searched. Escape brings the normal list back. `/sst find thorium ore` opens the list with the search done.
+- Dungeon runs: hover a run (the Time row, or a run in the title list) to see your other runs of the same dungeon: how many, average time, XP and loot per hour, and how this run compares (+12% / -8%). In a dungeon with wings (Scarlet Monastery), only runs of the same wing.
+- Runs to level: inside a dungeon, the XP tooltip shows about how many more runs like your average one there it takes to level.
+- Gold to reach: a new goal under Goals in settings (or /sst goal reach 100), like saving up for a mount. Hover Net gold for how much is left and the time to get there at your net gold per hour; one chat line when you reach it.
+- Net gold has its own tooltip: per hour, and the gold goal.
+- Post a summary to my group (Settings > Tracking, off by default): when a dungeon run ends, one line to your party with time, XP, loot and kills. Never in a raid or battleground, and after you've left the dungeon only while someone from that run is still in your group.
+- Copy as text (in the title list, or /sst export): what the window shows as plain text, ready to copy into a chat, a forum post or a spreadsheet.
+- Fix: the sleeping bag timer now also works when the game isn't in English.
 - Fix: auction sales no longer show up as Mail from players when the mailbox is still loading item names. Mail gold now goes to the right line in Net gold.
-- Fix: an expired auction you can't take because your bags are full counts as one failed auction, not two, when you try again.
+- Fix: an expired auction you can't take because your bags are full counts as one failed auction, not two, when you try again. The same for an auction you won: it no longer counts another bid on that item as won too.
 - Fix: a mail whose subject the game hides no longer causes an error when you take it.
 - Fix: quest gold counts as Quest rewards every time. It could land under Looted coin (or Vendor sales, or Other mail), and the coin you looted next was then called quest gold.
 - Fix: after a trade at the mailbox or a vendor, gold from that window goes to the right line again.
@@ -29,9 +55,12 @@
 - Fix: the graph stays marked as open when you hide the interface (Alt+Z), so it's back after a /reload. Its lists stay on screen, and a long running total of time no longer crowds the scale with numbers.
 - Fix: the list under the window title shrinks to fit the screen when the window is set to a big size, and clicking the title right after dragging the window opens it on the first click.
 - Fix: `/sst report` works on clients that moved the chat function, posts to the battleground's group in a battleground, and a mistyped channel posts nothing.
-- Restore defaults also puts the auction price source back to TSM.
 - Settings update right away when you use a command (size, minimap button, goals, sources) while they're open.
 - Long text in a row is cut short in a narrow window instead of running over the row's name.
+- The settings window is shorter: "Other windows" moved to the left column, so it hardly shrinks on small screens.
+- Fix: the summary of a session or lifetime total with many skill-ups no longer grows taller than the screen (the top 5, then how many more).
+- Fix: making the windows bigger while the graph is open no longer pushes the graph past the edge of the screen.
+- Fix: gold, loot, kills and dungeon runs still count right when the game hides a repair cost, an item's details, the killing blow total or the dungeon's name for a moment.
 - Lighter: open lists, the all-characters graph, the separate timer bars and Open All at the mailbox do less work.
 
 ## 1.7.0

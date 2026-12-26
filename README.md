@@ -6,19 +6,23 @@ A small World of Warcraft addon (Classic / WoW Forever) that tracks your play se
 
 - **Rows:** time, XP (per hour, time to level), loot value, net gold. Optional rows: quests, expenses, auction house, professions (gathering and crafting), skill-ups, reputation, combat, PvP. Click a row for its breakdown, hover it for details.
 - **Dungeon runs and battlegrounds** are tracked on their own while the session keeps counting.
-- **History:** the last 300 sessions, 1,000 runs and 2 years of days are kept. Click the window title to switch between them.
+- **Zone visits:** each time you enter a zone it's recorded on its own too, from the first kill, XP or looted gold.
+- **History:** the last 300 sessions, 1,000 runs and 2 years of days are kept. Click the window title to switch between them, or search them by zone, dungeon, boss, mob, item or date.
 - **Graph:** days, weeks or months, for one character or all of them. Pick from 16 stats and show them as a line or bars, per hour or as a running total.
 - **Sources window:** which mobs give the most XP or gold.
+- **Auction profit:** remembers what you paid for items (bought or crafted), shows the real profit when they sell, and puts break-even and profit in item and recipe tooltips.
+- **Reminders** (optional): gathering tracking off, sleeping bag buff or Well Fed missing or running out.
+- **Compare with your group** (off by default): party members who both turn it on see each other's XP and net gold per hour.
 - **Auction house undercut** (on by default): a price filled in from a listing on the default auction house goes 1 copper under it. A listing that's only yours and typed prices are left alone.
 
 Title bar: padlock (lock), gear (settings), pause/play, reset, hide. Minimap button: left-click show/hide, right-click settings, shift-click reset, drag to move. Commands: `/sst` opens settings, `/sst help` lists the rest (`/sst defaults` resets the settings).
 
-Read-only: it listens to game events and draws text, no libraries. The one exception is the auction house undercut, which only changes the price in the box; it never posts or buys anything.
+Read-only: it listens to game events and draws text, no libraries. The one exception is the auction house undercut, which only changes the price in the box; it never posts or buys anything. It writes in chat to others only when you ask: `/sst report`, or one line to your party after a dungeon run if you turn that on. With "Compare with your group" on, it also sends your level, rates and session time to your party.
 
 The full player-facing description is in `curseforge-page.md`. Changes are listed in `CHANGELOG.md`.
 
 ## Install
-Download from CurseForge, or copy `SimpleSessionTracker.toc`, `SimpleSessionTracker.lua`, `FlightTimes.lua`, `BossData.lua` and `icon.tga` into `World of Warcraft\_forever_\Interface\AddOns\SimpleSessionTracker\`, then restart the game.
+Download from CurseForge, or copy `SimpleSessionTracker.toc`, every `.lua` file and `icon.tga` into `World of Warcraft\_forever_\Interface\AddOns\SimpleSessionTracker\`, then restart the game.
 
 ## Development
 - Work on the `dev` branch; it is merged to `main` for a release. Every push builds a test zip (Actions, "Test build"), and nothing is uploaded.

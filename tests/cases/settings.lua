@@ -163,3 +163,32 @@ test("auction house undercut: 1 copper under a listing, unless it's off or yours
     check("shared", Pick({ unitPrice = 500, containsOwnerItem = true, totalNumberOfOwners = 2 }), 499); check("1 copper", Pick({ unitPrice = 1 }), 1)
     db.ahUndercut = false; check("off", Pick({ unitPrice = 500 }), 500)
 end)
+
+-- on a 768 px high screen
+test("the settings window stays about as high as a small screen", function()
+    Login(); Slash("/sst")
+    check("at most 800 px, so it hardly shrinks", SimpleSessionTrackerOptions:GetHeight() <= 800, true)
+end)
+
+test("a bigger Size keeps an open graph on the screen", function()
+    Login(); Slash("/sst days")
+    SimpleSessionTrackerDaily:SetSize(1000, 600)
+    Slash("/sst scale 2")
+    local w = SimpleSessionTrackerDaily:GetWidth() * SimpleSessionTrackerDaily:GetScale()
+    check("width", w <= 1366, true)
+end)
+
+test("the tooltip of a total with many skills fits the screen", function()
+    Login(); Kill("Young Wolf", 50)
+    for i = 1, 26 do Fire("CHAT_MSG_SKILL", "Your skill in Skill" .. i .. " has increased to 12.") end
+    Advance(60); Slash("/sst reset"); Slash("/sst runs")
+    local lines, more = 0, false
+    for _, f in ipairs(W.frames) do
+        if f._scripts.OnEnter and f:IsVisible() then
+            GameTooltip:ClearLines(); W.Script(f, "OnEnter")
+            local text = Plain(table.concat(GameTooltip._lines, "\n"))
+            if text:find("Skill-ups", 1, true) then lines, more = #GameTooltip._lines, text:find("and 21 more", 1, true) ~= nil end
+        end
+    end
+    check("found, and short", lines > 0 and lines < 40, true); check("says how many more", more, true)
+end)
