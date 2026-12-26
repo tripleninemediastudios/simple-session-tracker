@@ -1052,6 +1052,22 @@ do
         end
         bid = tonumber(bid) or 0
         if buyout and buyout > 0 and bid >= buyout then return ah.Bought(name, count or 1) end
+        ah.BidPlaced(name, count, bid)
+    end
+    -- the newer auction house: a bid under the buyout price is a plain bid; anything SST can't tell counts as a buy
+    function ah.BidByID(id, bid)
+        local name = ah.IDName(id)
+        local ok, info = pcall(function() return C_AuctionHouse.GetAuctionInfoByID(id) end)
+        info = ok and type(info) == "table" and info or nil
+        local buyout = info and spend.Num(info.buyoutAmount) or 0 -- 0: no buyout, bids only
+        bid = spend.Num(bid)
+        if name and info and bid and bid > 0 and (buyout <= 0 or bid < buyout) then
+            ah.PruneBids()
+            return ah.BidPlaced(name, spend.Num(info.quantity), bid)
+        end
+        ah.Bought(name, 1)
+    end
+    function ah.BidPlaced(name, count, bid)
         spend.Tag("Auction purchases")
         table.insert(db.ahBids, { name = Name(name), amount = bid, count = count or 1, t = time() })
         for i = #db.ahBids, 51, -1 do table.remove(db.ahBids, 1) end
@@ -1153,7 +1169,7 @@ function spend.Install()
     spend.HookIn(C_AuctionHouse, "PostItem", function(loc) ah.Posted(ah.LocName(loc), 1) end)
     spend.HookIn(C_AuctionHouse, "PostCommodity", function(loc) ah.Posted(ah.LocName(loc), 1) end)
     spend.Hook("PlaceAuctionBid", function(list, index, bid) ah.Bid(list, index, bid) end)
-    spend.HookIn(C_AuctionHouse, "PlaceBid", function(id) ah.Bought(ah.IDName(id), 1) end)
+    spend.HookIn(C_AuctionHouse, "PlaceBid", function(id, bid) ah.BidByID(id, bid) end)
     spend.HookIn(C_AuctionHouse, "ConfirmCommoditiesPurchase", function(itemID, qty)
         ah.Bought(GetItemInfo and GetItemInfo(itemID), qty)
     end)
@@ -1533,10 +1549,15 @@ end
 
 local function SetMoneyContext(ctx, open)
     if open then
+        -- a trade while the mailbox or a vendor is open: that window is still there once the trade is done
+        if ctx ~= "trade" then spend.ctxUnder = nil elseif ctxOpen and moneyCtx ~= "trade" then spend.ctxUnder = moneyCtx end
         moneyCtx, ctxOpen = ctx, true
         if ctx == "merchant" and GetRepairAllCost then lastRepairCost = GetRepairAllCost() or 0 end
-    elseif moneyCtx == ctx then
+    elseif moneyCtx == ctx or (spend.ctxUnder == ctx and not ctxOpen and GetTime() >= ctxUntil) then
+        if spend.ctxUnder == ctx then spend.ctxUnder, moneyCtx = nil, ctx end
         ctxOpen, ctxUntil = false, GetTime() + 2 -- the charge can land just after the window closes
+    elseif spend.ctxUnder == ctx then
+        spend.ctxUnder = nil
     end
 end
 
@@ -2160,7 +2181,28 @@ end
 
 local function MoneyContext()
     if moneyCtx and (ctxOpen or GetTime() < ctxUntil) then return moneyCtx end
-    return nil
+    return spend.ctxUnder -- a window still open from before a trade (nil: none)
+end
+
+-- Quest gold often lands just before the game says the quest was turned in. Each gain nothing else explains is
+-- noted for a moment (which line it went to, in which totals); a turn-in for exactly that amount moves it to
+-- Quest rewards. True = moved, so no more gold is waited for.
+function spend.GainNote(v, label)
+    local note = { v = v, label = label, t = GetTime(), tables = {} }
+    Each(function(t) note.tables[#note.tables + 1] = t end)
+    spend.gain = note
+    return note
+end
+function spend.QuestPaid(money)
+    local note = spend.gain
+    if money <= 0 or not note or note.v ~= money or GetTime() - note.t > 3 then return false end
+    spend.gain, note.moved = nil, true
+    for _, t in ipairs(note.tables) do
+        t.inc[note.label] = (t.inc[note.label] or 0) - money
+        if t.inc[note.label] <= 0 then t.inc[note.label] = nil end
+        AddTo(t.inc, "Quest rewards", money)
+    end
+    return true
 end
 
 local function OnMoneyChanged()
@@ -2171,7 +2213,11 @@ local function OnMoneyChanged()
     lastMoney = now
     if delta == 0 or not db then return end
     local ctx = MoneyContext()
+    -- quest gold that never came by itself (it landed together with a bigger cost) must not claim later loot
+    if questPending > 0 and GetTime() - (spend.questAt or 0) > 10 then questPending = 0 end
     if delta > 0 then
+        -- selling a damaged item lowers the repair cost: that's no repair, so the next buy isn't one either
+        if ctx == "merchant" and GetRepairAllCost and lastRepairCost then lastRepairCost = GetRepairAllCost() or 0 end
         local q = math.min(delta, questPending)
         questPending = questPending - q
         local rest = delta - q
@@ -2192,11 +2238,13 @@ local function OnMoneyChanged()
                 -- the gold landed before the inbox showed which mail it came from: booked now under the best
                 -- guess (so a /reload can't lose it), and moved to the right line once the inbox catches up
                 local guess = spend.MailIncomeParts(rest, true, true)
-                local tables = {}
-                Each(function(t) tables[#tables + 1] = t end)
+                local note = spend.GainNote(rest, guess[1][1])
+                local tables = note.tables
+                if q > 0 or (note.label == "Mail from your characters" and not db.countAltMail) then spend.gain = nil end
                 Book(q, guess)
                 spend.Try("net gold", spend.Ledger, delta, ctx, q, guess, "guess")
                 C_Timer.After(1.5, function()
+                    if note.moved then return end -- it was quest gold
                     local ok2, r2 = pcall(spend.MailIncomeParts, rest)
                     if not (db and ok2 and r2) then return end
                     local function Counted(label) return not (label == "Mail from your characters" and not db.countAltMail) end
@@ -2217,6 +2265,7 @@ local function OnMoneyChanged()
             parts = { { INC_LABEL[ctx] or spend.LootLabel(rest), rest } }
             if ctx == "merchant" then spend.Try("net gold", spend.SaleIncome, rest) end
             spend.Try("net gold", spend.CtxDet, ctx, rest)
+            if q == 0 and ctx ~= "trade" and parts[1][1] ~= spend.PICK then spend.GainNote(rest, parts[1][1]) end
         end
         if parts or rest == 0 then Book(q, parts or {}); spend.Try("net gold", spend.Ledger, delta, ctx, q, parts or {}) end
     else
@@ -7799,7 +7848,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         local qid, xp, money = ...
         spend.Try("net gold", spend.QuestDet, qid, money)
         xp, money = tonumber(xp) or 0, tonumber(money) or 0
-        questPending = questPending + money
+        if not spend.QuestPaid(money) then questPending, spend.questAt = questPending + money, GetTime() end
         questItemsUntil = GetTime() + 3 -- reward items can land just after the turn-in
         Each(function(t)
             t.quests = t.quests + 1

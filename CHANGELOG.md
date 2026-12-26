@@ -4,6 +4,10 @@
 
 - Fix: auction sales no longer show up as Mail from players when the mailbox is still loading item names. Mail gold now goes to the right line in Net gold.
 - Fix: an expired auction you can't take because your bags are full counts as one failed auction, not two, when you try again.
+- Fix: quest gold counts as Quest rewards every time. It could land under Looted coin (or Vendor sales, or Other mail), and the coin you looted next was then called quest gold.
+- Fix: after a trade at the mailbox or a vendor, gold from that window goes to the right line again.
+- Fix: buying from a vendor after selling a damaged item no longer counts part of the price as repairs.
+- Fix: on the auction house, a plain bid shows as bought only once you win it. A lost bid used to stay under Bought.
 
 ## 1.7.0
 
