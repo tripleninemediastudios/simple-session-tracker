@@ -9,13 +9,18 @@
 - Fix: buying from a vendor after selling a damaged item no longer counts part of the price as repairs.
 - Fix: on the auction house, a plain bid shows as bought only once you win it. A lost bid used to stay under Bought.
 - Fix: a fight while the timer is paused, or the part of one from before a reset, no longer adds combat time the session never counted. Lifetime totals still count all of it.
-- Fix: time by zone now adds up to the session time (it ran a little slow, more so at low frame rates).
 - Fix: asking to land early on a flight path no longer saves the short flight as that route's time.
 - Fix: a mob looted soon after a fishing cast that caught nothing no longer counts as fishing.
 - Fix: when the game hides your level or XP for a moment, the window keeps updating and XP counts again once it shows.
 - Fix: a level gained while the addon was off no longer shows its "Time on this level" as exact.
-- Fix: the weekly summary stays Monday to Sunday when the clocks change.
 - Fix: loot, XP, skill-ups and reputation are read right in game languages that number or reorder the parts of those chat lines.
+- Fix: a run with a boss kill is always saved. A lone boss (Lord Kazzak, Herod) could be dropped, with chat saying it was saved.
+- Fix: battleground wins and losses count in your session, day and lifetime also when the battleground isn't recorded as a run (a dungeon run is paused, or recording is off).
+- Fix: with "Reset session on login" on, the old session and run show when you logged out as their end, not when you logged back in. Same for a battleground you were disconnected from.
+- Fix: around a daylight saving change, the weekly summary and the daily graph could count one day twice and skip another. The all-time graph no longer misses your first day before noon.
+- Fix: the last minute before midnight reaches your account's daily records right away, so your other characters see the whole day.
+- Fix: the first login of a new character no longer moves the account's lifetime "kills with no honor" into kills.
+- Fix: time by zone matches the Time row: it fell behind at a low frame rate and after loading screens, and a dungeon run counted zone time before its first kill.
 
 ## 1.7.0
 

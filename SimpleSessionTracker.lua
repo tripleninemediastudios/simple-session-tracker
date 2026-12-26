@@ -1613,7 +1613,7 @@ function spend.ToMax(xpIn, secIn, srcIn, minSec)
     local xp, sec, src = 0, 0, "last 7 days"
     if xpIn then xp, sec, src = xpIn, secIn or 0, srcIn else
     for i = 0, 6 do
-        local d = db.days and db.days[date("%Y-%m-%d", time() - i * 86400)]
+        local d = db.days and db.days[date("%Y-%m-%d", spend.Noon() - i * 86400)]
         if d then xp, sec = xp + (d.xp or 0), sec + (d.elapsed or 0) end
     end
     if sec < 7200 then
@@ -1642,6 +1642,7 @@ function spend.ToMax(xpIn, secIn, srcIn, minSec)
 end
 
 -- stats by zone: once a second, whatever the session gained goes to the zone you're in
+-- (a dungeon run waiting for its first kill counts no time yet, same as its Time row)
 function spend.ZoneTick(dt)
     local ses = db.session
     if not ses then return end
@@ -1657,7 +1658,7 @@ function spend.ZoneTick(dt)
         t.zones = t.zones or {}
         local e = t.zones[z]
         if not e then e = { t = 0, xp = 0, gold = 0, kills = 0 }; t.zones[z] = e end
-        if counting or spend.IsLife(t) then e.t = e.t + dt end
+        if (counting and not t.waiting) or spend.IsLife(t) then e.t = e.t + dt end
         e.xp, e.gold, e.kills = e.xp + dxp, e.gold + dgold, e.kills + dkills
     end)
 end
@@ -1919,10 +1920,15 @@ function spend.CraftTimeLines(s, total, list)
     if total >= 1 then list[#list + 1] = { name = "     Other", v = total, time = true, child = true } end
 end
 
+-- noon today: whole days counted back from here land on the right date, also across a daylight saving change
+function spend.Noon()
+    local d = date("*t")
+    return time({ year = d.year, month = d.month, day = d.day, hour = 12 })
+end
+
 -- weekly summary: last week (Monday to Sunday) once, the first time you log in on a new week
 function spend.WeekKeys(back)
-    local d = date("*t", time())
-    local now = time({ year = d.year, month = d.month, day = d.day, hour = 12 }) -- from noon: a clock change can't land it on another day
+    local now = spend.Noon()
     local wd = tonumber(date("%w", now))
     local monday = now - ((wd + 6) % 7) * 86400 - back * 7 * 86400
     local keys = {}
@@ -3524,7 +3530,7 @@ end
 local function ArchiveSession()
     local ses = db.session
     if not ses or ses.elapsed < 60 then return end
-    ses.ended = time()
+    ses.ended = spend.loggedOutAt or time() -- reset on login: it ended when you logged out
     ses.paused, ses.afkPaused, ses.manual = nil, nil, nil
     pcall(function() ses.tl = spend.Thin(ses.tl, spend.PAST_TL) end)
     table.insert(db.sessions, 1, ses)
@@ -4219,9 +4225,9 @@ FinishRun = function()
     local run = db.run
     if not run then return end
     db.run = nil
-    run.ended = run.outsideSince or time() -- a paused run ended when you left, not when the pause ran out
+    run.ended = run.outsideSince or spend.loggedOutAt or time() -- a paused run ended when you left, not when the pause ran out
     run.outsideSince, run.resumedFrom, run.viewBack, run.finalOut = nil, nil, nil, nil
-    local saved = run.elapsed >= 30
+    local saved = run.elapsed >= 30 or next(run.bosses or {}) ~= nil -- a boss kill is always kept (a lone boss is the first kill: no time yet)
     if saved then
         table.insert(db.history, 1, run)
         print(TAG .. "saved " .. (run.pvp and "battleground" or "dungeon run") .. ": " .. run.name .. (run.result and (" (" .. run.result .. ", ") or " (") .. Dur(run.elapsed) .. "). Click the window title to see it.")
@@ -4235,7 +4241,7 @@ FinishRun = function()
 end
 
 local function CheckZone()
-    if not (db.recordDungeons or db.recordPvP) then return end
+    if not (db.recordDungeons or db.recordPvP) then spend.loggedOutAt = nil return end
     local inInstance, kind = IsInInstance()
     if not (inInstance and (kind == "pvp" or kind == "arena")) then spend.bgSkip = nil end -- out of that battleground
     local run = db.run
@@ -4566,8 +4572,10 @@ SyncAccount = function(allDays)
     if allDays then
         for k, d in pairs(db.days) do me.days[k] = Summary(d) end
     else
-        local k = date("%Y-%m-%d")
-        if db.days[k] then me.days[k] = Summary(db.days[k]) end
+        for i = 0, 1 do -- yesterday too: its last minute before midnight
+            local k = date("%Y-%m-%d", time() - i * 86400)
+            if db.days[k] then me.days[k] = Summary(db.days[k]) end
+        end
     end
 end
 
@@ -4736,7 +4744,7 @@ function G.Key(t) return date("%Y-%m-%d", t) end
 function G.Period(i, n, extra)
     local group = db.graph.group or "day"
     local back = n - i + (db.graph.offset or 0) + (extra or 0)
-    local now = time()
+    local now = spend.Noon()
     if group == "week" then
         local wd = tonumber(date("%w", now)) -- 0 = Sunday
         local monday = now - ((wd + 6) % 7) * 86400 - back * 7 * 86400
@@ -4772,7 +4780,7 @@ function G.Count()
     end
     local y, m, d = first:match("^(%d+)-(%d+)-(%d+)$")
     local t0 = time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 12 })
-    local days = math.floor((time() - t0) / 86400) + 1
+    local days = math.floor((spend.Noon() - t0) / 86400 + 0.5) + 1
     local group = db.graph.group or "day"
     local n = group == "week" and math.ceil(days / 7) + 1 or group == "month" and math.ceil(days / 30) + 1 or days
     return math.max(7, math.min(n, 400))
@@ -5414,7 +5422,7 @@ function G.Draw(f)
         local span = d.longs[1] .. " - " .. d.longs[d.n]
         if group == "day" then
             local function Day(t) return date("%b ", t) .. tonumber(date("%d", t)) end
-            span = Day(time() - (d.n - 1 + (gr.offset or 0)) * 86400) .. " - " .. Day(time() - (gr.offset or 0) * 86400)
+            span = Day(spend.Noon() - (d.n - 1 + (gr.offset or 0)) * 86400) .. " - " .. Day(spend.Noon() - (gr.offset or 0) * 86400)
         end
         f.info:SetText(span .. "   " .. (d.rate and (d.played .. " days played") or ("total " .. METRICS.Fmt(m, d.sum))))
     end
@@ -7468,10 +7476,15 @@ function spend.PvPFix1()
         t.kills = (t.kills or 0) + n
         t.nhk = 0
     end
+    -- the account's total holds every character's: only this character's part of it moves
+    local acct = SimpleSessionTrackerAccountDB
+    local al, mine = acct and acct.life, db.life and tonumber(db.life.nhk) or 0
+    if type(al) == "table" and mine > 0 then
+        local n = math.min(mine, tonumber(al.nhk) or 0)
+        al.nhk, al.kb, al.kills = (al.nhk or 0) - n, math.max(0, (al.kb or 0) - n), (al.kills or 0) + n
+    end
     Fix(db.session); Fix(db.run); Fix(db.life)
     for _, list in ipairs({ db.days or {}, db.sessions or {}, db.history or {} }) do for _, t in pairs(list) do Fix(t) end end
-    local acct = SimpleSessionTrackerAccountDB
-    if acct then Fix(acct.life) end
 end
 -- read the starting counts once (login or reload): nothing before this point is counted. Later loading
 -- screens keep them, so honor that lands while you zone out of a battleground still counts.
@@ -7643,10 +7656,10 @@ function spend.MyKillingBlows()
     return nil
 end
 
--- a finished battleground: record the win or loss once
+-- a finished battleground: record the win or loss once, also when it isn't recorded as a run (db.bgDone)
 function spend.BGResult(winnerArg)
-    local run = db.run
-    if not (run and run.pvp and not run.result) then return end
+    local run = db.run and db.run.pvp and db.run
+    if db.bgDone or (run and run.result) or not spend.InPvPZone() then return end
     local winner = spend.Num(winnerArg)
     if winner == nil and type(GetBattlefieldWinner) == "function" then
         local ok, w = pcall(GetBattlefieldWinner); winner = ok and spend.Num(w) or nil
@@ -7657,9 +7670,10 @@ function spend.BGResult(winnerArg)
     if winner == nil or winner > 1 then return end -- unknown or a draw
     local mine = UnitFactionGroup("player") == "Alliance" and 1 or 0
     local won = winner == mine
-    run.result = won and "Win" or "Loss"
+    db.bgDone = true
+    if run then run.result = won and "Win" or "Loss" end
     local function Count(t) if won then t.wins = t.wins + 1 else t.losses = t.losses + 1 end end
-    Count(db.session); Count(Today()); Count(run)
+    Count(db.session); Count(Today()); if run then Count(run) end
     for _, seg in ipairs(spend.lifeList) do Count(seg) end
 end
 
@@ -7776,7 +7790,11 @@ ev:SetScript("OnEvent", function(_, event, ...)
     if not db or not db.session then return end
 
     if event == "PLAYER_ENTERING_WORLD" then
-        local isInitialLogin = ...
+        local isInitialLogin, isReload = ...
+        if not (isInitialLogin or isReload) then db.bgDone = nil end -- zoned: the next battleground result counts again
+        -- logged in outside: the pause started at logout (lastSeen is kept fresh every minute, so a crash
+        -- doesn't leave an old time behind; never earlier than the run's own start)
+        spend.loggedOutAt = isInitialLogin and db.lastSeen and math.max(db.lastSeen, db.run and db.run.started or 0) or nil
         if isInitialLogin and db.resetOnLogin then
             if db.run then FinishRun() end
             ArchiveSession()
@@ -7784,9 +7802,6 @@ ev:SetScript("OnEvent", function(_, event, ...)
             print(TAG .. "new session started (reset on login is on).")
         end
         if db.run and not (db.run.pvp and db.recordPvP or not db.run.pvp and db.recordDungeons) then FinishRun() end
-        -- logged in outside: the pause started at logout (lastSeen is kept fresh every minute, so a crash
-        -- doesn't leave an old time behind; never earlier than the run's own start)
-        spend.loggedOutAt = isInitialLogin and db.lastSeen and math.max(db.lastSeen, db.run and db.run.started or 0) or nil
         spend.seenReady = true -- the logout time has been read: lastSeen can now be refreshed
         CheckZone()
         local _, kind = IsInInstance()
