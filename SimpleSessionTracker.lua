@@ -1517,12 +1517,19 @@ do
         local n = math.min(#list, 12)
         local base = #list - n -- the newest 12: older ones are likelier leftovers
         for mask = 1, 2 ^ n - 1 do
-            local sum, bit, pick = 0, mask, {}
-            for k = 1, n do
-                if bit % 2 == 1 then sum = sum + list[base + k].v; pick[#pick + 1] = base + k end
-                bit = math.floor(bit / 2)
+            local sum, bit, k = 0, mask, 1
+            while bit > 0 and sum <= delta do -- too much already: on to the next set
+                local odd = bit % 2
+                if odd == 1 then sum = sum + list[base + k].v end
+                bit, k = (bit - odd) / 2, k + 1
             end
-            if sum == delta and #pick > 1 then
+            if bit == 0 and sum == delta then
+                local pick = {} -- two or more: a single mail with this amount was matched above
+                bit = mask
+                for j = 1, n do
+                    if bit % 2 == 1 then pick[#pick + 1] = base + j end
+                    bit = math.floor(bit / 2)
+                end
                 local parts = {}
                 for j = #pick, 1, -1 do
                     local p = table.remove(list, pick[j])
@@ -2566,6 +2573,24 @@ local function Top(tbl, n, extra)
     if n then for i = #list, n + 1, -1 do list[i] = nil end end
     return list
 end
+-- An open list is redrawn every second but rarely changes: its sorted entries (and the lines made from them) are
+-- kept and used again while every name and amount is still the same. Don't change the entries it returns.
+spend.kept = setmetatable({}, { __mode = "k" })
+function spend.TopKept(tbl, max)
+    local c = spend.kept[tbl]
+    if c and c.max == max then
+        local n = 0
+        for k, v in pairs(tbl) do
+            if c.v[k] ~= v then n = -1; break end
+            n = n + 1
+        end
+        if n == c.n then return c.list end
+    end
+    c = { v = {}, n = 0, max = max, list = Top(tbl, max) }
+    for k, v in pairs(tbl) do c.v[k] = v; c.n = c.n + 1 end
+    spend.kept[tbl] = c
+    return c.list
+end
 
 local function GoldBySource(seg)
     local t = {}
@@ -2972,10 +2997,14 @@ function spend.NetLine(list, seg, e, sign, side)
     list[#list + 1] = { name = "     " .. (open and "- " or "+ ") .. e.name .. count, v = e.v, sv = sign * e.v, signed = true, child = true, header = key }
     if not open then return end
     local item = spend.NET_ITEMS[e.name]
-    for _, x in ipairs(Top(tbl, SUB_MAX)) do
+    for _, x in ipairs((isSrc and Top or spend.TopKept)(tbl, SUB_MAX)) do -- (looted coin is a new table every time)
         local c = nTbl and nTbl[x.name]
-        list[#list + 1] = { name = "          " .. x.name .. ((c and c > 1) and ("  |cff999999x" .. c .. "|r") or ""),
-            v = x.v, sv = sign * x.v, signed = true, child = true, item = item and x.name or nil, src = isSrc and x.name or nil }
+        if not x.net or x.netN ~= c then
+            x.netN = c
+            x.net = { name = "          " .. x.name .. ((c and c > 1) and ("  |cff999999x" .. c .. "|r") or ""),
+                v = x.v, sv = sign * x.v, signed = true, child = true, item = item and x.name or nil, src = isSrc and x.name or nil }
+        end
+        list[#list + 1] = x.net
     end
     local rest = e.v - SumTbl(tbl)
     if rest > 0 then
@@ -3031,17 +3060,36 @@ local function SubList()
         if ah then pLoot = s.pickAV or 0 end
         local pVals = (ah and s.pItemAV or s.pItemV) or {}
         local list
-        local function ItemLines(names, vals)
-            local items = {}
-            for name, n in pairs(names) do if n > 0 then items[#items + 1] = { name = name, n = n, v = vals[name] or 0 } end end
-            table.sort(items, function(a, b) if a.v ~= b.v then return a.v > b.v end return a.n > b.n end)
-            for i = 1, math.min(#items, SUB_MAX) do
-                local it = items[i]
-                local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[s.itemQ[it.name] or 1]
-                local hex = c and c.hex or "|cffffffff"
-                list[#list + 1] = { name = "     " .. hex .. it.name .. "|r  |cff999999x" .. it.n .. "|r", v = it.v, child = true, item = it.name }
+        -- src: item -> count; Num / Val: the count and value to show. The lines are kept while nothing in them
+        -- changes, like spend.TopKept
+        local function ItemLines(key, src, Num, Val)
+            local m, n = spend.kept[key], 0
+            for name, c in pairs(src) do
+                if not m or m.n[name] ~= Num(name, c) or m.v[name] ~= Val(name) or m.q[name] ~= s.itemQ[name] then n = -1; break end
+                n = n + 1
             end
+            if not m or n ~= m.count then
+                m = { n = {}, v = {}, q = {}, count = 0, lines = {} }
+                spend.kept[key] = m
+                for name, c in pairs(src) do
+                    m.n[name], m.v[name], m.q[name] = Num(name, c), Val(name), s.itemQ[name]
+                    m.count = m.count + 1
+                end
+                local items = {}
+                for name in pairs(key == "items" and m.n or src) do
+                    if m.n[name] > 0 then items[#items + 1] = { name = name, n = m.n[name], v = m.v[name] } end
+                end
+                table.sort(items, function(a, b) if a.v ~= b.v then return a.v > b.v end return a.n > b.n end)
+                for i = 1, math.min(#items, SUB_MAX) do
+                    local it = items[i]
+                    local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[s.itemQ[it.name] or 1]
+                    local hex = c and c.hex or "|cffffffff"
+                    m.lines[i] = { name = "     " .. hex .. it.name .. "|r  |cff999999x" .. it.n .. "|r", v = it.v, child = true, item = it.name }
+                end
+            end
+            for _, l in ipairs(m.lines) do list[#list + 1] = l end
         end
+        local function Same(_, n) return n end
         list = { { name = (open.coin and "- " or "+ ") .. "|cffffd100Gold looted|r", v = s.coin - qGold - pGold, header = "coin" } }
         if open.coin then
             local src = {}
@@ -3052,20 +3100,17 @@ local function SubList()
         list[#list + 1] = { name = (open.items and "- " or "+ ") .. (ah and "|cff4dd959Auction value|r" or "|cff4dd959Vendor value|r") .. "  |cff999999("
             .. looted .. (looted == 1 and " item)" or " items)") .. "|r", v = (ah and (s.lootAH or s.loot) or s.loot) - qLoot - pLoot, header = "items" }
         if open.items then
-            local names, vals = {}, {}
-            local av = s.itemAV or {}
-            for name, n in pairs(s.itemN) do
-                names[name] = n - ((s.qItemN or {})[name] or 0) - ((s.pItemN or {})[name] or 0)
-                vals[name] = ((ah and av[name]) or s.itemV[name] or 0) - ((s.qItemV or {})[name] or 0) - (pVals[name] or 0)
-            end
-            ItemLines(names, vals)
+            local av, qItemN, pItemN, qItemV = s.itemAV or {}, s.qItemN or {}, s.pItemN or {}, s.qItemV or {}
+            ItemLines("items", s.itemN,
+                function(name, n) return n - (qItemN[name] or 0) - (pItemN[name] or 0) end,
+                function(name) return ((ah and av[name]) or s.itemV[name] or 0) - (qItemV[name] or 0) - (pVals[name] or 0) end)
         end
         if pGold > 0 or pLoot > 0 or pN > 0 then
             list[#list + 1] = { name = (open.pick and "- " or "+ ") .. "|cffcc99ffPickpocketing|r"
                 .. (pN > 0 and ("  |cff999999(" .. pN .. (pN == 1 and " item)" or " items)") .. "|r") or ""), v = pGold + pLoot, header = "pick" }
             if open.pick then
                 if pGold > 0 then list[#list + 1] = { name = "     Gold", v = pGold, child = true } end
-                ItemLines(s.pItemN or {}, pVals)
+                ItemLines("pick", s.pItemN or {}, Same, function(name) return pVals[name] or 0 end)
             end
         end
         if qGold > 0 or qLoot > 0 or qN > 0 then
@@ -3073,7 +3118,8 @@ local function SubList()
                 .. (s.quests or 0) .. (s.quests == 1 and " quest)" or " quests)") .. "|r", v = qGold + qLoot, header = "quest" }
             if open.quest then
                 if qGold > 0 then list[#list + 1] = { name = "     Gold", v = qGold, child = true } end
-                ItemLines(s.qItemN or {}, s.qItemV or {})
+                local vals = s.qItemV or {}
+                ItemLines("quest", s.qItemN or {}, Same, function(name) return vals[name] or 0 end)
             end
         end
         return list
@@ -3099,7 +3145,7 @@ local function SubList()
                     local function Lines(title, tbl, sign, nTbl, items, people)
                         if not tbl or not next(tbl) then return end
                         list[#list + 1] = { name = "          |cff999999" .. title .. "|r", v = 0, vtext = "", child = true }
-                        for _, x in ipairs(Top(tbl, SUB_MAX)) do
+                        for _, x in ipairs(spend.TopKept(tbl, SUB_MAX)) do
                             local n = nTbl and nTbl[x.name]
                             -- your own characters: marked, and gray while their gold isn't counted
                             local alt = people and spend.IsAlt(x.name)
@@ -3159,10 +3205,14 @@ local function SubList()
         local function Group(key, title, total, tbl, nTbl, sign)
             list[#list + 1] = { name = (open[key] and "- " or "+ ") .. title, v = total, sv = sign * total, signed = true, header = key }
             if open[key] then
-                for _, e in ipairs(Top(tbl, SUB_MAX)) do
+                for _, e in ipairs(spend.TopKept(tbl, SUB_MAX)) do
                     local n = nTbl and nTbl[e.name]
-                    list[#list + 1] = { name = "     " .. e.name .. (n and n > 0 and ("  |cff999999x" .. n .. "|r") or ""),
-                        v = e.v, sv = sign * e.v, signed = true, child = true, item = e.name }
+                    if not e.ah or e.ahN ~= n then
+                        e.ahN = n
+                        e.ah = { name = "     " .. e.name .. (n and n > 0 and ("  |cff999999x" .. n .. "|r") or ""),
+                            v = e.v, sv = sign * e.v, signed = true, child = true, item = e.name }
+                    end
+                    list[#list + 1] = e.ah
                 end
             end
         end
@@ -3258,7 +3308,7 @@ Render = function()
                     or (s.quests .. " done  " .. Short(s.questXP) .. " XP  " .. Money(s.questGold, true)),
                 combat = s.fights == 0 and "|cff888888none yet|r"
                     or (string.format("%d%%", CombatPct(s)) .. "  |cff999999(" .. s.fights .. (s.fights == 1 and " fight)|r" or " fights)|r")),
-                pvp = PvPText(s, IsLive()),
+                pvp = function() return PvPText(s, IsLive()) end,
                 bosses = function()
                     local killed, total, cleared = spend.BossCount(s)
                     if not killed then -- a dungeon the boss list doesn't know: just the kills
@@ -3276,7 +3326,7 @@ Render = function()
                     for _, e in ipairs(list) do total = total + e.v end
                     return Signed(total) .. "  |cff999999(" .. #list .. (#list == 1 and " faction)" or " factions)") .. "|r"
                 end,
-                gather = spend.ProfText(s),
+                gather = function() return spend.ProfText(s) end,
                 skills = function()
                     local g, n = SkillTotal(s)
                     if n == 0 then return "|cff888888none yet|r" end
@@ -4714,8 +4764,9 @@ local function DayRecords(key)
         if db.days[key] then out[#out + 1] = { d = db.days[key], who = "me" } end
     end
     if c ~= "me" and acct and acct.chars then
+        local mine = MyKey()
         for k, ch in pairs(acct.chars) do
-            if k ~= MyKey() and (c == "all" or c == k) and ch.days[key] then
+            if k ~= mine and (c == "all" or c == k) and ch.days[key] then
                 out[#out + 1] = { d = ch.days[key], who = k }
             end
         end
@@ -5439,14 +5490,12 @@ function G.Data()
         table.sort(whos, function(a, b) if a == "me" then return true elseif b == "me" then return false end return a < b end)
         if #whos > 1 then
             d.split = {}
-            local used = {}
+            local used, none = {}, {}
+            for _, k in ipairs(METRICS.stats) do none[k] = 0 end -- a period this character didn't play
             for _, who in ipairs(whos) do
                 local list = {}
                 for i, a in ipairs(d.aggs) do
-                    local w = a.who[who] or {}
-                    local t = { days = 0 }
-                    for _, k in ipairs(METRICS.stats) do t[k] = w[k] or 0 end
-                    list[i] = t
+                    list[i] = a.who[who] or none
                 end
                 d.split[#d.split + 1] = { who = who, name = G.WhoName(who), color = G.WhoColor(who, used), vals = G.Values(list, m, rate, running) }
             end
@@ -6442,9 +6491,13 @@ function spend.FlightBar()
     b.text:SetPoint("TOPLEFT", 6, -4); b.text:SetPoint("TOPRIGHT", -46, -4); b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
     b.time = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     b.time:SetPoint("TOPRIGHT", -6, -4)
-    b:SetScript("OnUpdate", function(self)
+    b:SetScript("OnShow", function(self) self.acc = nil end) -- shown again: drawn right away
+    b:SetScript("OnUpdate", function(self, el)
         local f = spend.flight.cur
         if not f then self:Hide(); return end
+        self.acc = (self.acc or 1) + el
+        if self.acc < 0.1 then return end -- ten times a second is smooth enough (the first one right away)
+        self.acc = 0
         local t = GetTime() - f.start
         local full = self:GetWidth() - 4
         if f.len then
@@ -6904,8 +6957,12 @@ function spend.CampBar()
     b.text:SetPoint("TOPLEFT", 6, -4); b.text:SetPoint("TOPRIGHT", -46, -4); b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
     b.time = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     b.time:SetPoint("TOPRIGHT", -6, -4)
-    b:SetScript("OnUpdate", function(self)
+    b:SetScript("OnShow", function(self) self.acc = nil end) -- shown again: drawn right away
+    b:SetScript("OnUpdate", function(self, el)
         if not spend.CampCur() then self:Hide(); return end
+        self.acc = (self.acc or 1) + el
+        if self.acc < 0.1 then return end -- ten times a second is smooth enough (the first one right away)
+        self.acc = 0
         local label, value, pct = spend.CampText()
         self.text:SetText(label)
         self.time:SetText(value)
@@ -7010,7 +7067,11 @@ function spend.CraftBar()
     b.text:SetPoint("TOPLEFT", 6, -4); b.text:SetPoint("TOPRIGHT", -46, -4); b.text:SetJustifyH("LEFT"); b.text:SetWordWrap(false)
     b.time = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     b.time:SetPoint("TOPRIGHT", -6, -4)
-    b:SetScript("OnUpdate", function(self)
+    b:SetScript("OnShow", function(self) self.acc = nil end) -- shown again: drawn right away
+    b:SetScript("OnUpdate", function(self, el)
+        self.acc = (self.acc or 1) + el
+        if self.acc < 0.1 then return end -- ten times a second is smooth enough (the first one right away)
+        self.acc = 0
         local ok, err = pcall(function()
             local q = db.flightBar and spend.CraftNow(true)
             if not (db.flightBar and spend.craftQ) then self:Hide(); return end
