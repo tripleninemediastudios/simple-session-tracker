@@ -123,9 +123,13 @@ local function PerHour(v) return PerHourOf(s, v) end
 -- chat parsing (built from the game's own strings, so it follows the client language)
 ------------------------------------------------------------------------
 local function Pattern(fmt, open)
+    -- some languages number the parts ("%2$d ... %1$s"). When the second one comes first, the pattern starts with
+    -- "()": spend.Match sees it and hands the parts back in the usual order.
+    local swap = fmt:match("%%(%d)%$") == "2"
+    fmt = fmt:gsub("%%%d%$", "%%")
     local p = fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
     p = p:gsub("%%s", "(.+)"):gsub("%%d", "(%%d+)")
-    return "^" .. p .. (open and "" or "$")
+    return (swap and "^()" or "^") .. p .. (open and "" or "$")
 end
 local LOOT_MULTI = Pattern(LOOT_ITEM_SELF_MULTIPLE or "You receive loot: %sx%d.")
 local LOOT_ONE = Pattern(LOOT_ITEM_SELF or "You receive loot: %s.")
@@ -139,15 +143,25 @@ local HONOR_KILL_P = COMBATLOG_HONORGAIN and Pattern(COMBATLOG_HONORGAIN)
 local HONOR_KILL_NR_P = COMBATLOG_HONORGAIN_NO_RANK and Pattern(COMBATLOG_HONORGAIN_NO_RANK)
 -- "Your reputation with Stormwind has increased by 25." (newer clients may add a bonus note, so only the start is matched)
 local function RepPattern(fmt, fallback)
-    return Pattern(((fmt or fallback):match("^(.-%%d)")) or fallback, true)
+    fmt = fmt or fallback
+    local head = fmt:match("^(.-%%%d?%$?d)")
+    return Pattern(head and head:find("%%%d?%$?s") and head or fmt, true) -- number first: the whole line is needed
 end
 local REP_UP_P = RepPattern(FACTION_STANDING_INCREASED, "Your reputation with %s has increased by %d")
 local REP_DOWN_P = RepPattern(FACTION_STANDING_DECREASED, "Your reputation with %s has decreased by %d")
 local HONOR_AWARD_P = Pattern(COMBATLOG_HONORAWARD or "You have been awarded %d honor points.")
 local SKILL_P = Pattern(SKILL_RANK_UP or "Your skill in %s has increased to %d.")
-local KILL_P = Pattern(((COMBATLOG_XPGAIN_FIRSTPERSON or "%s dies, you gain %d experience."):match("^(.-%%d)")) or "%s dies, you gain %d", true)
-local SPLIT_PREFIX = (LOOT_MONEY_SPLIT or "Your share of the loot is %s."):match("^(.-)%%s") or "Your share of the loot is"
-local LOOT_PREFIX = (YOU_LOOT_MONEY or "You loot %s"):match("^(.-)%%s") or "You loot"
+local KILL_P = RepPattern(COMBATLOG_XPGAIN_FIRSTPERSON, "%s dies, you gain %d")
+-- your coin: matched by the words before the amount, or the whole line in a language that starts with the amount
+local SPLIT_PREFIX, LOOT_PREFIX
+do
+    local function CoinLine(fmt)
+        local head = fmt:match("^(.+%%%d?%$?s)")
+        return Pattern(head or fmt, head ~= nil)
+    end
+    SPLIT_PREFIX = CoinLine(LOOT_MONEY_SPLIT or "Your share of the loot is %s.")
+    LOOT_PREFIX = CoinLine(YOU_LOOT_MONEY or "You loot %s")
+end
 
 local function CoinPattern(fmt, fallback)
     return ((fmt or fallback):gsub("%%d", "(%%d+)"))
@@ -523,6 +537,13 @@ end
 
 local spend = {} -- shared helpers live in this one table (the main chunk is close to Lua's 200-local limit)
 
+-- the name and number in a game line, in that order whatever the language's own order (see Pattern)
+function spend.Match(msg, p)
+    local a, b, c = msg:match(p)
+    if p:sub(1, 3) == "^()" then return c, b end
+    return a, b
+end
+
 -- pickpocketing: a Pick Pocket cast just before the loot window. It gets its own line in Loot and Net gold.
 spend.PICK = "Pickpocketing"
 function spend.PickSeen(spellID)
@@ -575,6 +596,10 @@ local function FindLootSource()
     end
     spend.pickGold = nil
     -- fishing loot can come up to ~25 s after the cast, the others right after
+    if gatherProf and gatherProf == SpellName(7620) and GetLootSourceInfo then
+        local g = GetLootSourceInfo(1)
+        if spend.Seen(g) and type(g) == "string" and g:match("^Creature") then gatherProf = nil end -- a body looted after a cast that caught nothing
+    end
     if gatherProf and GetTime() - gatherTime < 25 then
         lootSource, lootSourceTime, lootGather = gatherProf, GetTime(), gatherProf
         gatherProf = nil
@@ -1896,7 +1921,8 @@ end
 
 -- weekly summary: last week (Monday to Sunday) once, the first time you log in on a new week
 function spend.WeekKeys(back)
-    local now = time()
+    local d = date("*t", time())
+    local now = time({ year = d.year, month = d.month, day = d.day, hour = 12 }) -- from noon: a clock change can't land it on another day
     local wd = tonumber(date("%w", now))
     local monday = now - ((wd + 6) % 7) * 86400 - back * 7 * 86400
     local keys = {}
@@ -1969,7 +1995,7 @@ end
 function spend.BrokerText()
     local o, ses = spend.ldb, db.session
     if not (o and ses) then return end
-    local lvl = UnitLevel("player") < MaxLevel()
+    local lvl = (spend.MyLevel() or MaxLevel()) < MaxLevel() -- a hidden level counts as max: no XP shown
     o.text = (lvl and (Short(PerHourOf(ses, ses.xp)) .. " XP/hr  ") or "") .. Money(PerHourOf(ses, ses.coin + ses.loot), true) .. "/hr"
 end
 
@@ -2613,7 +2639,7 @@ local NO_EXPAND = { quests = true, combat = true, pvp = true }
 -- the XP row hides by itself at max level (nothing left to gain), unless you tick it back on there
 function spend.XpHiddenAtMax()
     local ok, lvl = pcall(UnitLevel, "player")
-    return ok and type(lvl) == "number" and lvl >= MaxLevel() and not db.xpAtMax
+    return ok and spend.Seen(lvl) and type(lvl) == "number" and lvl >= MaxLevel() and not db.xpAtMax
 end
 function spend.RowOn(k)
     if not db.rows[k] then return false end
@@ -2699,12 +2725,13 @@ local function RowTip(r)
         TipLine("From quests", Comma(s.questXP or 0))
         TipLine("Exploring and other", Comma(math.max(0, s.xp - s.killXP - QuestXPInSources(s))))
         if s.kills > 0 then TipLine("Kills", Comma(s.kills) .. "  |cff999999(~" .. Comma(s.killXP / s.kills) .. " XP each)|r") end
-        if IsLive() and UnitLevel("player") < MaxLevel() then
-            local need = UnitXPMax("player") - UnitXP("player")
+        local lvl, xpNow, xpMax = UnitLevel("player"), UnitXP("player"), UnitXPMax("player")
+        if IsLive() and spend.Seen(lvl) and spend.Seen(xpNow) and spend.Seen(xpMax) and lvl < MaxLevel() then
+            local need = xpMax - xpNow
             GameTooltip:AddLine(" ")
             TipLine("To next level", Comma(need))
             local lt = db.lvlTime
-            if lt and lt.level == UnitLevel("player") then
+            if lt and lt.level == lvl then
                 TipLine("Time on this level", (lt.exact and "" or "~") .. Dur(lt.t)) -- ~ = counted since install; /played makes it exact
             end
             local rate = PerHour(s.xp)
@@ -3104,10 +3131,12 @@ local function SubList()
 end
 
 local function TimeToLevel()
-    if not (IsLive() and db.showETA) or UnitLevel("player") >= MaxLevel() then return nil end
+    if not (IsLive() and db.showETA) then return nil end
+    local lvl, xp, xpMax = UnitLevel("player"), UnitXP("player"), UnitXPMax("player")
+    if not (spend.Seen(lvl) and spend.Seen(xp) and spend.Seen(xpMax)) or lvl >= MaxLevel() then return nil end -- hidden: no time shown
     local rate = PerHour(s.xp)
     if rate <= 0 then return nil end
-    return (UnitXPMax("player") - UnitXP("player")) / rate * 3600
+    return (xpMax - xp) / rate * 3600
 end
 
 Render = function()
@@ -6441,10 +6470,14 @@ function spend.FlightRow()
     end
 end
 
+-- asked to land early (the leave button on the action bar): not the whole route, so its time isn't learned
+spend.Hook("TaxiRequestEarlyLanding", function() if spend.flight.cur then spend.flight.cur.early = true end end)
+
 -- once a second: notice take-off and landing
 function spend.FlightTick()
     local fl = spend.flight
     local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
+    if issecretvalue and issecretvalue(onTaxi) then return end -- hidden: whatever it was before still holds
     -- a saved flight you didn't come back to (landed while logged out): forget it after 10 s on the ground
     if onTaxi then fl.ground = 0 elseif db.flightSave and not fl.cur then
         fl.ground = (fl.ground or 0) + 1
@@ -6501,7 +6534,7 @@ function spend.FlightTick()
         local f = fl.cur
         fl.cur = nil
         if spend.flightBar then spend.flightBar:Hide() end
-        if not f.unknown and not f.resumed then
+        if not f.unknown and not f.resumed and not f.early then
             local t = GetTime() - f.start
             local acct = SimpleSessionTrackerAccountDB
             -- a talk-option flight to a place not known yet (or only learned): where you landed is where it goes
@@ -7236,9 +7269,11 @@ function spend.LevelTick()
     spend.lvlLast = now
     local lvl = UnitLevel("player")
     local lt = db.lvlTime
+    if not spend.Seen(lvl) then lvl = lt and lt.level end -- hidden: the level it was
+    if not lvl then return end
     if not lt or lt.level ~= lvl then
-        -- seen the level-up happen: the count starts exactly at 0
-        db.lvlTime = { level = lvl, t = 0, exact = lt and lt.level == lvl - 1 or false }
+        -- seen the level-up happen (not a first look after logging in): the count starts exactly at 0
+        db.lvlTime = { level = lvl, t = 0, exact = dt > 0 and lt and lt.level == lvl - 1 or false }
         return
     end
     if dt > 0 and dt < 10 then lt.t = lt.t + dt end
@@ -7262,6 +7297,7 @@ ev:SetScript("OnUpdate", function(_, dt)
     end
     -- lifetime totals never pause: pausing stops only the session (and today / the run with it)
     for _, seg in ipairs(spend.lifeList) do AddTime(seg, dt) end
+    if ses and ses.paused then spend.fightOff = (spend.fightOff or 0) + dt end -- the part of a fight the timer was paused
     if ses and spend.isAfk then spend.AddAfk(ses, dt) end
     acc = acc + dt
     if acc >= 1 then
@@ -7291,7 +7327,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         if ses and not ses.paused then pcall(spend.Sample, ses) end -- one timeline point a minute for the session graph
         -- each job on its own: an error in one must not stop the others (or the window) every second
         for _, job in ipairs(spend.TICK) do
-            ok, err = pcall(spend[job], job == "ZoneTick" and 1 or nil)
+            ok, err = pcall(spend[job], job == "ZoneTick" and sec or nil)
             if not ok then spend.Oops(job, err) end
         end
         syncAcc = syncAcc + 1
@@ -7312,11 +7348,11 @@ local function QuestItemWindow()
 end
 
 local function OnLoot(msg)
-    local link, count = msg:match(LOOT_MULTI)
+    local link, count = spend.Match(msg, LOOT_MULTI)
     if not link then link = msg:match(LOOT_ONE); count = 1 end
     local quest = false
     if not link and QuestItemWindow() then
-        link, count = msg:match(PUSH_MULTI)
+        link, count = spend.Match(msg, PUSH_MULTI)
         if not link then link = msg:match(PUSH_ONE); count = 1 end
         quest = link ~= nil
     end
@@ -7765,13 +7801,14 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_XP_UPDATE" then
         local cur, max = UnitXP("player"), UnitXPMax("player")
         if issecretvalue and (issecretvalue(cur) or issecretvalue(max)) then return end -- hidden: count it on the next update
+        if not (spend.Seen(lastXP) and spend.Seen(lastMaxXP)) then lastXP, lastMaxXP = cur, max; return end -- hidden at login or reset: count from here
         local gain
         if cur >= lastXP then gain = cur - lastXP
         else gain = (lastMaxXP - lastXP) + cur end -- leveled up
         lastXP, lastMaxXP = cur, max
         if gain > 0 then Each(function(t) t.xp = t.xp + gain end) end
     elseif event == "CHAT_MSG_COMBAT_XP_GAIN" then
-        local mob, amount = (...):match(KILL_P)
+        local mob, amount = spend.Match((...), KILL_P)
         amount = tonumber(amount)
         if mob and amount then
             spend.pvp.xpk, spend.pvp.xpkAt = (spend.pvp.xpk or 0) + 1, GetTime() -- this kill is counted: the killing blow check skips it
@@ -7788,9 +7825,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
         local msg = ...
         local coin = CoinFromMessage(msg)
         -- quest reward gold is counted from the turn-in itself, so skip any copy of it here
-        local looted = msg:sub(1, #LOOT_PREFIX) == LOOT_PREFIX or msg:sub(1, #SPLIT_PREFIX) == SPLIT_PREFIX
+        local share = msg:find(SPLIT_PREFIX) ~= nil
+        local looted = share or msg:find(LOOT_PREFIX) ~= nil
         if coin > 0 and (looted or not QuestItemWindow()) then
-            local src = (msg:sub(1, #SPLIT_PREFIX) == SPLIT_PREFIX) and SRC_GROUP or CurrentLootSource()
+            local src = share and SRC_GROUP or CurrentLootSource()
             Each(function(t)
                 t.coin = t.coin + coin
                 AddTo(t.src.coin, src, coin)
@@ -7870,12 +7908,18 @@ ev:SetScript("OnEvent", function(_, event, ...)
         -- the next quest's starting items ("Torwa's Pouch") aren't rewards
         questItemsOpen, questItemsUntil = false, 0
     elseif event == "PLAYER_REGEN_DISABLED" then
-        combatStart = GetTime()
+        combatStart, spend.fightOff = GetTime(), 0
     elseif event == "PLAYER_REGEN_ENABLED" then
         if combatStart then
             local d = GetTime() - combatStart
             combatStart = nil
-            Each(function(t) t.combat = t.combat + d; t.fights = t.fights + 1 end)
+            -- only the time the timer counted: not while paused, nor from before a reset or a run's first kill
+            local on = math.max(0, d - (spend.fightOff or 0))
+            Each(function(t)
+                local add = spend.IsLife(t) and d or on
+                t.combat = t.combat + math.min(add, math.max(0, t.elapsed - t.combat))
+                t.fights = t.fights + 1
+            end)
         end
     elseif event == "MERCHANT_SHOW" or event == "MERCHANT_CLOSED" then
         SetMoneyContext("merchant", event == "MERCHANT_SHOW")
@@ -7917,9 +7961,9 @@ ev:SetScript("OnEvent", function(_, event, ...)
         if ctxOpen and moneyCtx == "merchant" and GetRepairAllCost and lastRepairCost == nil then lastRepairCost = GetRepairAllCost() or 0 end
     elseif event == "CHAT_MSG_COMBAT_FACTION_CHANGE" then
         local msg = ...
-        local faction, amount = msg:match(REP_UP_P)
+        local faction, amount = spend.Match(msg, REP_UP_P)
         local sign = 1
-        if not faction then faction, amount = msg:match(REP_DOWN_P); sign = -1 end
+        if not faction then faction, amount = spend.Match(msg, REP_DOWN_P); sign = -1 end
         amount = tonumber(amount)
         if faction and amount then
             Each(function(t) AddTo(t.rep, faction, sign * amount) end)
@@ -7929,7 +7973,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "UPDATE_BATTLEFIELD_STATUS" then
         spend.BGResult()
     elseif event == "CHAT_MSG_SKILL" then
-        local name, rank = (...):match(SKILL_P)
+        local name, rank = spend.Match((...), SKILL_P)
         rank = tonumber(rank)
         if name and rank then
             Each(function(t)
@@ -7942,7 +7986,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
         spend.XpGoalLevelUp(...) -- kept out of this handler: it is at Lua's 60-upvalue limit
     elseif event == "TIME_PLAYED_MSG" then
         local _, atLevel = ...
-        if tonumber(atLevel) then db.lvlTime = { level = UnitLevel("player"), t = tonumber(atLevel), exact = true } end
+        local lvl = spend.MyLevel()
+        if lvl and tonumber(atLevel) then db.lvlTime = { level = lvl, t = tonumber(atLevel), exact = true } end
     elseif event == "PLAYER_FLAGS_CHANGED" then
         spend.AfkCheck()
     end

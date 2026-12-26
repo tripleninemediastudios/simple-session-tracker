@@ -8,6 +8,14 @@
 - Fix: after a trade at the mailbox or a vendor, gold from that window goes to the right line again.
 - Fix: buying from a vendor after selling a damaged item no longer counts part of the price as repairs.
 - Fix: on the auction house, a plain bid shows as bought only once you win it. A lost bid used to stay under Bought.
+- Fix: a fight while the timer is paused, or the part of one from before a reset, no longer adds combat time the session never counted. Lifetime totals still count all of it.
+- Fix: time by zone now adds up to the session time (it ran a little slow, more so at low frame rates).
+- Fix: asking to land early on a flight path no longer saves the short flight as that route's time.
+- Fix: a mob looted soon after a fishing cast that caught nothing no longer counts as fishing.
+- Fix: when the game hides your level or XP for a moment, the window keeps updating and XP counts again once it shows.
+- Fix: a level gained while the addon was off no longer shows its "Time on this level" as exact.
+- Fix: the weekly summary stays Monday to Sunday when the clocks change.
+- Fix: loot, XP, skill-ups and reputation are read right in game languages that number or reorder the parts of those chat lines.
 
 ## 1.7.0
 
