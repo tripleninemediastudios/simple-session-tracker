@@ -3427,7 +3427,7 @@ end
 local function ArchiveSession()
     local ses = db.session
     if not ses or ses.elapsed < 60 then return end
-    ses.ended = time()
+    ses.ended = spend.loggedOutAt or time() -- reset on login: it ended when you logged out
     ses.paused, ses.afkPaused, ses.manual = nil, nil, nil
     pcall(function() ses.tl = spend.Thin(ses.tl, spend.PAST_TL) end)
     table.insert(db.sessions, 1, ses)
@@ -4122,9 +4122,9 @@ FinishRun = function()
     local run = db.run
     if not run then return end
     db.run = nil
-    run.ended = run.outsideSince or time() -- a paused run ended when you left, not when the pause ran out
+    run.ended = run.outsideSince or spend.loggedOutAt or time() -- a paused run ended when you left, not when the pause ran out
     run.outsideSince, run.resumedFrom, run.viewBack, run.finalOut = nil, nil, nil, nil
-    local saved = run.elapsed >= 30
+    local saved = run.elapsed >= 30 or next(run.bosses or {}) ~= nil -- a boss kill is always kept (a lone boss is the first kill: no time yet)
     if saved then
         table.insert(db.history, 1, run)
         print(TAG .. "saved " .. (run.pvp and "battleground" or "dungeon run") .. ": " .. run.name .. (run.result and (" (" .. run.result .. ", ") or " (") .. Dur(run.elapsed) .. "). Click the window title to see it.")
@@ -4138,7 +4138,7 @@ FinishRun = function()
 end
 
 local function CheckZone()
-    if not (db.recordDungeons or db.recordPvP) then return end
+    if not (db.recordDungeons or db.recordPvP) then spend.loggedOutAt = nil return end
     local inInstance, kind = IsInInstance()
     if not (inInstance and (kind == "pvp" or kind == "arena")) then spend.bgSkip = nil end -- out of that battleground
     local run = db.run
@@ -7553,9 +7553,10 @@ function spend.BGResult(winnerArg)
     if winner == nil or winner > 1 then return end -- unknown or a draw
     local mine = UnitFactionGroup("player") == "Alliance" and 1 or 0
     local won = winner == mine
-    run.result = won and "Win" or "Loss"
+    db.bgDone = true
+    if run then run.result = won and "Win" or "Loss" end
     local function Count(t) if won then t.wins = t.wins + 1 else t.losses = t.losses + 1 end end
-    Count(db.session); Count(Today()); Count(run)
+    Count(db.session); Count(Today()); if run then Count(run) end
     for _, seg in ipairs(spend.lifeList) do Count(seg) end
 end
 
@@ -7672,7 +7673,11 @@ ev:SetScript("OnEvent", function(_, event, ...)
     if not db or not db.session then return end
 
     if event == "PLAYER_ENTERING_WORLD" then
-        local isInitialLogin = ...
+        local isInitialLogin, isReload = ...
+        if not (isInitialLogin or isReload) then db.bgDone = nil end -- zoned: the next battleground result counts again
+        -- logged in outside: the pause started at logout (lastSeen is kept fresh every minute, so a crash
+        -- doesn't leave an old time behind; never earlier than the run's own start)
+        spend.loggedOutAt = isInitialLogin and db.lastSeen and math.max(db.lastSeen, db.run and db.run.started or 0) or nil
         if isInitialLogin and db.resetOnLogin then
             if db.run then FinishRun() end
             ArchiveSession()
@@ -7680,9 +7685,6 @@ ev:SetScript("OnEvent", function(_, event, ...)
             print(TAG .. "new session started (reset on login is on).")
         end
         if db.run and not (db.run.pvp and db.recordPvP or not db.run.pvp and db.recordDungeons) then FinishRun() end
-        -- logged in outside: the pause started at logout (lastSeen is kept fresh every minute, so a crash
-        -- doesn't leave an old time behind; never earlier than the run's own start)
-        spend.loggedOutAt = isInitialLogin and db.lastSeen and math.max(db.lastSeen, db.run and db.run.started or 0) or nil
         spend.seenReady = true -- the logout time has been read: lastSeen can now be refreshed
         CheckZone()
         local _, kind = IsInInstance()

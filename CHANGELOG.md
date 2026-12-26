@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Fix: a run with a boss kill is always saved. A lone boss (Lord Kazzak, Herod) could be dropped, with chat saying it was saved.
+- Fix: battleground wins and losses count in your session, day and lifetime also when the battleground isn't recorded as a run (a dungeon run is paused, or recording is off).
+- Fix: with "Reset session on login" on, the old session and run show when you logged out as their end, not when you logged back in. Same for a battleground you were disconnected from.
+
 ## 1.7.0
 
 - Fix: a mail error from the inbox (bags full) while a gold send was waiting no longer drops the send, so gold mailed to an alt isn't booked as postage.
