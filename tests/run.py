@@ -68,6 +68,10 @@ def check_files(addon):
         if f not in toc:
             fail(f"{f} is not in the .toc, so the game never loads it")
     text = (addon / f"{NAME}.toc").read_text(encoding="utf-8-sig")
+    for key, name in (("SavedVariables", f"{NAME}AccountDB"), ("SavedVariablesPerCharacter", f"{NAME}DB")):
+        line = re.search(rf"^## {key}:(.*)$", text, re.M)
+        if not line or name not in re.split(r"[\s,]+", line.group(1)):
+            fail(f"the .toc doesn't list {name} under {key}, so the game never saves it")
     needed = [f"{NAME}.toc"] + toc
     icon = re.search(r"^## IconTexture:\s*(.+?)\s*$", text, re.M)
     if icon:
