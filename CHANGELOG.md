@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fix: auction sales no longer show up as Mail from players when the mailbox is still loading item names. Mail gold now goes to the right line in Net gold.
+- Fix: an expired auction you can't take because your bags are full counts as one failed auction, not two, when you try again.
+
 ## 1.7.0
 
 - Fix: a mail error from the inbox (bags full) while a gold send was waiting no longer drops the send, so gold mailed to an alt isn't booked as postage.

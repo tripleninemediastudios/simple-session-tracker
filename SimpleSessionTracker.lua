@@ -1076,7 +1076,8 @@ do
         -- (not by its gold: that can already read 0 on the second call)
         local key = i .. "|" .. subject .. "|" .. tostring(math.floor(tonumber(daysLeft) or 0))
         local now = GetTime()
-        if ah.seen[key] and now - ah.seen[key] < 5 then return end
+        -- an expired auction can be tried again much later (bags full the first time): still that one mail
+        if ah.seen[key] and now - ah.seen[key] < (subject:match(ah.EXPIRED) and 120 or 5) then return end
         ah.seen[key] = now
         local item = subject:match(ah.SOLD)
         if item then
@@ -1287,8 +1288,15 @@ do
     local function Visible(v) return v ~= nil and not (issecretvalue and issecretvalue(v)) end
     local function Tbl(t, key) t[key] = t[key] or {}; return t[key] end
     -- auction house mail: an invoice, or a subject the auction house uses
-    local function IsAH(i, subject)
-        if GetInboxInvoiceInfo and GetInboxInvoiceInfo(i) then return true end
+    -- An auction mail's subject and invoice can load a moment after the inbox shows it (the item's name comes
+    -- from the server), so a sender seen with an invoice is remembered: gold from them is the auction house's.
+    m.ahWho = {}
+    local function IsAH(i, subject, sender)
+        if GetInboxInvoiceInfo and GetInboxInvoiceInfo(i) then
+            if Visible(sender) then m.ahWho[sender] = true end
+            return true
+        end
+        if Visible(sender) and m.ahWho[sender] then return true end
         if type(subject) ~= "string" then return false end
         local ah = spend.ah
         for _, p in ipairs({ ah.SOLD, ah.EXPIRED, ah.OUTBID, ah.WON, ah.REMOVED, ah.PENDING }) do
@@ -1297,7 +1305,7 @@ do
         return false
     end
     function spend.MailKind(i, sender, subject, money)
-        local ahMail = IsAH(i, subject)
+        local ahMail = IsAH(i, subject, sender)
         local refund = ahMail and type(subject) == "string" and ((spend.ah.OUTBID and subject:match(spend.ah.OUTBID))
             or (spend.ah.REMOVED and subject:match(spend.ah.REMOVED) and (tonumber(money) or 0) > 0)) -- a bid back when the seller cancels
         return (refund and "refund") or (ahMail and "ah") or (spend.IsAlt(sender) and "alt" or "player")
@@ -1328,10 +1336,21 @@ do
         local function Used(list, key, val) -- this gone mail is one we already know about: use that note up
             for n, x in ipairs(list) do if x[key] == val then table.remove(list, n) return true end end
         end
+        -- a mail whose subject just loaded is the same mail under a new name, not one that left: for each gold
+        -- amount, mails that weren't in the last look cancel out as many that are "gone"
+        local fresh = {}
+        for sig, e in pairs(cur) do
+            local more = e.n - (m.snap and m.snap[sig] and m.snap[sig].n or 0)
+            if more > 0 then fresh[e.v] = (fresh[e.v] or 0) + more end
+        end
         for sig, e in pairs(m.snap or {}) do
             for _ = 1, e.n - (cur[sig] and cur[sig].n or 0) do
-                if not (Used(m.returned, "sig", sig) or Used(m.booked, "v", e.v)) then
-                    m.left[#m.left + 1] = { v = e.v, kind = e.kind, t = now, who = e.who }
+                if (fresh[e.v] or 0) > 0 then fresh[e.v] = fresh[e.v] - 1
+                elseif not (Used(m.returned, "sig", sig) or Used(m.booked, "v", e.v)) then
+                    local kind = e.kind -- what it was when you took it beats what an earlier look made of it
+                    for _, p in ipairs(m.pending) do if p.v == e.v and p.who == e.who then kind = p.kind or kind break end end
+                    if kind == "player" and m.ahWho[e.who] then kind = "ah" end
+                    m.left[#m.left + 1] = { v = e.v, kind = kind, t = now, who = e.who }
                 end
             end
         end
@@ -1363,7 +1382,7 @@ do
         if not GetInboxHeaderInfo or not db then return end
         local _, _, sender, subject, money, _, daysLeft, itemCount = GetInboxHeaderInfo(i)
         if not Visible(subject) or not Visible(money) then return end
-        local ahMail = IsAH(i, subject)
+        local ahMail = IsAH(i, subject, sender)
         m.kind, m.kindAt = spend.MailKind(i, sender, subject, money), GetTime() -- names the gold that lands next
         m.who = Visible(sender) and sender or nil
         if not ((tonumber(money) or 0) > 0) then m.kind = nil end -- a mail with no gold can't name any
@@ -7830,6 +7849,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
         pcall(spend.MailSnapReset)
         spend.inboxN = nil
+        if spend.ah and spend.ah.seen then wipe(spend.ah.seen) end -- the places may hold other mails next time
         SetMoneyContext("mail", event == "MAIL_SHOW")
     elseif event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then
         SetMoneyContext("auction", event == "AUCTION_HOUSE_SHOW")
