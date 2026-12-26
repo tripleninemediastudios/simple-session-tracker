@@ -382,6 +382,26 @@ test("the Net gold list opens per line and shows what no detail covers", functio
     check("header", list[1].header, "s:Repairs"); check("lines", #list, 3); check("not itemized", list[3].v, 500)
 end)
 
+test("Trades: received lines keep a plus and given lines a minus, whichever part was opened first", function()
+    Login(); W.npc = "Bob"
+    Fire("TRADE_SHOW"); SetMoney(300); Fire("TRADE_CLOSED"); Advance(3)
+    Fire("TRADE_SHOW"); SetMoney(-100); Fire("TRADE_CLOSED"); Advance(3)
+    db.expanded = "net"
+    local function Signs() -- the sign of each open line about Bob, top to bottom
+        _SST.Render(); _SST.Render()
+        local out = ""
+        for _, f in ipairs(W.frames) do
+            local e = f._parent == SimpleSessionTrackerFrame and f:IsShown() and rawget(f, "entry")
+            if e and e.name:find("Bob", 1, true) then out = out .. Plain(f.value:GetText()):sub(1, 1) end
+        end
+        return out
+    end
+    local open = db.lootOpen
+    open.gain, open["g:Trades"], open.spent, open["s:Trades"] = true, true, false, false; check("received", Signs(), "+")
+    open.gain, open.spent, open["s:Trades"] = false, true, true; check("given", Signs(), "-")
+    open.gain = true; check("both", Signs(), "+-")
+end)
+
 test("an error in a detail is saved quietly and the gold still counts", function()
     Play(); T.expectErrors()
     GetTrainerServiceInfo = function() error("boom") end
