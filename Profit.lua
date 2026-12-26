@@ -400,7 +400,7 @@ function spend.PrRowTip(seg)
     if kn > 0 and db and db.days then
         local today, week = 0, 0
         for i = 0, 6 do
-            local d = db.days[date("%Y-%m-%d", time() - i * 86400)]
+            local d = db.days[date("%Y-%m-%d", spend.Noon() - i * 86400)]
             local dp = d and pr.SegProfit(d) or 0
             week = week + dp
             if i == 0 then today = dp end

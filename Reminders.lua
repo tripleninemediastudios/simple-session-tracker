@@ -1,6 +1,6 @@
 -- Simple Session Tracker: buff reminders, each optional and off by default (Settings > Reminders).
 --  * Gathering tracking: you know Find Herbs or Find Minerals, but neither is on.
---  * Sleeping bag: Well-Rested is missing or about to run out.
+--  * Sleeping bag (while leveling: it only gives XP): Well-Rested is missing or about to run out.
 --  * Well Fed (while leveling): missing or about to run out.
 -- Quiet: a line at the bottom of the window for a minute, plus a short chat line if you want one. No sounds or popups.
 -- Said once, then again only after a while. Never in a fight, in town, dead, on a flight, AFK or just after a loading
@@ -113,12 +113,12 @@ function rm.State(key)
     if api.aura.dirty then return nil end -- couldn't be read now
     local db = api.DB()
     local soon = math.max(1, math.min(10, tonumber(db.remindMin) or 2)) * 60
+    local lvl = UnitLevel("player")
+    if not spend.Seen(lvl) or lvl >= api.MaxLevel() then return nil end -- both are for leveling (Well-Rested only gives XP)
     if key == "rest" then
         if st.resting and not st.wrStacks then return nil end -- lying in the bag: it's on its way
         return Buff(st.wrStacks ~= nil, st.wrExp, st.hidden, soon)
     end
-    local lvl = UnitLevel("player")
-    if not spend.Seen(lvl) or lvl >= api.MaxLevel() then return nil end
     if st.food and not st.fed then return nil end -- eating: it's on its way
     return Buff(st.fed, st.fedExp, st.hidden, soon)
 end
