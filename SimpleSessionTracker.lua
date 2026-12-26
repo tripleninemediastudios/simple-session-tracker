@@ -676,7 +676,8 @@ end
 
 -- current standing of a faction by name, if the client can tell us
 local function FactionStanding(name)
-    local num = GetNumFactions and GetNumFactions() or 0
+    local count = GetNumFactions or (C_Reputation and C_Reputation.GetNumFactions)
+    local num = count and count() or 0
     for i = 1, num do
         local fname, _, standing, bottom, top, value
         if GetFactionInfo then
@@ -1855,8 +1856,13 @@ function spend.CraftTimeLines(s, total, list)
 end
 
 -- weekly summary: last week (Monday to Sunday) once, the first time you log in on a new week
+-- noon today: stepping back whole days from here lands on the right day across a clock change too
+function spend.Noon()
+    local t = date("*t")
+    return time({ year = t.year, month = t.month, day = t.day, hour = 12 })
+end
 function spend.WeekKeys(back)
-    local now = time()
+    local now = spend.Noon()
     local wd = tonumber(date("%w", now))
     local monday = now - ((wd + 6) % 7) * 86400 - back * 7 * 86400
     local keys = {}
@@ -2591,6 +2597,62 @@ function spend.ToMaxTip()
     TipLine("XP left", Comma(left))
 end
 
+-- Tooltips of the Net gold, Expenses, Quests, Combat, Reputation and PvP rows.
+function spend.MoreTip(k)
+    if k == "net" then
+        TipTitle("Net gold", "Your real gold change: everything gained minus everything spent. Click it, then Gained or Spent, then a line (+), to see what's in it.")
+        local inc, out = SumTbl(s.inc), SumTbl(s.exp)
+        TipLine("Net", SignedMoney(NetOf(s)))
+        TipLine("Per hour", SignedMoney(PerHour(NetOf(s)), true))
+        GameTooltip:AddLine(" "); GameTooltip:AddDoubleLine("Gained", Money(inc), 0.4, 1, 0.4, 1, 1, 1)
+        for _, e in ipairs(Top(s.inc, 12)) do TipLine("  " .. e.name, Money(e.v)) end
+        GameTooltip:AddDoubleLine("Spent", Money(out), 1, 0.4, 0.4, 1, 1, 1)
+        for _, e in ipairs(Top(s.exp, 12)) do TipLine("  " .. e.name, Money(e.v)) end
+    elseif k == "exp" then
+        TipTitle("Expenses", "Gold you spent, sorted by what it went to.")
+        local out = SumTbl(s.exp)
+        TipLine("Total", Money(out))
+        TipLine("Per hour", Money(PerHour(out), true))
+        if out > 0 then GameTooltip:AddLine(" ") end
+        for _, e in ipairs(Top(s.exp, 15)) do TipLine(e.name, Money(e.v) .. string.format("  |cff999999%d%%|r", e.v / out * 100 + 0.5)) end
+    elseif k == "quests" then
+        TipTitle("Quests", "Quests you turned in and what they gave you.")
+        TipLine("Turned in", Comma(s.quests))
+        TipLine("Quest XP", Comma(s.questXP) .. (s.xp > 0 and string.format("  |cff999999%d%% of your XP|r", s.questXP / s.xp * 100 + 0.5) or ""))
+        if s.quests > 0 then TipLine("XP per quest", Comma(s.questXP / s.quests)) end
+        TipLine("Quest gold", Money(s.questGold))
+        TipLine("Quests per hour", string.format("%.1f", PerHour(s.quests)))
+    elseif k == "combat" then
+        TipTitle("Combat", "How much of your time was spent fighting.")
+        local out = math.max(0, s.elapsed - s.combat)
+        TipLine("In combat", Dur(s.combat) .. string.format("  |cff999999%d%%|r", CombatPct(s)))
+        TipLine("Out of combat", Dur(out))
+        TipLine("Fights", Comma(s.fights))
+        if s.fights > 0 then
+            TipLine("Average fight", Dur(s.combat / s.fights))
+            TipLine("Average time between fights", Dur(out / s.fights))
+        end
+    elseif k == "rep" then
+        TipTitle("Reputation", "Reputation gained (or lost) with each faction.")
+        local list = RepList(s)
+        if #list == 0 then GameTooltip:AddLine("None yet.", 0.6, 0.6, 0.6) end
+        for i = 1, math.min(#list, 15) do
+            local ok, standing = pcall(FactionStanding, list[i].name) -- the game can hide it: then just the gain
+            TipLine(list[i].name, Signed(list[i].v) .. (IsLive() and ok and standing and ("  " .. standing) or ""))
+        end
+    elseif k == "pvp" then
+        TipTitle("PvP", "Everything PvP, also what the row leaves out. Pick what the row shows in settings.")
+        TipLine("Honorable kills", Comma(s.hk))
+        TipLine("Kills with no honor", Comma(s.nhk or 0))
+        TipLine("Honor", Comma(s.honor))
+        TipLine("Killing blows", Comma(s.kb))
+        TipLine("Deaths", Comma(s.deaths))
+        TipLine("Battlegrounds won / lost", s.wins .. " / " .. s.losses)
+        if s.result then TipLine("Result", s.result) end
+        if IsLive() then TipLine("Rank", RankText()) end
+    end
+end
+
 local function RowTip(r)
     Anchor(r)
     local k = r.key
@@ -2598,9 +2660,11 @@ local function RowTip(r)
         if db.view == "session" then
             TipTitle("Time", "How long this session has run. It only counts while you're logged in and stops while paused. "
                 .. (db.resetOnLogin and "Starts over when you log in or click R." or "It keeps going until you click R."))
+        elseif db.view == "run" and s.pvp then
+            TipTitle("Time: " .. s.name, "Time spent in this battleground. It's saved to the run history when you leave.")
         elseif db.view == "run" then
             TipTitle("Time: " .. s.name, (s.waiting and "|cffffd100Waiting for the first kill: the timer starts then.|r " or "")
-                .. "Time spent inside this dungeon run, from the first kill. Leaving pauses it (walk back in to carry on); it's saved to the run history after 90 min outside, on an instance reset, or with /sst end. Once the last boss is down (see the Bosses row), leaving ends and saves it right away.")
+                .. "Time spent inside this dungeon run, from the first kill. Leaving pauses it (walk back in to carry on). It ends and is saved to the run history when every boss is down (see the Bosses row), on an instance reset, after 90 min outside, or with /sst endrun.")
         elseif db.view == "life" or db.view == "acct" then
             TipTitle("Time: " .. SegmentName(db.view), "All your playing time since lifetime tracking started, while logged in. Pausing the session doesn't stop it.")
         elseif db.view:sub(1, 2) == "p:" then
@@ -2609,7 +2673,7 @@ local function RowTip(r)
             if db.view:sub(1, 2) == "d:" then
                 TipTitle("Time: " .. SegmentName(db.view), "Everything you did on this day, across all sessions. Time counts only while logged in and not paused.")
             else
-                TipTitle("Time: " .. s.name, "A finished dungeon run.")
+                TipTitle("Time: " .. s.name, s.pvp and "A finished battleground." or "A finished dungeon run.")
             end
         end
         TipLine("Started", When(s.started))
@@ -2618,7 +2682,7 @@ local function RowTip(r)
             GameTooltip:AddLine(not db.session.manual and "Paused while you're AFK: it resumes where it left off when you're back."
                 or "Paused: press > in the title bar to resume.", 1, 0.4, 0.4, true)
         end
-        if s.fights > 0 then TipLine("In combat", string.format("%d%%  |cff999999(%d fights)|r", CombatPct(s), s.fights)) end
+        if s.fights > 0 then TipLine("In combat", string.format("%d%%  |cff999999(%d %s)|r", CombatPct(s), s.fights, s.fights == 1 and "fight" or "fights")) end
         spend.AfkTip(s)
         if IsLive() then local ok, err = pcall(spend.ToMaxTip); if not ok then spend.Oops("tooltip", err) end end -- time to 60 (own character only)
         GameTooltip:AddLine("Double-click the title to shrink the window to one line.", 0.6, 0.6, 0.6, true)
@@ -2728,7 +2792,7 @@ local function RowTip(r)
         GameTooltip:AddLine(" ")
         TipLine("Auctions posted", SumTbl(s.ahPost))
         TipLine("Expired", SumTbl(s.ahExp))
-        TipLine("Cancelled", SumTbl(s.ahCan))
+        TipLine("Canceled", SumTbl(s.ahCan))
         TipLine("Outbid", s.ahOutbid or 0)
         spend.ah.PruneBids()
         if IsLive() and #db.ahBids > 0 then
@@ -2736,6 +2800,9 @@ local function RowTip(r)
             for _, b in ipairs(db.ahBids) do sum = sum + b.amount end
             TipLine("Bids waiting", #db.ahBids .. "  |cff999999(" .. Money(sum, true) .. ")|r")
         end
+    else
+        local ok, err = pcall(spend.MoreTip, k)
+        if not ok then spend.Oops("tooltip", err) end
     end
     if not NO_EXPAND[k] then
         local open = k == "time" and "Click to see how the time was spent: combat, dead, flying, eating, in town."
@@ -2851,7 +2918,7 @@ local function SubList()
                 if key == "craft" then
                     spend.CraftTimeLines(s, v, list) -- a "Professions" section: click it for each profession
                 else
-                    list[#list + 1] = { name = name, v = v, time = true }
+                    list[#list + 1] = { name = name, v = v, time = true, of = key == "afk" and s.elapsed + (s.afkOff or 0) or nil } -- of: AFK can be time the timer did not count
                 end
             end
         end
@@ -3015,7 +3082,7 @@ local function SubList()
                 local ex, ca = s.ahExp[e.name] or 0, s.ahCan[e.name] or 0
                 local parts = {}
                 if ex > 0 then parts[#parts + 1] = ex .. " expired" end
-                if ca > 0 then parts[#parts + 1] = ca .. " cancelled" end
+                if ca > 0 then parts[#parts + 1] = ca .. " canceled" end
                 list[#list + 1] = { name = "     " .. e.name, v = 0, vtext = "|cff999999" .. table.concat(parts, ", ") .. "|r", child = true, item = e.name }
             end
         end
@@ -3092,7 +3159,7 @@ Render = function()
                 quests = s.quests == 0 and "|cff888888none yet|r"
                     or (s.quests .. " done  " .. Short(s.questXP) .. " XP  " .. Money(s.questGold, true)),
                 combat = s.fights == 0 and "|cff888888none yet|r"
-                    or (string.format("%d%%", CombatPct(s)) .. "  |cff999999(" .. s.fights .. " fights)|r"),
+                    or (string.format("%d%%", CombatPct(s)) .. "  |cff999999(" .. s.fights .. (s.fights == 1 and " fight)|r" or " fights)|r")),
                 pvp = PvPText(s, IsLive()),
                 bosses = function()
                     local killed, total, cleared = spend.BossCount(s)
@@ -3143,7 +3210,7 @@ Render = function()
             local whole = (db.expanded == "xp" and s.xp) or (db.expanded == "time" and s.elapsed) or (db.expanded == "skills" and SkillTotal(s))
                 or (db.expanded == "gather" and 0)
                 or (db.expanded == "rep" and 0) or (db.expanded == "net" and 0) or (db.expanded == "ah" and 0) or (db.expanded == "zones" and 0)
-                or (db.expanded == "exp" and SumTbl(s.exp)) or total
+                or (db.expanded == "exp" and SumTbl(s.exp)) or (db.expanded == "lootah" and s.coin + (s.lootAH or s.loot)) or total
             local top = 0
             for _, e in ipairs(list) do if e.v > top then top = e.v end end
             -- scrolling: more lines than fit -> mouse wheel moves through them, a thin bar shows where you are
@@ -3165,7 +3232,8 @@ Render = function()
                 if e then
                     sr.label:SetText(e.name)
                     sr.entry = e
-                    local pct = whole > 0 and string.format("  |cff999999%d%%|r", math.floor(e.v / whole * 100 + 0.5)) or ""
+                    local of = e.of or whole
+                    local pct = of > 0 and string.format("  |cff999999%d%%|r", math.floor(e.v / of * 100 + 0.5)) or ""
                     if e.vtext then sr.value:SetText(e.vtext)
                     elseif e.time then sr.value:SetText(Dur(e.v) .. pct)
                     elseif e.skill then sr.value:SetText("+" .. e.v)
@@ -3321,7 +3389,7 @@ Layout = function()
     Render()
 end
 
--- tip: a string, or a function returning title and description
+-- tip: a string, { title, description }, or a function returning both
 local function TitleButton(parent, label, tip, onClick, xOff, texture)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(18, 16)
@@ -3339,7 +3407,7 @@ local function TitleButton(parent, label, tip, onClick, xOff, texture)
     b:SetScript("OnClick", onClick)
     b:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        if type(tip) == "function" then TipTitle(tip()) else TipTitle(tip) end
+        if type(tip) == "function" then TipTitle(tip()) elseif type(tip) == "table" then TipTitle(tip[1], tip[2]) else TipTitle(tip) end
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -3358,6 +3426,7 @@ end
 local function Draggable(child, win, isLocked)
     child:EnableMouse(true)
     child:RegisterForDrag("LeftButton")
+    child:SetScript("OnMouseDown", function(self) self.dragging = nil end) -- a new press: an earlier drag must not swallow this click
     child:SetScript("OnDragStart", function(self)
         local locked
         if isLocked then locked = isLocked() else locked = db.locked end
@@ -3473,7 +3542,7 @@ local function RestoreDefaults()
     db.xpAtMax = nil -- the XP row hides at max level again
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahUndercut" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahUndercut", "ahSource" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -3491,6 +3560,11 @@ local function RestoreDefaults()
     if not db.flightBar then
         for _, b in ipairs({ spend.flightBar or false, spend.campBar or false, spend.mealBar or false, spend.craftBar or false }) do if b then b:Hide() end end
     end
+end
+
+-- settings open while something is changed elsewhere (a command, a window's X): show the new values
+function spend.SyncOptions()
+    if options and options:IsShown() then options:Hide(); options:Show() end
 end
 
 StaticPopupDialogs["SIMPLESESSIONTRACKER_DEFAULTS"] = {
@@ -3721,6 +3795,7 @@ local function BuildFrame()
         r.label:SetPoint("LEFT", 8, 0); r.label:SetText(def.label)
         r.value = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         r.value:SetPoint("RIGHT", -6, 0); r.value:SetJustifyH("RIGHT")
+        r.value:SetPoint("LEFT", r.label, "RIGHT", 4, 0); r.value:SetWordWrap(false) -- too long for a narrow window: cut short, never over the label
         r.key = def.key
         r.color = def.color
         Draggable(r, frame)
@@ -3917,6 +3992,8 @@ local function FillMenu()
     end
     for i = #list + 1, #(menu.items or {}) do menu.items[i]:Hide() end
     menu:SetSize(WIDTH, -y + 4)
+    -- a long list in a big window: shrink it to the screen (its own scale comes on top of the window's)
+    menu:SetScale(math.min(1, (UIParent:GetHeight() - 20) * UIParent:GetEffectiveScale() / ((-y + 4) * frame:GetEffectiveScale())))
 end
 
 ToggleMenu = function()
@@ -3924,7 +4001,7 @@ ToggleMenu = function()
     if menu:IsShown() then menu:Hide(); return end
     FillMenu()
     menu:ClearAllPoints()
-    menu:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -TITLE_H)
+    menu:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -TITLE_H / menu:GetScale())
     menu:Show()
 end
 end -- session / dungeon run list
@@ -4008,7 +4085,7 @@ local function BuildSources()
     end)
     title:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
-    TitleButton(title, "X", { "Hide sources", "Turn it back on in settings or with /sst sources." }, function() SetSourcesShown(false) end, -2)
+    TitleButton(title, "X", { "Hide sources", "Turn it back on in settings or with /sst sources." }, function() SetSourcesShown(false); spend.SyncOptions() end, -2)
     f.goldBtn = TitleButton(title, "G", { "Gold sources", "Gold looted plus the vendor value of items, by mob or source." },
         function() db.sources.mode = "gold"; RenderSources() end, -22)
     f.xpBtn = TitleButton(title, "XP", { "XP sources", "XP by the mob you killed. Quests and exploring are grouped together." },
@@ -4280,7 +4357,7 @@ do
         return killed, total, lasts > 0 and lastsDown == lasts
     end
     -- the lines under the opened row: a green check for a boss that's down (with the run time at the kill),
-    -- a grey dot for one still to go; the final boss is tagged
+    -- a gray dot for one still to go; the final boss is tagged
     local DOWN = "|TInterface\\RaidFrame\\ReadyCheck-Ready:0|t "
     local TOGO = "|TInterface\\Buttons\\UI-RadioButton:0:0:0:0:64:16:0:16:0:16:120:120:120|t "
     function spend.BossLines(seg)
@@ -4639,7 +4716,7 @@ function G.Key(t) return date("%Y-%m-%d", t) end
 function G.Period(i, n, extra)
     local group = db.graph.group or "day"
     local back = n - i + (db.graph.offset or 0) + (extra or 0)
-    local now = time()
+    local now = spend.Noon()
     if group == "week" then
         local wd = tonumber(date("%w", now)) -- 0 = Sunday
         local monday = now - ((wd + 6) % 7) * 86400 - back * 7 * 86400
@@ -4675,7 +4752,7 @@ function G.Count()
     end
     local y, m, d = first:match("^(%d+)-(%d+)-(%d+)$")
     local t0 = time({ year = tonumber(y), month = tonumber(m), day = tonumber(d), hour = 12 })
-    local days = math.floor((time() - t0) / 86400) + 1
+    local days = math.floor((spend.Noon() - t0) / 86400 + 0.5) + 1
     local group = db.graph.group or "day"
     local n = group == "week" and math.ceil(days / 7) + 1 or group == "month" and math.ceil(days / 30) + 1 or days
     return math.max(7, math.min(n, 400))
@@ -4744,7 +4821,7 @@ function G.Nice(lo, hi, dur)
     local raw = (hi - lo) / 4
     local step
     if dur then
-        for _, st in ipairs({ 60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400 }) do
+        for _, st in ipairs({ 60, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 172800, 432000, 864000, 1728000, 4320000, 8640000 }) do
             step = st
             if st >= raw then break end
         end
@@ -4956,7 +5033,7 @@ function G.Build()
     elseif f.SetMinResize then f:SetMinResize(G.MINW, G.MINH); f:SetMaxResize(G.MAXW, G.MAXH) end
     G.Locked = function() return db.graph.locked end -- the graph has its own lock (padlock in its title bar)
     Draggable(f, f, G.Locked)
-    f:SetScript("OnHide", function() db.graph.show = false; f.pick:Hide() end)
+    f:SetScript("OnHide", function() if not f:IsShown() then db.graph.show = false end; f.pick:Hide() end) -- still "shown": only the whole interface is hidden (Alt+Z)
     f.bg = f:CreateTexture(nil, "BACKGROUND")
     f.bg:SetAllPoints(); f.bg:SetColorTexture(0.05, 0.05, 0.06, math.max(db.alpha, 0.6))
     f.pool = { tex = { n = 0 }, line = { n = 0 }, dot = { n = 0 }, label = { n = 0 } }
@@ -5064,12 +5141,13 @@ function G.Build()
             if k:sub(1, 1) == "s" and #k > 1 and k ~= "split" then gr().style = k:sub(2) else gr()[k] = not gr()[k] end
         end)
     end)
-    f.older = G.Button(f, { "Older", "Go back. Every day is kept." }, function() gr().offset = (gr().offset or 0) + G.Count() end)
+    f.older = G.Button(f, { "Older", "Go back. Days are kept for 2 years." }, function() gr().offset = (gr().offset or 0) + G.Count() end)
     f.newer = G.Button(f, { "Newer", "Move forward." }, function() gr().offset = math.max(0, (gr().offset or 0) - G.Count()) end)
     G.SetButton(f.older, "<"); G.SetButton(f.newer, ">")
 
     f.pick = CreateFrame("Frame", nil, f)
     f.pick:SetFrameStrata("DIALOG")
+    f.pick:SetClampedToScreen(true)
     local pbg = f.pick:CreateTexture(nil, "BACKGROUND")
     pbg:SetAllPoints(); pbg:SetColorTexture(0.08, 0.08, 0.10, 0.97)
     f.pick.items = {}
@@ -5272,7 +5350,7 @@ function G.Data()
                 end
                 d.split[#d.split + 1] = { who = who, name = G.WhoName(who), color = G.WhoColor(who, used), vals = G.Values(list, m, rate, running) }
             end
-            d.cmp = nil -- one thing at a time: split replaces compare
+            d.cmp, d.cmpPrev = nil, nil -- one thing at a time: split replaces compare
         end
     end
     local sum, played = 0, 0
@@ -5317,7 +5395,8 @@ function G.Draw(f)
         local span = d.longs[1] .. " - " .. d.longs[d.n]
         if group == "day" then
             local function Day(t) return date("%b ", t) .. tonumber(date("%d", t)) end
-            span = Day(time() - (d.n - 1 + (gr.offset or 0)) * 86400) .. " - " .. Day(time() - (gr.offset or 0) * 86400)
+            local now = spend.Noon()
+            span = Day(now - (d.n - 1 + (gr.offset or 0)) * 86400) .. " - " .. Day(now - (gr.offset or 0) * 86400)
         end
         f.info:SetText(span .. "   " .. (d.rate and (d.played .. " days played") or ("total " .. METRICS.Fmt(m, d.sum))))
     end
@@ -5751,7 +5830,7 @@ local function BuildOptions()
         net = "Your real gold change: all income minus all expenses. Hover for the breakdown; click it, then Gained or Spent, then a line (+) to see what's in it: items sold and bought, skills trained, flights, quests, repairs by zone.",
         exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots, transmog.",
         zones = "Time in each zone with XP and gold per hour there, to find the best place to level or farm.",
-        ah = "Auction house trading: gold made and spent per item, deposits, and expired or cancelled auctions. Click the row for the lists.",
+        ah = "Auction house trading: gold made and spent per item, deposits, and expired or canceled auctions. Click the row for the lists.",
         gather = "Your professions: what you gathered and what it's worth, and what you crafted: time, mats used vs what you made is worth, profit. Uses TSM (or Auctionator) prices when you have them, else vendor prices. Click a profession for details.",
         skills = "Skill points gained in professions and weapon skills.",
         rep = "Reputation gained per faction.",
@@ -5859,7 +5938,7 @@ local function BuildOptions()
     Box("Show copper", function() return db.showCopper end, function(v) db.showCopper = v; Render() end,
         "Shows copper on amounts of 1 gold or more too (12g 34s 56c instead of 12g 34s). Amounts under 1 gold always show it. Per-hour rates and other short amounts leave it out from 1 gold up.")
     lockCheck = Box("Lock window position", function() return db.locked end, SetLocked,
-        "Stops the windows being dragged by accident. Same as the padlock in the title bar.")
+        "Stops the windows being dragged by accident. Same as the padlock in the title bar. The graph has its own padlock.")
     Box("Show minimap button", function() return db.minimap.show end, function(v)
         db.minimap.show = v
         if v then minimapBtn:Show() else minimapBtn:Hide() end
@@ -7895,8 +7974,10 @@ end
 
 local function Report(where)
     local chan = CHANNELS[where or ""]
+    if not chan and (where or "") ~= "" then print(TAG .. "/sst report [say/party/raid/guild]"); return end -- a typo never posts to your group
     if not chan then
-        if (IsInRaid and IsInRaid()) then chan = "RAID"
+        if IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then chan = "INSTANCE_CHAT" -- a battleground's own group
+        elseif (IsInRaid and IsInRaid()) then chan = "RAID"
         elseif (IsInGroup and IsInGroup()) or (GetNumPartyMembers and GetNumPartyMembers() > 0) then chan = "PARTY" end
     end
     local line = ReportLine()
@@ -7906,7 +7987,8 @@ local function Report(where)
         return
     end
     if chan == "GUILD" and IsInGuild and not IsInGuild() then print(TAG .. "you're not in a guild."); return end
-    SendChatMessage(line, chan)
+    local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage -- newer clients moved it
+    send(line, chan)
 end
 
 ------------------------------------------------------------------------
@@ -7916,7 +7998,7 @@ SLASH_SIMPLESESSIONTRACKER1 = "/sst"
 SLASH_SIMPLESESSIONTRACKER2 = "/simplesessiontracker"
 SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     if not db then return end
-    local cmd, arg = (input or ""):lower():match("^(%S*)%s*(.-)$")
+    local cmd, arg = (input or ""):lower():match("^%s*(%S*)%s*(.-)%s*$")
     if cmd == "week" or cmd == "weekly" then
         spend.WeeklyRecap(true)
     elseif cmd == "defaults" then
@@ -7943,7 +8025,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "runs" or cmd == "history" then
         SetShown(true); ToggleMenu()
     elseif cmd == "sources" then
-        SetSourcesShown(not db.sources.show)
+        SetSourcesShown(not db.sources.show); spend.SyncOptions()
     elseif cmd == "days" or cmd == "daily" or cmd == "graph" then
         SetGraphShown(not db.graph.show)
     elseif cmd == "goal" then
@@ -7962,7 +8044,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         elseif what == "xp" then db.goals.xpAuto = auto; if not auto then db.goals.xp = amount end
         elseif what == "off" then db.goals.gold, db.goals.xp, db.goals.xpAuto = 0, 0, false
         else print(TAG .. "/sst goal gold 10  (10g per hour)  |  /sst goal xp 60000  |  /sst goal xp auto  (a goal that rises as you level, at your last pace)  |  /sst goal xp 120%  (its pace)  |  /sst goal off") end
-        if spend.xpSlider and spend.xpSlider:IsVisible() then pcall(spend.xpSlider.Refresh) end -- settings open: show it now
+        spend.SyncOptions()
         local xg = spend.XpGoal()
         print(TAG .. "goals: " .. (db.goals.gold > 0 and (db.goals.gold .. "g/hr") or "no gold goal") .. ", "
             .. (xg > 0 and (Comma(xg) .. " XP/hr" .. (db.goals.xpAuto and (" (" .. math.floor((db.goals.xpPace or 1) * 100 + 0.5) .. "% pace, rises as you level)") or "")) or (db.goals.xpAuto and "XP goal by pace (none at max level)" or "no XP goal")))
@@ -7973,8 +8055,9 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "minimap" then
         db.minimap.show = not db.minimap.show
         if db.minimap.show then minimapBtn:Show() else minimapBtn:Hide() end
+        spend.SyncOptions()
     elseif cmd == "scale" and tonumber(arg) then
-        db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
+        db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout(); spend.SyncOptions()
         print(TAG .. "window scale " .. db.scale .. (db.scale ~= tonumber(arg) and " (0.5 to 2)" or "") .. ".")
     else
         print(TAG .. "/sst (settings) | help | reset | defaults | week | pause | endrun | lock | hide | show | runs | sources | days | goal | bug | report [say/party/raid/guild] | minimap | scale <0.5-2>")
