@@ -1154,8 +1154,8 @@ do
         -- (not by its gold: that can already read 0 on the second call)
         local key = i .. "|" .. subject .. "|" .. tostring(math.floor(tonumber(daysLeft) or 0))
         local now = GetTime()
-        -- an expired auction can be tried again much later (bags full the first time): still that one mail
-        if ah.seen[key] and now - ah.seen[key] < (subject:match(ah.EXPIRED) and 120 or 5) then return end
+        -- an expired or won auction can be tried again much later (bags full the first time): still that one mail
+        if ah.seen[key] and now - ah.seen[key] < ((subject:match(ah.EXPIRED) or subject:match(ah.WON)) and 120 or 5) then return end
         ah.seen[key] = now
         local item = subject:match(ah.SOLD)
         if item then
@@ -1221,6 +1221,7 @@ function spend.Install()
     -- (each also feeds the Auction house row: deposits, buys and cancels per item)
     local ah = spend.ah
     -- remember the item put in the auction slot (the slot can be empty again by the time the post goes through)
+    spend.Hook("RepairAllItems", function() spend.repairAt = GetTime() end)
     spend.Hook("TakeTaxiNode", function(index) spend.FlightTaken(index) end)
     -- flights a talk option starts, not the flight map (druids in Moonglade): see spend.GossipPicked
     -- an option ID and a place in the list are different numbers: kept apart ("o" / "i") so keys stay stable
@@ -1451,7 +1452,9 @@ do
                 if (fresh[e.v] or 0) > 0 then fresh[e.v] = fresh[e.v] - 1
                 elseif not (Used(m.returned, "sig", sig) or Used(m.booked, "v", e.v)) then
                     local kind = e.kind -- what it was when you took it beats what an earlier look made of it
-                    for _, p in ipairs(m.pending) do if p.v == e.v and p.who == e.who then kind = p.kind or kind break end end
+                    for _, p in ipairs(m.pending) do -- (not another mail from them with the same gold)
+                        if p.v == e.v and p.who == e.who and not (p.subject ~= e.subject and m.snap[p.sig]) then kind = p.kind or kind break end
+                    end
                     if kind == "player" and m.ahWho[e.who] then kind = "ah" end
                     m.left[#m.left + 1] = { v = e.v, kind = kind, t = now, who = e.who }
                 end
@@ -1499,7 +1502,8 @@ do
                 if now - p.t > 30 then table.remove(m.pending, n)
                 elseif p.i == i and p.v == amount and now - p.t < 2 then dup = true end -- one take seen by two hooks
             end
-            if not dup then m.pending[#m.pending + 1] = { v = amount, kind = m.kind, t = now, who = m.who, i = i } end
+            if not dup then m.pending[#m.pending + 1] = { v = amount, kind = m.kind, t = now, who = m.who, i = i,
+                subject = subject, sig = tostring(m.who) .. "|" .. subject .. "|" .. amount } end
         end
         if ahMail then return end
         sender = Visible(sender) and sender or "Unknown"
@@ -2473,7 +2477,8 @@ local function OnMoneyChanged()
     if questPending > 0 and GetTime() - (spend.questAt or 0) > 10 then questPending = 0 end
     if delta > 0 then
         -- selling a damaged item lowers the repair cost: that's no repair, so the next buy isn't one either
-        if ctx == "merchant" and GetRepairAllCost and lastRepairCost then lastRepairCost = GetRepairAllCost() or 0 end
+        -- (not right after a repair was asked for: its gold is still on the way and is told by the old cost)
+        if ctx == "merchant" and GetRepairAllCost and lastRepairCost and GetTime() - (spend.repairAt or -9) > 5 then lastRepairCost = GetRepairAllCost() or 0 end
         local q = math.min(delta, questPending)
         questPending = questPending - q
         local rest = delta - q
@@ -2503,6 +2508,7 @@ local function OnMoneyChanged()
                     if note.moved then return end -- it was quest gold
                     local ok2, r2 = pcall(spend.MailIncomeParts, rest)
                     if not (db and ok2 and r2) then return end
+                    if spend.gain == note then spend.gain = nil end -- placed: a turn-in can't move it anymore
                     local function Counted(label) return not (label == "Mail from your characters" and not db.countAltMail) end
                     for _, t in ipairs(tables) do
                         for _, p in ipairs(guess) do
@@ -3531,7 +3537,7 @@ function spend.NetLine(list, seg, e, sign, side)
     local item = spend.NET_ITEMS[e.name]
     for _, x in ipairs((isSrc and Top or spend.TopKept)(tbl, SUB_MAX)) do -- (looted coin is a new table every time)
         local c = nTbl and nTbl[x.name]
-        if not x.net or x.netN ~= c then
+        if not x.net or x.netN ~= c or x.net.sv ~= sign * x.v then -- (Trades has one list for both gained and spent)
             x.netN = c
             x.net = { name = "          " .. x.name .. ((c and c > 1) and ("  |cff999999x" .. c .. "|r") or ""),
                 v = x.v, sv = sign * x.v, signed = true, child = true, item = item and x.name or nil, src = isSrc and x.name or nil }
@@ -5286,7 +5292,7 @@ SyncAccount = function(allDays)
         for k, d in pairs(db.days) do me.days[k] = Summary(d) end
     else
         for i = 0, 1 do -- yesterday too: its last minute before midnight
-            local k = date("%Y-%m-%d", time() - i * 86400)
+            local k = date("%Y-%m-%d", spend.Noon() - i * 86400)
             if db.days[k] then me.days[k] = Summary(db.days[k]) end
         end
     end
@@ -8513,7 +8519,9 @@ function spend.BGResult(winnerArg)
     if winner == nil and type(GetBattlefieldWinner) == "function" then
         local ok, w = pcall(GetBattlefieldWinner); winner = ok and spend.Num(w) or nil
     end
-    if winner == nil and C_PvP and type(C_PvP.GetActiveMatchWinner) == "function" then
+    local known, over = pcall(function() return C_PvP.IsMatchComplete() end)
+    -- (no result while the match is still on: what the game answers then isn't known)
+    if winner == nil and C_PvP and type(C_PvP.GetActiveMatchWinner) == "function" and not (known and spend.Seen(over) and not over) then
         local ok, w = pcall(C_PvP.GetActiveMatchWinner); winner = ok and spend.Num(w) or nil
     end
     if winner == nil or winner > 1 then return end -- unknown or a draw
@@ -8754,6 +8762,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         local qid, xp, money = ...
         spend.Try("net gold", spend.QuestDet, qid, money)
         xp, money = tonumber(xp) or 0, tonumber(money) or 0
+        if GetTime() - (spend.questAt or 0) > 10 then questPending = 0 end -- an earlier quest's gold that never came by itself
         if not spend.QuestPaid(money) then questPending, spend.questAt = questPending + money, GetTime() end
         questItemsUntil = GetTime() + 3 -- reward items can land just after the turn-in
         Each(function(t)

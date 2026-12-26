@@ -138,6 +138,8 @@ local methods = {
     SetScale = function(self, s) self._scale = s end,
     GetScale = function(self) return self._scale end,
     GetEffectiveScale = function(self) return self._scale * (self._parent and self._parent:GetEffectiveScale() or 1) end,
+    SetClampedToScreen = function(self, v) self._clamped = v end,
+    IsClampedToScreen = function(self) return self._clamped or false end,
     SetAlpha = function(self, a) self._alpha = a end,
     GetAlpha = function(self) return self._alpha end,
     SetChecked = function(self, v) self._checked = v and true or false end,
@@ -332,7 +334,7 @@ function IsResting() return W.resting or false end
 function IsMounted() return false end
 function IsFlying() return false end
 function IsSwimming() return false end
-function IsInGroup() return W.group ~= nil end
+function IsInGroup(category) return W.group ~= nil and (category == nil or category == 1 or W.instance ~= nil) end -- 1: a group you made, 2: a battleground's
 function IsInRaid() return W.group == "raid" end
 function IsInGuild() return W.guild or false end
 function GetNumGroupMembers() return W.group and 5 or 0 end

@@ -160,6 +160,32 @@ test("income: several mails' gold landing at once", function()
     check("sales", Inc("Auction sales"), 3000); check("player", Inc("Mail from players"), 500); Balance()
 end)
 
+test("income: a sale and a refund for the same gold, both gone before either lands", function()
+    Play()
+    local function Mails() return { sender = "Auction House", subject = "Auction successful: Dense Stone", money = 800, invoice = "Dense Stone" },
+        { sender = "Auction House", subject = "Outbid on Gromsblood", money = 800 } end
+    Mailbox(Mails())
+    TakeInboxMoney(1); TakeInboxMoney(2); W.inbox = {}; Fire("MAIL_INBOX_UPDATE"); SetMoney(800); Advance(0.1); SetMoney(800); Advance(3); CloseMail()
+    check("sales", Inc("Auction sales"), 800); check("refunds", Inc("Outbid refunds"), 800); Balance()
+end)
+
+test("income: quest gold at the mailbox, the turn-in after the mail was placed", function()
+    Play()
+    Mailbox({ sender = "Auction House", subject = "Auction successful: Dense Stone", money = 800, invoice = "Dense Stone" })
+    SetMoney(800); Advance(0.5); W.inbox = {}; Fire("MAIL_INBOX_UPDATE"); Advance(1.5)
+    check("placed", Inc("Auction sales"), 800)
+    Fire("QUEST_TURNED_IN", 7, 0, 800); SetMoney(800); Advance(2); CloseMail()
+    check("sales", Inc("Auction sales"), 800); check("quest", Inc("Quest rewards"), 800); Balance()
+end)
+
+test("income: old quest gold that never came isn't added to the next quest's", function()
+    Play()
+    Fire("QUEST_TURNED_IN", 7, 0, 900); SetMoney(-100); Advance(60) -- landed together with a bigger cost
+    Fire("QUEST_TURNED_IN", 8, 0, 500); SetMoney(500); Advance(1)
+    Fire("CHAT_MSG_MONEY", "You loot 40 Copper"); SetMoney(40)
+    check("quest", Inc("Quest rewards"), 500); check("looted", Inc("Looted coin & other"), 40); Balance()
+end)
+
 local function Send(to, gold)
     if gold then SetSendMailMoney(gold) end
     SendMail(to, "x", ""); Fire("MAIL_SEND_SUCCESS"); Advance(0.3); SetMoney(-(gold or 0) - 30)
@@ -242,6 +268,14 @@ test("expense: buyback", function()
     BuybackItem(1); Advance(0.3); SetMoney(-65)
     Only(db.session.exp, "Vendor purchases", 65)
     check("item", In("Vendor purchases", "Linen Cloth  (buyback)"), 65)
+end)
+
+test("expense: junk sold and gear repaired in the same moment, durability first", function()
+    Play(); W.repair = 1000; Vendor()
+    RepairAllItems(); W.repair = 0
+    SetMoney(250); SetMoney(-1000)
+    check("repair", Exp("Repairs"), 1000); check("no purchase", Exp("Vendor purchases") or 0, 0)
+    Balance()
 end)
 
 test("expense: repairs, alone and together with a purchase", function()
@@ -348,6 +382,26 @@ test("the Net gold list opens per line and shows what no detail covers", functio
     check("header", list[1].header, "s:Repairs"); check("lines", #list, 3); check("not itemized", list[3].v, 500)
 end)
 
+test("Trades: received lines keep a plus and given lines a minus, whichever part was opened first", function()
+    Login(); W.npc = "Bob"
+    Fire("TRADE_SHOW"); SetMoney(300); Fire("TRADE_CLOSED"); Advance(3)
+    Fire("TRADE_SHOW"); SetMoney(-100); Fire("TRADE_CLOSED"); Advance(3)
+    db.expanded = "net"
+    local function Signs() -- the sign of each open line about Bob, top to bottom
+        _SST.Render(); _SST.Render()
+        local out = ""
+        for _, f in ipairs(W.frames) do
+            local e = f._parent == SimpleSessionTrackerFrame and f:IsShown() and rawget(f, "entry")
+            if e and e.name:find("Bob", 1, true) then out = out .. Plain(f.value:GetText()):sub(1, 1) end
+        end
+        return out
+    end
+    local open = db.lootOpen
+    open.gain, open["g:Trades"], open.spent, open["s:Trades"] = true, true, false, false; check("received", Signs(), "+")
+    open.gain, open.spent, open["s:Trades"] = false, true, true; check("given", Signs(), "-")
+    open.gain = true; check("both", Signs(), "+-")
+end)
+
 test("an error in a detail is saved quietly and the gold still counts", function()
     Play(); T.expectErrors()
     GetTrainerServiceInfo = function() error("boom") end
@@ -362,4 +416,14 @@ test("gold spent also counts for today, the run and lifetime", function()
     for name, seg in pairs({ session = db.session, today = db.days["2026-12-18"], run = db.run, character = db.life, account = acct.life }) do
         check(name, seg.exp.Other, 50)
     end
+end)
+
+test("an auction you won, taken again after full bags, counts one bid", function()
+    Play()
+    W.auctions = { [77] = { name = "Fancy Sword", buyout = 50000 } }
+    for _, copper in ipairs({ 20000, 30000 }) do C_AuctionHouse.PlaceBid(77, copper); Advance(0.3); SetMoney(-copper); Advance(6) end
+    W.inbox = { { sender = "Auction House", days = 29, subject = "Auction won: Fancy Sword", items = { { name = "Fancy Sword", n = 1 } } } }
+    Fire("MAIL_SHOW"); Fire("MAIL_INBOX_UPDATE"); Advance(0.3)
+    TakeInboxItem(1, 1); Advance(20); TakeInboxItem(1, 1); Advance(1)
+    check("bought", db.session.ahBuyN["Fancy Sword"], 1); check("still waiting", #db.ahBids, 1)
 end)
