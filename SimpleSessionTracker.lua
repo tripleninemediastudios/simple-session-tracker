@@ -596,6 +596,10 @@ local function FindLootSource()
     end
     spend.pickGold = nil
     -- fishing loot can come up to ~25 s after the cast, the others right after
+    if gatherProf and gatherProf == SpellName(7620) and GetLootSourceInfo then
+        local g = GetLootSourceInfo(1)
+        if spend.Seen(g) and type(g) == "string" and g:match("^Creature") then gatherProf = nil end -- a body looted after a cast that caught nothing
+    end
     if gatherProf and GetTime() - gatherTime < 25 then
         lootSource, lootSourceTime, lootGather = gatherProf, GetTime(), gatherProf
         gatherProf = nil
@@ -6398,6 +6402,9 @@ end
 function spend.FlightTick()
     local fl = spend.flight
     local onTaxi = UnitOnTaxi and UnitOnTaxi("player")
+-- asked to land early (the leave button on the action bar): not the whole route, so its time isn't learned
+spend.Hook("TaxiRequestEarlyLanding", function() if spend.flight.cur then spend.flight.cur.early = true end end)
+
     -- a saved flight you didn't come back to (landed while logged out): forget it after 10 s on the ground
     if onTaxi then fl.ground = 0 elseif db.flightSave and not fl.cur then
         fl.ground = (fl.ground or 0) + 1
@@ -6454,7 +6461,7 @@ function spend.FlightTick()
         local f = fl.cur
         fl.cur = nil
         if spend.flightBar then spend.flightBar:Hide() end
-        if not f.unknown and not f.resumed then
+        if not f.unknown and not f.resumed and not f.early then
             local t = GetTime() - f.start
             local acct = SimpleSessionTrackerAccountDB
             -- a talk-option flight to a place not known yet (or only learned): where you landed is where it goes
@@ -7222,6 +7229,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         -- the second just gone goes to its profession under the same activity the Time row counted it as,
         -- so the Professions lines add up to the Professions total
         local sec = acc
+    if ses and ses.paused then spend.fightOff = (spend.fightOff or 0) + dt end -- the part of a fight the timer was paused
         acc = 0 -- reset first, and wrapped: an error in CraftTick must not stop the once-a-second work
         local ok, err = pcall(spend.CraftTick, sec, activity)
         if not ok then spend.Oops("professions time", err) end
@@ -7244,7 +7252,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         if ses and not ses.paused then pcall(spend.Sample, ses) end -- one timeline point a minute for the session graph
         -- each job on its own: an error in one must not stop the others (or the window) every second
         for _, job in ipairs(spend.TICK) do
-            ok, err = pcall(spend[job], job == "ZoneTick" and 1 or nil)
+            ok, err = pcall(spend[job], job == "ZoneTick" and sec or nil)
             if not ok then spend.Oops(job, err) end
         end
         syncAcc = syncAcc + 1
@@ -7824,12 +7832,18 @@ ev:SetScript("OnEvent", function(_, event, ...)
         -- the next quest's starting items ("Torwa's Pouch") aren't rewards
         questItemsOpen, questItemsUntil = false, 0
     elseif event == "PLAYER_REGEN_DISABLED" then
-        combatStart = GetTime()
+        combatStart, spend.fightOff = GetTime(), 0
     elseif event == "PLAYER_REGEN_ENABLED" then
         if combatStart then
             local d = GetTime() - combatStart
             combatStart = nil
-            Each(function(t) t.combat = t.combat + d; t.fights = t.fights + 1 end)
+            -- only the time the timer counted: not while paused, nor from before a reset or a run's first kill
+            local on = math.max(0, d - (spend.fightOff or 0))
+            Each(function(t)
+                local add = spend.IsLife(t) and d or on
+                t.combat = t.combat + math.min(add, math.max(0, t.elapsed - t.combat))
+                t.fights = t.fights + 1
+            end)
         end
     elseif event == "MERCHANT_SHOW" or event == "MERCHANT_CLOSED" then
         SetMoneyContext("merchant", event == "MERCHANT_SHOW")
