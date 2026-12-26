@@ -2,7 +2,7 @@
 -- Read-only: it only listens to game events and draws text. No automation (the one exception: the optional
 -- auction house undercut changes the price the default auction house fills in; it never posts anything).
 -- Minimap button: left-click show/hide, shift-click reset, right-click settings, drag to move.
--- Commands: /sst (settings)  help | reset | pause | lock | hide | show | runs | sources | report | minimap | scale 1.2
+-- Commands: /sst (settings)  help | reset | pause | lock | hide | show | runs | find | sources | report | minimap | scale 1.2
 
 local ADDON_TITLE = "Simple Session Tracker"
 local TAG = "|cff4da6ffSimple Session Tracker|r "
@@ -3878,6 +3878,7 @@ StaticPopupDialogs["SIMPLESESSIONTRACKER_CLEARRUNS"] = {
         wipe(db.visits)
         wipe(db.sessions)
         SetView(db.view)
+        if menu and menu:IsShown() then spend.MenuFill() end -- the list was opened again meanwhile
         print(TAG .. "history cleared.")
     end,
     timeout = 0,
@@ -4254,11 +4255,7 @@ local function BuildMenu()
     menu:Hide()
 end
 
-local function FillMenu()
-    local list = {}
-    local function Add(e) list[#list + 1] = e end
-    local function Mark(v) return db.view == v and "|cffffd100> |r" or "" end
-
+local function NormalList(Add, Mark)
     Add({ text = Mark("session") .. "Current session", right = Dur(db.session.elapsed), view = "session", seg = db.session })
     if spend.LifeOn() then
         local acctLife = SimpleSessionTrackerAccountDB.life
@@ -4328,15 +4325,22 @@ local function FillMenu()
     if #db.history > 0 or #db.visits > 0 or #db.sessions > 0 then
         Add({ text = "|cffff6666Delete history|r", clear = true })
     end
+end
 
-    local y = -4
+local function FillMenu()
+    local list = {}
+    local function Add(e) list[#list + 1] = e end
+    local function Mark(v) return db.view == v and "|cffffd100> |r" or "" end
+    if not (spend.FindList and spend.FindList(Add, Mark)) then NormalList(Add, Mark) end -- matches while searching (Search.lua)
+
+    local y = -4 - (spend.FindBox and spend.FindBox(menu) or 0) -- the search box is on top
     for i, e in ipairs(list) do
         local b = MenuItem(i)
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", 2, y); b:SetPoint("TOPRIGHT", -2, y)
         b.l:SetText(e.text); b.r:SetText(e.right or "")
         b.seg, b.tip = e.seg, e.tip
-        local clickable = e.view or e.clear or e.action or e.page or e.tip
+        local clickable = e.view or e.clear or e.action or e.page or e.turn or e.tip
         b:EnableMouse(clickable and true or false)
         b:SetScript("OnClick", function()
             if e.page then -- older / newer: stay open
@@ -4344,6 +4348,7 @@ local function FillMenu()
                 FillMenu()
                 return
             end
+            if e.turn then e.turn(); FillMenu(); return end -- the same for search matches
             if e.tip then return end -- hover-only line
             menu:Hide()
             if e.clear then StaticPopup_Show("SIMPLESESSIONTRACKER_CLEARRUNS")
@@ -4356,10 +4361,12 @@ local function FillMenu()
     for i = #list + 1, #(menu.items or {}) do menu.items[i]:Hide() end
     menu:SetSize(WIDTH, -y + 4)
 end
+spend.MenuFill = FillMenu
 
 ToggleMenu = function()
     if not menu then BuildMenu() end
     if menu:IsShown() then menu:Hide(); return end
+    if spend.FindReset then spend.FindReset() end
     FillMenu()
     menu:ClearAllPoints()
     menu:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -TITLE_H)
@@ -8502,6 +8509,10 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         else print(TAG .. "no dungeon run is open.") end -- still inside: a new run waits for its first kill
     elseif cmd == "runs" or cmd == "history" then
         SetShown(true); ToggleMenu()
+    elseif cmd == "find" and spend.FindSet then
+        SetShown(true)
+        if not (menu and menu:IsShown()) then ToggleMenu() end
+        spend.FindSet((input or ""):match("^%s*%S*%s*(.-)$"))
     elseif cmd == "sources" then
         SetSourcesShown(not db.sources.show)
     elseif cmd == "days" or cmd == "daily" or cmd == "graph" then
@@ -8543,7 +8554,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
         print(TAG .. "window scale " .. db.scale .. (db.scale ~= tonumber(arg) and " (0.5 to 2)" or "") .. ".")
     else
-        print(TAG .. "/sst (settings) | help | reset | defaults | week | pause | endrun | lock | hide | show | runs | sources | days | goal | bug | farm | alts | report [say/party/raid/guild] | minimap | scale <0.5-2>")
+        print(TAG .. "/sst (settings) | help | reset | defaults | week | pause | endrun | lock | hide | show | runs | find <text> | sources | days | goal | bug | farm | alts | report [say/party/raid/guild] | minimap | scale <0.5-2>")
     end
     Render()
 end
@@ -8604,14 +8615,14 @@ do
     end
 end
 
--- the addon's other file (Profit.lua) shares the helpers through the addon's own table
+-- the addon's other files (Profit.lua, Search.lua) share the helpers through the addon's own table
 do
     local _, ns = ...
     if type(ns) == "table" then
         ns.spend = spend
         ns.api = { DB = function() return db end, Seg = function() return s end, Each = Each, AddTo = AddTo,
             Money = Money, SignedMoney = SignedMoney, TipTitle = TipTitle, TipLine = TipLine, Top = Top, SumTbl = SumTbl,
-            TAG = TAG, IsLive = IsLive,
+            TAG = TAG, IsLive = IsLive, Dur = Dur, SetView = SetView,
             Render = function() Render() end }
     end
 end
