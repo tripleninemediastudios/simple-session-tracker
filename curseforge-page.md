@@ -43,6 +43,7 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 - **Battlegrounds:** each battleground or arena is saved like a run, with win or loss.
 - **Zone visits:** each time you enter a zone it's recorded on its own, from the first kill, XP or looted gold there, while the session keeps counting. Open any visit from the list under the window title to see what that zone gave you. A quick trip out (under 5 minutes) doesn't end it.
 - **History:** pressing reset keeps the old session. Click the window title to switch between the current session, past sessions, dungeon runs, zone visits and single days. Everything is kept.
+- **Your dungeon averages:** hover a run to see your other runs of that dungeon (average time, XP and loot per hour) and how this one compares. Inside, the XP tooltip shows about how many more runs it takes to level. When a run ends you can post a one-line summary to your group (off by default).
 - **Graph:** a resizable window with numbers and gridlines. Days, weeks or months over the last 7, 14, 30 or 90, or all time, for this character, another one or all of them (split into one line per character if you like). Pick from 16 stats, including XP, gold, net gold, income, expenses, auction house, time, kills, quests, deaths, levels and honor. Show it as a line or as bars, per hour or as a running total, with average and goal lines. Compare with the previous period or a second stat. Switch to **This session** to see the current session minute by minute. Hover anywhere for that point; click a day to open it in the main window.
 - **Flight timer:** while you're on a flight path, a bar under the Time row counts down the time left to your destination (or a separate bar you can move, if you like). Flight times are built in, so it's right the first time; any route you fly is timed and used from then on. It keeps going across a logout or /reload.
 - **Sleeping bag and campfire timers:** in a sleeping bag, a bar counts down until your Well-Rested stacks are full. At a campfire, it counts down the minute until your camp buffs start.
@@ -98,6 +99,8 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM, Fo
 | `/sst farm 40 Thorium Ore` / `/sst farm` / `/sst farm off` | Set a farm goal (or shift-click an item), see progress, clear goals |
 | `/sst alts` | Open the list to see your characters |
 | `/sst report` (`say`, `party`, `raid`, `guild`) | Post a one-line summary to chat |
+| `/sst goal reach 100` | Gold to reach on this character, with the time to get there (hover Net gold); `reach 0` turns it off |
+| `/sst export` | What the window shows, as text to copy |
 | `/sst minimap` | Show or hide the minimap button |
 | `/sst scale 1.2` | Resize (0.5 to 2) |
 
