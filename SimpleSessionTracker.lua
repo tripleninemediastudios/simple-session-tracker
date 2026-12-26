@@ -5277,7 +5277,7 @@ end
 -- what can be followed minute by minute in the "This session" view (stored in the session's timeline)
 for _, k in ipairs({ "xp", "gold", "coin", "loot", "net", "kills", "quests", "deaths", "hk", "honor" }) do METRICS[k].session = true end
 
-spend.TICK = { "LevelTick", "FlightTick", "CampTick", "KillCheck", "GroupTick", "PvPTick", "ZoneTick", "VisitTick", "BrokerText" }
+spend.TICK = { "LevelTick", "FlightTick", "CampTick", "KillCheck", "RunGroupTick", "PvPTick", "ZoneTick", "VisitTick", "BrokerText" }
 -- a past session's graph keeps at most this many points (evenly spread, the last one kept): enough for its
 -- graph, and the saved file stays small (a long session's minute-by-minute points were ~130 KB each)
 spend.PAST_TL = 180
@@ -8830,7 +8830,7 @@ function spend.PartyName(i)
     local n = GetUnitName and GetUnitName(u, true) or UnitName(u)
     return spend.Seen(n) and n or nil
 end
-function spend.GroupTick()
+function spend.RunGroupTick()
     local run = db.run
     if not (db.runSummary and run and not run.pvp and not run.outsideSince) then return end
     local g = spend.runGroup
