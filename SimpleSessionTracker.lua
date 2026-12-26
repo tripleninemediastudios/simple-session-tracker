@@ -54,6 +54,7 @@ local DEFAULTS = {
     foodTimer = true,
     craftTimer = true, -- crafting bar: made so far of how many, and the time left
     afkTimer = true, -- AFK bar under the Time row
+    groupShare = false, -- share XP and net gold per hour with party members who have this on too (Group.lua)
     collapsed = false,
     sources = { show = false, mode = "xp" },
     days = {},
@@ -3155,6 +3156,7 @@ local function RowTip(r)
         end
         if spend.PrRowTip then spend.Try("profit", spend.PrRowTip, s) end -- profit on flips and crafts (Profit.lua)
     end
+    if (k == "xp" or k == "net") and spend.GroupTip then spend.Try("group", spend.GroupTip, k) end -- your party's rates (Group.lua)
     if not NO_EXPAND[k] then
         local open = k == "time" and "Click to see how the time was spent: combat, dead, flying, eating, in town."
             or k == "bosses" and "Click to see each boss: killed (with the run time) or still to go."
@@ -3893,9 +3895,10 @@ local function RestoreDefaults()
     db.xpAtMax = nil -- the XP row hides at max level again
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "recordZones", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahSource", "ahUndercut", "prTips", "prMargin" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "recordZones", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahSource", "ahUndercut", "prTips", "prMargin", "groupShare" }) do
         db[k] = DEFAULTS[k]
     end
+    if spend.GroupApply then spend.Try("group", spend.GroupApply) end
     db.minimap.show = true
     db.expanded = nil
     db.width, db.subRows = nil, nil -- width and lines under an opened row back to the defaults
@@ -6443,6 +6446,10 @@ local function BuildOptions()
         "Keeps a running total for this character and one for your whole account that never resets (open them from the list under the window title). The first time, it's filled in from the days already saved. It saves more data as you play. This setting is shared by all your characters; turning it off keeps what's saved.")
     Box("Weekly summary", function() return db.weeklyRecap end, function(v) db.weeklyRecap = v end,
         "The first time you log in on a new week, post a short recap of last week in your chat window (only you see it). /sst week shows it any time.")
+    Box("Compare with your group", function() return db.groupShare end, function(v)
+        db.groupShare = v
+        if spend.GroupApply then spend.Try("group", spend.GroupApply) end
+    end, "Party members who have this on too see each other's XP and net gold per hour: hover the XP or Net gold row, or type /sst group. It sends your level, those two rates and your session time to your party, never in a raid or battleground. Off: nothing is sent or shown.")
     y = y - 6
     Section("PvP")
     RowBox("pvp", "Show PvP row", "Adds a PvP row. Pick what it shows below; hovering the row always shows everything.")
@@ -8534,6 +8541,8 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         SetShown(true)
         if not (menu and menu:IsShown()) then ToggleMenu() end
         print(TAG .. "hover \"Your characters\" at the bottom of the list.")
+    elseif cmd == "group" then
+        if spend.GroupCmd then spend.Try("group", spend.GroupCmd, arg) end
     elseif cmd == "report" then
         Report(arg)
     elseif cmd == "minimap" then
@@ -8543,7 +8552,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         db.scale = math.min(2, math.max(0.5, tonumber(arg))); Layout()
         print(TAG .. "window scale " .. db.scale .. (db.scale ~= tonumber(arg) and " (0.5 to 2)" or "") .. ".")
     else
-        print(TAG .. "/sst (settings) | help | reset | defaults | week | pause | endrun | lock | hide | show | runs | sources | days | goal | bug | farm | alts | report [say/party/raid/guild] | minimap | scale <0.5-2>")
+        print(TAG .. "/sst (settings) | help | reset | defaults | week | pause | endrun | lock | hide | show | runs | sources | days | goal | bug | farm | alts | group | report [say/party/raid/guild] | minimap | scale <0.5-2>")
     end
     Render()
 end
@@ -8604,14 +8613,14 @@ do
     end
 end
 
--- the addon's other file (Profit.lua) shares the helpers through the addon's own table
+-- the addon's other files (Profit.lua, Group.lua) share the helpers through the addon's own table
 do
     local _, ns = ...
     if type(ns) == "table" then
         ns.spend = spend
         ns.api = { DB = function() return db end, Seg = function() return s end, Each = Each, AddTo = AddTo,
             Money = Money, SignedMoney = SignedMoney, TipTitle = TipTitle, TipLine = TipLine, Top = Top, SumTbl = SumTbl,
-            TAG = TAG, IsLive = IsLive,
+            TAG = TAG, IsLive = IsLive, NetOf = NetOf, PerHourOf = PerHourOf, Short = Short, Dur = Dur,
             Render = function() Render() end }
     end
 end
