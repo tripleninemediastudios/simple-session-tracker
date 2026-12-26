@@ -47,6 +47,9 @@ local DEFAULTS = {
     ahUndercut = true, -- default auction house: the price filled in from a listing (auto or clicked) is put 1 copper under it
     prTips = true, -- item and recipe tooltips: what you paid, break-even, profit at market (Profit.lua)
     prMargin = 10, -- target profit margin in percent, for the tooltip's target price
+    remindGather = false, remindRest = false, remindFed = false, -- buff reminders (Reminders.lua), each off by default
+    remindChat = false, -- reminders also as a chat line
+    remindMin = 2, -- "about to run out": minutes left
     flightTimer = true,
     flightBar = false,
     countAltMail = false, -- gold mailed between your own characters is a transfer: not in Net gold unless turned on
@@ -482,8 +485,10 @@ function aura.Scan()
             if id == aura.WELL_RESTED_ID or ((n == "well-rested" or n == "well rested") and (learned or (dur and dur > 0))) then
                 st.wrStacks, st.wrExp = math.max(1, count or 1), expires
                 canon = "well-rested"
-            end
+            elseif (n == "well-rested" or n == "well rested") and dur == nil then st.hidden = true end -- timer hidden: can't tell which one
             if canon and id and ids and not learned and ids[id] ~= canon then ids[id] = canon end
+        else
+            st.hidden = true -- a buff the game doesn't let us tell apart (the reminders ask)
         end
     end
     return st
@@ -3552,6 +3557,7 @@ Render = function()
             end
 
             if (db.rows.time and spend.SubTimerNow() ~= nil or false) ~= (spend.flightLaid or false) then Layout(); return end
+            if spend.RemindDraw and spend.RemindDraw() then Layout(); return end -- a reminder line came or went (Reminders.lua)
             if spend.RowOn("bosses") ~= (spend.bossLaid or false) then Layout(); return end -- a dungeon run shown or not
             if spend.RowOn("xp") ~= (spend.xpLaid or false) then Layout(); return end -- reached max level: the XP row goes
             if (db.rows.time and #spend.MealLines() or 0) ~= spend.mealLaid then Layout(); return end
@@ -3733,6 +3739,7 @@ Layout = function()
             end
         end
     end
+    if spend.RemindLay then y = spend.RemindLay(frame, y, db.collapsed) end -- reminder lines at the bottom (Reminders.lua)
     frame:SetHeight(y)
     ScaleWindow(frame)
     if srcFrame then ScaleWindow(srcFrame); srcFrame.bg:SetColorTexture(0.05, 0.05, 0.06, db.alpha) end
@@ -3895,7 +3902,7 @@ local function RestoreDefaults()
     db.xpAtMax = nil -- the XP row hides at max level again
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "recordZones", "showLimits", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahSource", "ahUndercut", "prTips", "prMargin" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "recordZones", "showLimits", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahSource", "ahUndercut", "prTips", "prMargin", "remindGather", "remindRest", "remindFed", "remindChat", "remindMin" }) do
         db[k] = DEFAULTS[k]
     end
     db.minimap.show = true
@@ -6342,6 +6349,21 @@ local function BuildOptions()
                 .. "Prices are taken when you loot, so a change counts for new loot only.", 18)
         end
     end
+    local function Remind(label, key, tip)
+        Box(label, function() return db[spend.remind.SETTING[key]] end, function(v) spend.RemindSet(key, v) end,
+            tip .. " It shows as a line in the window for a minute, and again after 15 minutes. Not in a fight, in town, dead, on a flight or AFK.")
+    end
+    if spend.remind then -- (Reminders.lua)
+        y = y - 6
+        Section("Reminders")
+        Remind("Gathering tracking is off", "gather", "Reminds you when you know Find Herbs or Find Minerals but neither is on.")
+        Remind("Sleeping bag buff missing", "rest", "Reminds you when the sleeping bag's Well-Rested buff is about to run out or missing.")
+        Remind("Well Fed missing (leveling)", "fed", "Reminds you when Well Fed is about to run out or missing, while you're under max level.")
+        Box("Also say it in chat", function() return db.remindChat end, function(v) db.remindChat = v end,
+            "Each reminder also posts one short line in your chat window (only you see it). Handy if the window is small or hidden.")
+        NumberBox("Warn early (minutes)", function() return db.remindMin or 2 end, function(v) db.remindMin = v > 0 and math.min(10, v) or 2 end,
+            "How long before a buff runs out to remind you: 1 to 10 minutes.")
+    end
     local col1Y = y
 
     -- column 2: the timer bars, then how the window looks
@@ -8618,14 +8640,14 @@ do
     end
 end
 
--- the addon's other files (Profit.lua, Limits.lua) share the helpers through the addon's own table
+-- the addon's other files (Profit.lua, Limits.lua, Reminders.lua) share the helpers through the addon's own table
 do
     local _, ns = ...
     if type(ns) == "table" then
         ns.spend = spend
         ns.api = { DB = function() return db end, Seg = function() return s end, Each = Each, AddTo = AddTo,
             Money = Money, SignedMoney = SignedMoney, TipTitle = TipTitle, TipLine = TipLine, Top = Top, SumTbl = SumTbl,
-            TAG = TAG, IsLive = IsLive, Dur = Dur,
+            TAG = TAG, IsLive = IsLive, Dur = Dur, aura = aura, MaxLevel = MaxLevel, SpellName = SpellName, Draggable = Draggable,
             Render = function() Render() end }
     end
 end

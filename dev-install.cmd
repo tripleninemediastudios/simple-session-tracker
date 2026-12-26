@@ -6,6 +6,7 @@ copy /Y "%~dp0SimpleSessionTracker.toc" "%DEST%\" >nul
 copy /Y "%~dp0SimpleSessionTracker.lua" "%DEST%\" >nul
 copy /Y "%~dp0Profit.lua" "%DEST%\" >nul
 copy /Y "%~dp0Limits.lua" "%DEST%\" >nul
+copy /Y "%~dp0Reminders.lua" "%DEST%\" >nul
 copy /Y "%~dp0FlightTimes.lua" "%DEST%\" >nul
 copy /Y "%~dp0BossData.lua" "%DEST%\" >nul
 copy /Y "%~dp0icon.tga" "%DEST%\" >nul

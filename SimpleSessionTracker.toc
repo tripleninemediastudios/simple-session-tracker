@@ -12,3 +12,4 @@ BossData.lua
 SimpleSessionTracker.lua
 Profit.lua
 Limits.lua
+Reminders.lua

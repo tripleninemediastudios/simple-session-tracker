@@ -19,6 +19,7 @@
 - Time to level at the pace you're going right now: hover the XP or Time row for a line based on your last 10 minutes, next to the one based on the whole session.
 - Instance limits: hover the minimap button, or the Time row inside a dungeon, to see how many new dungeon and raid copies you entered in the last hour (of 5) and 24 hours (of 30), on all your characters, and when the next slot frees up. Walking back in, a corpse run or a /reload doesn't count again; battlegrounds don't count. `/sst limits` shows it any time, and "Show instance limits" in settings hides it.
 - The list under the window title shows 10 runs, zone visits and sessions at a time (was 15), so it fits the screen.
+- Reminders (each off by default, Settings > Reminders): gathering tracking is off, the sleeping bag's Well-Rested buff or Well Fed (while leveling) is missing or about to run out. A line at the bottom of the window for a minute, plus a chat line if you want one. No sounds, and nothing in a fight, in town, dead, on a flight or AFK.
 
 ## 1.7.0
 
