@@ -2901,7 +2901,7 @@ local function RowTip(r)
         end
     elseif k == "bosses" then
         TipTitle("Bosses: " .. (s.name or "dungeon"), "Bosses killed in this run, with the run time at each kill. When every boss is down the run is cleared: "
-            .. "it ends and is saved right away (leftover trash starts no new run; walking out and back in does). Killed the final boss before the others? The run keeps going until the rest are down or you leave. Rare, summoned and event bosses show when you kill them but don't count. "
+            .. "it ends and is saved right away (leftover trash starts no new run; a reset does). Killed the final boss before the others? The run keeps going until the rest are down or you leave. Rare, summoned and event bosses show when you kill them but don't count. "
             .. "In a dungeon with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme), only the wings you've killed a boss in count.")
         local killed, total, cleared = spend.BossCount(s)
         if killed and total > 0 then
@@ -4355,7 +4355,7 @@ FinishRun = function()
     if not run then return end
     db.run = nil
     run.ended = run.outsideSince or spend.loggedOutAt or time() -- a paused run ended when you left, not when the pause ran out
-    run.outsideSince, run.resumedFrom, run.viewBack, run.finalOut, run.backAt = nil, nil, nil, nil, nil
+    run.outsideSince, run.resumedFrom, run.viewBack, run.finalOut, run.backAt, run.copyNew = nil, nil, nil, nil, nil, nil
     local saved = run.elapsed >= 30 or next(run.bosses or {}) ~= nil -- a boss kill is always kept (a lone boss is the first kill: no time yet)
     if saved then
         table.insert(db.history, 1, run)
@@ -4475,6 +4475,7 @@ end
 -- A kill comes from the game's boss events (ENCOUNTER_END on a win, BOSS_KILL); both can fire for one kill.
 do
     local BOSSES = SimpleSessionTrackerBosses or {}
+    local SAME = SimpleSessionTrackerBossIDs or {}
     local function Data(seg)
         if type(seg) ~= "table" or seg.pvp or type(seg.id) ~= "number" then return nil end
         return BOSSES[seg.id]
@@ -4530,7 +4531,8 @@ do
                 known[b[1]] = true
                 local at = seg.bosses and seg.bosses[b[1]]
                 if at or (not b.opt and (not wings or all or touched[b.wing or ""])) then
-                    local name = names[b[1]] or b[2]
+                    local name = names[b[1]] or b.as or b[2]
+                    if b.as and name == b[2] then name = b.as end -- the game's encounter name isn't what the boss is called
                     if b.wing then name = name .. "  |cff999999" .. b.wing .. "|r" end
                     if b.opt then name = name .. "  |cff999999(optional)|r" end
                     if b.last then name = name .. "  |cffffd100final|r" end
@@ -4563,6 +4565,7 @@ do
     -- it). The old run is saved as ended when you left, and a new one starts. True when that happened.
     function spend.BossAgain(id)
         if type(id) ~= "number" or (issecretvalue and issecretvalue(id)) then return end
+        id = SAME[id] or id
         local run = db and db.run
         if not run or run.pvp or run.outsideSince or not run.resumedFrom or not IsInInstance() then return end
         local at = run.bosses and run.bosses[id]
@@ -4576,6 +4579,7 @@ do
     function spend.BossKill(event, id, name, success)
         if event == "ENCOUNTER_END" and success ~= 1 then return end -- a wipe
         if type(id) ~= "number" or (issecretvalue and issecretvalue(id)) then return end
+        id = SAME[id] or id
         -- the second event for the boss that cleared it (both events fire for one kill): nothing to do
         -- (within seconds of the clear: later, the same boss again means a reset copy, which starts a new run)
         if db and not db.run and db.cleared and db.cleared.bosses and db.cleared.bosses[id] and time() - (db.cleared.at or 0) < 15 then return end
@@ -4648,40 +4652,92 @@ do
     end)
 end
 
--- A reset by someone else (a party leader) sends you no message, so the run also learns which copy
--- of the dungeon it's in from the mobs: a creature's GUID carries the instance copy's ID, and a reset
--- makes a new copy. A mob from a different copy means the old run is over: save it, start a new one.
+-- A reset by someone else (a party leader) sends you no message, so the run also learns which copy of the
+-- dungeon it's in: a reset makes a new copy, and a new copy means the old run is over. The copy's ID is in
+-- the GUID of each spell you cast, and in the GUIDs of mobs (which the game can hide inside dungeons).
 -- Only hostile mobs of this dungeon count (not pets, guardians or friendly NPCs, and not a unit whose
 -- GUID names another map, as can happen while zoning), so a stray GUID can't end a run by mistake.
-function spend.RunCopyCheck(unit)
-    local function Plainly(ok, v) return ok and not (issecretvalue and issecretvalue(v)) and v end
-    local run = db and db.run
-    -- after a clear there's no run: a mob from a new copy (you reset it) starts the next one at once
-    local cl = not run and db and db.cleared
-    if not (run or (cl and cl.copy)) or (run and (run.pvp or run.outsideSince)) or not IsInInstance() then return end
-    local guid = UnitGUID(unit)
+function spend.CopyOf(guid, kinds)
     if type(guid) ~= "string" or (issecretvalue and issecretvalue(guid)) then return end
     local kind, _, server, map, zone = strsplit("-", guid)
-    if (kind ~= "Creature" and kind ~= "Vehicle") or not zone then return end
+    if not kinds[kind] or not tonumber(map) or not zone or zone == "" or zone == "0" then return end
     local instMap = select(8, GetInstanceInfo())
-    if instMap and tonumber(map) and tonumber(map) ~= tonumber(instMap) then return end
-    if Plainly(pcall(UnitPlayerControlled, unit)) then return end -- a pet or a mind-controlled mob
-    if not Plainly(pcall(UnitCanAttack, "player", unit)) then return end -- friendly NPCs, or the game won't say
-    local copy = tostring(server) .. ":" .. zone
+    if not spend.Seen(instMap) or tonumber(map) ~= tonumber(instMap) then return end
+    return tostring(server) .. ":" .. zone, tonumber(instMap)
+end
+-- walked back into the copy of the run that was just saved: nothing was reset, so that run carries on
+-- (or, with every boss down, there's nothing left to record)
+function spend.CopyReopen(run, copy)
+    local h = run.waiting and db.history[1]
+    if not (h and not h.pvp and h.copy == copy and h.id == run.id and time() - (h.ended or 0) < RUN_GRACE) then return end
+    local killed, total = spend.BossCount(h)
+    local shown = db.view == "run"
+    if killed and killed >= total then
+        db.run = nil
+        db.cleared = { id = h.id, name = h.name, copy = copy, at = h.ended, bosses = h.bosses }
+        if shown then db.view = "session" end
+    else
+        table.remove(db.history, 1)
+        h.ended = nil
+        db.run = h
+        db.view = "run"
+        print(TAG .. "same copy of " .. h.name .. " as before: that run carries on.")
+    end
+    SetView(db.view)
+    return true
+end
+function spend.CopyFound(copy, instMap)
+    local run = db.run
+    -- after a clear there's no run: a new copy (it was reset) starts the next one at once
+    local cl = not run and db.cleared
     if cl then
-        if cl.copy == copy or not (instMap and tonumber(cl.id) == tonumber(instMap)) then return end
+        if not cl.copy or cl.copy == copy or tonumber(cl.id) ~= instMap then return end
         db.cleared = nil
         CheckZone()
         if db.run then db.run.copy = copy end
         return
     end
-    if not run.copy then run.copy = copy; run.resumedFrom = nil return end
-    if run.copy == copy then run.resumedFrom = nil return end
+    if not run or run.pvp or run.outsideSince or tonumber(run.id) ~= instMap then return end
+    if not run.copy then
+        if spend.CopyReopen(run, copy) then return end
+        run.copy = copy
+        run.copyNew = run.resumedFrom and true or nil -- you'd been outside before the copy was known: it may not be the one the run began in
+        return
+    end
+    if run.copy == copy then
+        if not run.copyNew then run.resumedFrom, run.backAt = nil, nil end -- the same copy for sure
+        return
+    end
+    if not run.resumedFrom then return end -- you haven't been outside, so it can't be another copy
     print(TAG .. "a new copy of " .. run.name .. " (reset, or another wing): that run is saved, a new one starts.")
     run.outsideSince = run.resumedFrom -- the old run ended when you left, not now
     FinishRun()
     CheckZone()
     if db.run then db.run.copy = copy end
+end
+do
+    local MOB, CAST = { Creature = true, Vehicle = true }, { Cast = true }
+    local function Plainly(ok, v) return ok and not (issecretvalue and issecretvalue(v)) and v end
+    function spend.RunCopyCheck(unit)
+        if not db or not IsInInstance() then return end
+        local copy, map = spend.CopyOf(UnitGUID(unit), MOB)
+        if not copy then return end
+        if Plainly(pcall(UnitPlayerControlled, unit)) then return end -- a pet or a mind-controlled mob
+        if not Plainly(pcall(UnitCanAttack, "player", unit)) then return end -- friendly NPCs, or the game won't say
+        spend.CopyFound(copy, map)
+    end
+    function spend.CastCopyCheck(guid)
+        if not db or not IsInInstance() then return end
+        local copy, map = spend.CopyOf(guid, CAST)
+        if copy then spend.CopyFound(copy, map) end
+    end
+    local f = CreateFrame("Frame")
+    f:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+    f:SetScript("OnEvent", function(_, _, unit, guid)
+        if unit ~= "player" then return end
+        local ok, err = pcall(spend.CastCopyCheck, guid)
+        if not ok then spend.Oops("dungeon copy", err) end
+    end)
 end
 
 ------------------------------------------------------------------------
