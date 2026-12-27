@@ -173,3 +173,68 @@ test("boats: every loop adds up", function()
         check(s.id .. " length", s.period > stay + 100 and s.period < 600, true)
     end
 end)
+
+-- the whole trip: out of one dock and on until `sec` seconds after leaving (walk: moving around on deck meanwhile)
+local function Sail(st, sec, walk)
+    local t0 = W.t
+    while W.t - t0 < sec do
+        local t = W.t + 0.5 - t0
+        local d = t < 30 and t * t / 2 or 450 + (t - 30) * 30
+        At(st.x + d + (walk and math.floor(t) % 4 < 2 and 6 or 0), st.y, st.map); Advance(0.5)
+    end
+end
+local function Trip(r, i) local a, b = r.stops[i], r.stops[i % #r.stops + 1]; return (b.arrive - a.arrive - a.stay) % r.period, b end
+
+test("boats: on board, the time to the next dock", function()
+    Start(-3905, -586, 0)
+    local r = Ship("menethil-theramore"); local st = r.stops[1]
+    local len, to = Trip(r, 1)
+    Until(r, st, 60, 8); Sail(st, 6)
+    local cur, left = spend.ShipAway()
+    check("on it", cur and cur.len ~= nil, true); near("soon after it leaves", left, len - 6, 1.6)
+    check("in the window", Row_(), "Boat arrives: Theramore Isle"); W.Script(spend.flightRow, "OnEnter"); W.Script(spend.flightRow, "OnLeave")
+    Sail({ x = st.x + 600, y = st.y, map = 0 }, 40)
+    pos = nil; Advance(10) -- the loading screen between the continents
+    At(to.x - 900, to.y, to.map); Advance(1)
+    near("across the sea", select(2, spend.ShipAway()), len - 57, 2)
+    for i = 1, 60 do At(to.x - 900 + i * 14, to.y, to.map); Advance(1) end
+    At(to.x, to.y, to.map); Advance(len - 117 + 2)
+    check("it's there", spend.ship.ride, nil); check("docked: nothing", Row_(), nil)
+end)
+
+test("boats: on board, also when you walk around on deck; the next stop only", function()
+    Start(-3709, -575, 0)
+    local r = Ship("menethil-auberdine"); Until(r, r.stops[1], 60, 3); Sail(r.stops[1], 26, true)
+    local cur, left, known = spend.ShipAway()
+    check("noticed", cur and cur.len ~= nil, true); near("time", left, (Trip(r, 1)) - 26, 5); check("an estimate", known, false)
+    check("next stop", Row_(), "Boat arrives: Southshore")
+end)
+
+test("boats: jumping off, a hearthstone, a flight or a dungeon ends the ride", function()
+    Start(-3905, -586, 0)
+    local r = Ship("menethil-theramore"); local st = r.stops[1]
+    local function Board() At(st.x, st.y, 0); Advance(5); Until(r, st, 60, 2); Sail(st, 20); check("on it", spend.ship.ride ~= nil, true) end
+    Board(); Advance(5); check("in the water", spend.ship.ride, nil)
+    Board(); At(-8800, 600, 0); Advance(6); check("hearthstone", spend.ship.ride, nil)
+    Board(); W.flying = true; Advance(2); W.flying = false; check("flight", spend.ship.ride, nil)
+    Board(); local real = IsInInstance; IsInInstance = function() return true, "party" end; Advance(2); IsInInstance = real; check("dungeon", spend.ship.ride, nil)
+    Board(); db.shipTimer = false; Advance(2); check("turned off", Row_(), nil)
+end)
+
+test("boats: on board, the right one of two zeppelins at a tower", function()
+    Start(1361, -4631, 1)
+    local a, z = Ship("orgrimmar-undercity"), Ship("gromgol-orgrimmar")
+    local i for k, s in ipairs(a.stops) do if s.map == 1 then i = k end end
+    Until(a, a.stops[i], 60, 1); Leave({ x = 1361, y = -4631, map = 1 }, 8) -- closer to the other one's place
+    check("the one that was due", spend.ship.ride and spend.ship.ride.r.id, a.id)
+end)
+
+test("boats: a mount never counts as being on board, the separate bar shows the ride", function()
+    Start(-3905, -586, 0); db.flightBar = true
+    for i = 1, 20 do At(-3905 + i * 14, -586, 0); Advance(1) end
+    check("mount", spend.ship.ride, nil)
+    local r = Ship("menethil-theramore"); local st = r.stops[1]
+    At(st.x, st.y, 0); Advance(5); Until(r, st, 60); Sail(st, 25)
+    local b = spend.flightBar
+    check("bar", b and b:IsShown(), true); check("text", Plain(b.text:GetText()), "Boat arrives: Theramore Isle"); W.Script(b, "OnEnter"); W.Script(b, "OnLeave")
+end)

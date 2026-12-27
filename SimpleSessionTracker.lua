@@ -6916,7 +6916,7 @@ local function BuildOptions()
         db.shipTimer = v
         if v then spend.Try("boat timer", spend.ShipTick) end
         Render()
-    end, "At a dock: how long until the next boat or zeppelin arrives, and where it goes. Nothing shows while it's at the dock. ~ marks an estimate; ride it once and it's exact.")
+    end, "At a dock: how long until the next boat or zeppelin arrives, and where it goes. On board: the time to the next dock. Nothing shows while it's at the dock. ~ marks an estimate; ride it once and it's exact.")
     Box("Sleeping bag", function() return db.campTimer end, function(v)
         db.campTimer = v
         if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
@@ -7389,7 +7389,7 @@ function spend.FlightBar()
     b:SetScript("OnShow", function(self) self.acc = nil end) -- shown again: drawn right away
     b:SetScript("OnUpdate", function(self, el)
         local f = spend.flight.cur
-        if not (f or db.flightBar and spend.ship.cur) then self:Hide(); return end
+        if not (f or db.flightBar and (spend.ship.cur or spend.ship.ride)) then self:Hide(); return end
         self.acc = (self.acc or 1) + el
         if self.acc < 0.1 then return end -- ten times a second is smooth enough (the first one right away)
         self.acc = 0
@@ -7713,9 +7713,9 @@ function spend.ShipLeft(r, stop)
     return (stop.arrive - phase) % r.period, known
 end
 -- where it goes from this dock, next stop first
-function spend.ShipTo(r, i)
+function spend.ShipTo(r, i, only)
     local to = {}
-    for k = 1, #r.stops - 1 do
+    for k = 1, only and 1 or #r.stops - 1 do
         local st = r.stops[(i + k - 1) % #r.stops + 1]
         local name = C_Map and C_Map.GetAreaInfo and C_Map.GetAreaInfo(st.area)
         to[k] = spend.Seen(name) and type(name) == "string" and name ~= "" and name or st.name
@@ -7737,23 +7737,45 @@ function spend.ShipRide(r, stop, left)
     acct.ships = acct.ships or {}
     acct.ships[r.id] = { err = err, since = since, period = r.period }
 end
+-- you're on a ship that left the dock at `left` (server clock): count down to its next stop. docks: the stops close by,
+-- nearest first; the first one whose ship was due to leave then is yours (two zeppelins can share a tower).
+-- exact: `left` was timed standing still, so it's used as it is; else the ship's own clock says when it left
+function spend.ShipBoard(docks, left, clock, exact)
+    local mine, off, sure
+    for _, d in ipairs(docks) do
+        local r = d.r
+        local phase, known = spend.ShipPhase(r, left)
+        local err = (phase - d.stop.arrive - d.stop.stay + r.period / 2) % r.period - r.period / 2
+        if math.abs(err) <= 15 then mine, off, sure = d, err, known break end
+    end
+    if not mine then
+        if not exact then return end
+        mine, off = docks[1], 0
+    end
+    local r, i = mine.r, mine.i
+    local to = r.stops[i % #r.stops + 1]
+    spend.ship.ride = { r = r, i = i, stop = to, len = (to.arrive - mine.stop.arrive - mine.stop.stay) % r.period,
+        start = GetTime() - (clock - left) - (exact and 0 or off), known = exact or sure, slow = 0 }
+end
 -- once a second: which dock you're at, and whether you're leaving it on the ship
 function spend.ShipTick()
     local sh = spend.ship
     local was = sh.cur
     sh.cur = nil
     local list = spend.ShipList()
-    if #list == 0 or not (db.shipTimer and UnitPosition) or (IsInInstance and IsInInstance()) then sh.x = nil; return end
+    if #list == 0 or not (db.shipTimer and UnitPosition) or (IsInInstance and IsInInstance()) then sh.x, sh.ride, sh.docks = nil, nil, nil; return end
     local taxi = UnitOnTaxi and UnitOnTaxi("player")
+    if spend.Seen(taxi) and taxi then sh.ride, sh.docks = nil, nil end
+    if sh.ride and GetTime() - sh.ride.start >= sh.ride.len then sh.ride = nil end -- there
     local x, y, _, map = UnitPosition("player")
     if not (spend.Seen(taxi) and spend.Seen(x) and spend.Seen(y) and spend.Seen(map)) or taxi or type(x) ~= "number" or type(y) ~= "number" then sh.x = nil; return end
-    local best, bestD, near, nearD = nil, nil, nil, nil
+    local best, bestD, near = nil, nil, {}
     for _, r in ipairs(list) do
         for i, st in ipairs(r.stops) do
             if st.map == map then
                 local d = math.sqrt((x - st.x) ^ 2 + (y - st.y) ^ 2)
                 if d <= sh.DOCK + 15 then
-                    if not near or d < nearD then near, nearD = { r = r, stop = st }, d end -- the one you'd be riding
+                    near[#near + 1] = { r = r, i = i, stop = st, d = d }
                 end
                 if d <= sh.DOCK + (was and was.stop == st and 15 or 0) then
                     local rank = d - (was and was.stop == st and 8 or 0) -- two zeppelins at one tower: no flipping back and forth
@@ -7765,20 +7787,42 @@ function spend.ShipTick()
     sh.cur = best and was and was.stop == best.stop and was or best
     -- a ship leaves at 1 yard/s more every second; nothing you do on foot moves you like that
     local now = GetTime()
-    if best and sh.x and sh.map == map and now > sh.t and now - sh.t < 3 then
+    if near[1] then
+        table.sort(near, function(a, b) return a.d < b.d end) -- the first: the one you'd be riding
+        sh.docks, sh.docksAt = near, now
+    elseif sh.docks and now - sh.docksAt > 40 then sh.docks = nil end
+    if (best or sh.docks or sh.ride) and sh.x and sh.map == map and now > sh.t and now - sh.t < 3 then
         local dt = now - sh.t
         local v = math.sqrt((x - sh.x) ^ 2 + (y - sh.y) ^ 2) / dt
         local gain = sh.v and (v - sh.v) / ((dt + sh.dt) / 2)
         sh.run = gain and gain > 0.7 and gain < 1.3 and (sh.run or 0) + 1 or 0
         sh.v, sh.dt = v, dt
         local clock = sh.run == 3 and v < 12 and spend.SafeNum(GetServerTime and GetServerTime())
-        if clock and near then spend.ShipRide(near.r, near.stop, clock - dt / 2 - v) end
-    else sh.v, sh.dt, sh.run = nil, nil, 0 end
+        if clock and near[1] then
+            spend.ShipRide(near[1].r, near[1].stop, clock - dt / 2 - v)
+            spend.ShipBoard(near, clock - dt / 2 - v, clock, true)
+        end
+        local ride = sh.ride
+        if ride then -- barely moving out at sea: you're not on it anymore
+            local t = now - ride.start
+            ride.slow = t > 15 and ride.len - t > 15 and v < 8 and ride.slow + 1 or 0
+            if ride.slow >= 3 then sh.ride = nil end
+        else -- you walked around on deck as it left: too fast for a mount gives it away
+            sh.fast = v > 16 and v < 40 and (sh.fast or 0) + 1 or 0
+            clock = sh.fast == 3 and sh.docks and spend.SafeNum(GetServerTime and GetServerTime())
+            if clock then spend.ShipBoard(sh.docks, clock - dt / 2 - v, clock, false) end
+        end
+    else sh.v, sh.dt, sh.run, sh.fast = nil, nil, 0, 0 end
     sh.x, sh.y, sh.map, sh.t = x, y, map, now
     if db.flightBar and spend.ShipAway() and not (spend.flightBar and spend.flightBar:IsShown()) then spend.FlightBar():Show() end
 end
--- the ship you're waiting for: { r, i, stop }, seconds left, known
+-- the ship you're on (it has a len) or waiting for: { r, i, stop }, seconds left, known
 function spend.ShipAway()
+    local ride = db.shipTimer and spend.ship.ride
+    if ride then
+        local left = ride.len - (GetTime() - ride.start)
+        if left > 0 then return ride, math.min(left, ride.len), ride.known end
+    end
     local cur = db.shipTimer and spend.ship.cur
     if not cur then return nil end
     local left, known = spend.ShipLeft(cur.r, cur.stop)
@@ -7790,8 +7834,8 @@ end
 function spend.ShipText()
     local cur, left, known = spend.ShipAway()
     if not cur then return nil end
-    return "|cff7fd8d0" .. cur.r.kind .. ":|r " .. spend.ShipTo(cur.r, cur.i), string.format("%d:%02d", math.floor(left / 60), math.floor(left % 60)),
-        1 - left / (cur.r.period - cur.stop.stay), known
+    return "|cff7fd8d0" .. cur.r.kind .. (cur.len and " arrives:|r " or ":|r ") .. spend.ShipTo(cur.r, cur.i, cur.len), string.format("%d:%02d", math.floor(left / 60), math.floor(left % 60)),
+        1 - left / (cur.len or cur.r.period - cur.stop.stay), known
 end
 function spend.ShipRow()
     local fr = spend.flightRow
@@ -7807,6 +7851,12 @@ function spend.ShipTip(more)
     local cur, _, known = spend.ShipAway()
     if not cur then return end
     local r = cur.r
+    if cur.len then
+        TipTitle(r.kind .. " to " .. spend.ShipTo(r, cur.i, true), "You're on board: time until it arrives at the next dock." .. (more or ""))
+        TipLine("Whole trip", Dur(cur.len))
+        TipLine("Stays at the dock", Dur(cur.stop.stay))
+        return
+    end
     TipTitle(r.kind .. " to " .. spend.ShipTo(r, cur.i), "Time until it arrives at this dock. "
         .. (known and "Set by a ride of yours, so it's right to a second or two." or "An estimate from the server's clock, usually right to a few seconds. Ride it once and it's set exactly.") .. (more or ""))
     TipLine("Stays at the dock", Dur(cur.stop.stay))
