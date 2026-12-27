@@ -133,11 +133,15 @@ test("out after the final boss and back into the same copy: that run carries on"
     check("saved", #db.history, 1); Advance(30); Enter(); check("a new one waits", db.run.waiting, true)
     Cast(111); check("back", db.run.xp, 50); check("not saved twice", #db.history, 0); check("no end", db.run.ended, nil); check("shown", db.view, "run")
     Boss(2756); check("bosses go on", spend.BossCount(db.run), 2)
-    table.insert(db.history, { name = "Old run", id = 1, started = 1, ended = 2, elapsed = 60 })
-    Out(); Enter(); db.view = "h:2"; Cast(111); check("the old run you were reading stays open", db.view, "h:1"); check("carries on again", spend.BossCount(db.run), 2)
-    db.history = {}; db.view = "run"
     Out(); Advance(30); Enter(); Cast(222); Kill("Test Inmate", 7)
     check("reset: a new run", db.run.xp, 7); check("one saved", #db.history, 1)
+end)
+
+test("reading an older run when one carries on: it stays open", function()
+    Login(); Zone("Deadmines", { kind = "party", id = 36 }); Kill("Defias Miner", 9); Advance(60); Slash("/sst endrun"); Out()
+    Enter(); Cast(111); Kill("Test Inmate", 50); Advance(40); Boss(2760); Out(); Enter()
+    check("the one to read", db.history[2].name, "Deadmines"); db.view = "h:2"
+    Cast(111); check("still open", db.view, "h:1"); check("the same run", db.history[1].name, "Deadmines"); check("the other carries on", db.run.xp, 50)
 end)
 
 test("back into a copy that's all cleared: no run for its leftover trash", function()
