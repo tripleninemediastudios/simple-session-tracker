@@ -39,6 +39,7 @@ local DEFAULTS = {
     recordZones = true, -- each visit to a zone recorded on its own (visits = saved, zoneOpen = running or just left)
     showLimits = true, -- new instances entered in the last hour and day, in tooltips (Limits.lua; they're counted either way)
     visits = {}, zoneOpen = {},
+    levelLog = {}, -- one entry per finished level (levelNow = the level you're on, see spend.LevelLogTick)
     history = {},
     sessions = {},
     view = "session",
@@ -256,8 +257,8 @@ do
     end
 end
 
--- Everything that happens counts into the session, today, the dungeon run while you're inside it, and the
--- visit to the zone you're in.
+-- Everything that happens counts into the session, today, the dungeon run while you're inside it, the visit to
+-- the zone you're in, and the level you're on.
 local function Each(fn)
     fn(db.session)
     fn(Today())
@@ -265,6 +266,7 @@ local function Each(fn)
     if run and not run.outsideSince then fn(run) end
     local visit = db.zoneNow and db.zoneOpen[db.zoneNow] -- the zone you're in (see spend.VisitTick)
     if visit then fn(visit) end
+    if db.levelNow then fn(db.levelNow) end
     -- lifetime totals (opt-in, account-wide setting): this character and the whole account
     local acct = SimpleSessionTrackerAccountDB
     if acct and acct.lifetime == true and db.life and acct.life then fn(db.life); fn(acct.life) end
@@ -275,7 +277,7 @@ local function AddTo(tbl, key, v)
 end
 
 -- views: "session", "run" (the current dungeon run), "zone" (the visit to the zone you're in), "h:3" (a saved
--- run), "v:3" (a saved zone visit), "p:2" (a past session)
+-- run), "v:3" (a saved zone visit), "l:1" (a finished level), "p:2" (a past session)
 local function ViewSeg(v)
     if v == "session" then return db.session end
     if v == "run" then return db.run end
@@ -288,6 +290,7 @@ local function ViewSeg(v)
         i = tonumber(i)
         if kind == "h" then return db.history[i] end
         if kind == "v" then return db.visits[i] end
+        if kind == "l" then return db.levelLog[i] end
         if kind == "p" then return db.sessions[i] end
     end
 end
@@ -1814,6 +1817,41 @@ function spend.VisitTick()
     end
 end
 
+-- Levels: everything you do on a level is kept together, across sessions, and saved to the history as "Level 23"
+-- when you level up. Nothing shows while it's counting. The kill or quest that leveled you belongs to the level it
+-- finished. part = not all of the level was seen (the addon was new, or off when it started or ended).
+-- Runs last in the once-a-second work, so that last second is still booked to the old level.
+function spend.LevelEnd(seen)
+    local v = db.levelNow
+    db.levelNow = nil
+    if not v or (v.elapsed < 60 and v.xp == 0) then return end
+    v.ended, v.seen = v.seen or time(), nil
+    local lt = spend.lvlDone -- time played on it, pauses included
+    if not seen then v.part = true
+    elseif lt and lt.level == v.level then v.played, v.playedExact = lt.t, lt.exact end
+    table.insert(db.levelLog, 1, v)
+    ShiftView("l")
+end
+function spend.LevelLogTick()
+    local lvl, v = UnitLevel("player"), db.levelNow
+    if not spend.Seen(lvl) or type(lvl) ~= "number" or lvl < 1 then return end -- hidden: stay as we are
+    if v and v.level ~= lvl then
+        local seen = spend.levelOn == v.level and lvl > v.level
+        spend.LevelEnd(seen)
+        v = nil
+        spend.levelOn = seen and lvl or nil
+    end
+    if lvl >= MaxLevel() then return end -- no level left to finish
+    if not v then
+        local xp = UnitXP("player")
+        v = NewSegment("Level " .. lvl)
+        v.level = lvl
+        if spend.levelOn ~= lvl and not (spend.Seen(xp) and xp == 0) then v.part = true end
+        db.levelNow = v
+    end
+    spend.levelOn, v.seen = lvl, time()
+end
+
 -- your XP per hour over the last 10 minutes of the session (its once-a-minute samples); nil before that
 function spend.PaceNow()
     local ses = db.session
@@ -2217,6 +2255,7 @@ function spend.AddAfk(ses, dt)
     if db.run and not db.run.outsideSince and not db.run.waiting then spend.AfkAdd(db.run, dt, off) end
     local visit = ViewSeg("zone")
     if visit and not visit.waiting then spend.AfkAdd(visit, dt, off) end
+    if db.levelNow then spend.AfkAdd(db.levelNow, dt, off) end
     spend.AfkAdd(Today(), dt, off)
     for _, seg in ipairs(spend.lifeList) do spend.AfkAdd(seg, dt, 0) end -- lifetime's timer never pauses
 end
@@ -3084,11 +3123,19 @@ function spend.DungeonStatsTip(seg)
 end
 
 -- the summary shown when hovering a run in the history list
+-- a finished level: time played on it (the Time row stops while paused, this doesn't), and if part of it is missing
+function spend.LevelLines(seg)
+    if not seg.level then return end
+    if seg.played then TipLine("Played, pauses included", (seg.playedExact and "" or "~") .. Dur(seg.played)) end
+    if seg.part then GameTooltip:AddLine("Only part of this level was tracked.", 1, 0.82, 0, true) end
+end
+
 local function SegmentTip(seg)
     TipTitle(seg.name or "Session")
     TipLine("Started", When(seg.started))
     if seg.ended then TipLine("Ended", When(seg.ended)) end
     TipLine("Time", Dur(seg.elapsed))
+    spend.LevelLines(seg)
     pcall(spend.BestClearLine, seg)
     GameTooltip:AddLine(" ")
     TipLine("XP", Comma(seg.xp) .. "  |cff999999" .. Short(PerHourOf(seg, seg.xp)) .. "/hr|r")
@@ -3096,7 +3143,7 @@ local function SegmentTip(seg)
     TipLine("Loot (vendor)", Money(seg.loot) .. "  |cff999999(" .. seg.items .. ")|r")
     TipLine("Total", Money(seg.coin + seg.loot) .. "  |cff999999" .. Money(PerHourOf(seg, seg.coin + seg.loot), true) .. "/hr|r")
     TipLine("Kills", Comma(seg.kills))
-    if (seg.levels or 0) > 0 then TipLine("Levels gained", seg.levels) end
+    if (seg.levels or 0) > 0 and not seg.level then TipLine("Levels gained", seg.levels) end
     local sk = SkillList(seg)
     if next(seg.inc) or next(seg.exp) then TipLine("Net gold", SignedMoney(NetOf(seg))) end
     if seg.quests > 0 then TipLine("Quests", seg.quests .. "  |cff999999(" .. Comma(seg.questXP) .. " XP)|r") end
@@ -3307,6 +3354,8 @@ local function RowTip(r)
             TipTitle("Time: " .. SegmentName(db.view), "All your playing time since lifetime tracking started, while logged in. Pausing the session doesn't stop it.")
         elseif db.view:sub(1, 2) == "p:" then
             TipTitle("Time: past session", "A session from before your last reset.")
+        elseif db.view:sub(1, 2) == "l:" then
+            TipTitle("Time: " .. s.name, "A finished level: everything you did on it, across all sessions. Time counts only while logged in and not paused.")
         else
             if db.view:sub(1, 2) == "d:" then
                 TipTitle("Time: " .. SegmentName(db.view), "Everything you did on this day, across all sessions. Time counts only while logged in and not paused.")
@@ -3316,6 +3365,7 @@ local function RowTip(r)
         end
         TipLine("Started", When(s.started))
         if s.ended then TipLine("Ended", When(s.ended)) end
+        spend.LevelLines(s)
         if IsLive() and db.session.paused then
             GameTooltip:AddLine(not db.session.manual and "Paused while you're AFK: it resumes where it left off when you're back."
                 or "Paused: press > in the title bar to resume.", 1, 0.4, 0.4, true)
@@ -4213,12 +4263,13 @@ StaticPopupDialogs["SIMPLESESSIONTRACKER_RESET"] = {
 }
 
 StaticPopupDialogs["SIMPLESESSIONTRACKER_CLEARRUNS"] = {
-    text = "Delete all saved dungeon runs, zone visits and past sessions?\nYour current session isn't touched.",
+    text = "Delete all saved dungeon runs, zone visits, levels and past sessions?\nYour current session isn't touched.",
     button1 = YES or "Yes",
     button2 = NO or "No",
     OnAccept = function()
         wipe(db.history)
         wipe(db.visits)
+        wipe(db.levelLog)
         wipe(db.sessions)
         SetView(db.view)
         if menu and menu:IsShown() then spend.MenuFill() end -- the list was opened again meanwhile
@@ -4463,7 +4514,7 @@ local function BuildFrame()
     -- the tooltip shows only while the cursor is over the title text itself, not the empty bar
     local function TitleTip(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        TipTitle("Showing: " .. SegmentName(db.view), "Click to switch between the whole session, past sessions, your dungeon runs and zone visits."
+        TipTitle("Showing: " .. SegmentName(db.view), "Click to switch between the whole session, past sessions, your dungeon runs, zone visits and finished levels."
             .. (db.recordDungeons and "" or " Turn on \"Record dungeon runs\" in settings to save runs."))
         GameTooltip:AddLine(db.collapsed and "Double-click to show all rows again." or "Double-click to shrink the window to one line.", 0.6, 0.6, 0.6, true)
         GameTooltip:Show()
@@ -4624,10 +4675,12 @@ local function NormalList(Add, Mark)
     end
     menu.runPage = math.min(menu.runPage or 0, math.max(0, math.ceil(#db.history / PAGE) - 1))
     menu.zonePage = math.min(menu.zonePage or 0, math.max(0, math.ceil(#db.visits / PAGE) - 1))
+    menu.lvlPage = math.min(menu.lvlPage or 0, math.max(0, math.ceil(#db.levelLog / 5) - 1))
     menu.sesPage = math.min(menu.sesPage or 0, math.max(0, math.ceil(#db.sessions / PAGE) - 1))
-    local function Pager(count, key, what)
+    local function Pager(count, key, what, size)
         local page = menu[key]
-        local first, last = page * PAGE + 1, math.min(count, (page + 1) * PAGE)
+        size = size or PAGE
+        local first, last = page * size + 1, math.min(count, (page + 1) * size)
         return first, last, function()
             if page > 0 then
                 Add({ text = "|cff66ccff^ Newer " .. what .. "|r", page = { key, -1 } })
@@ -4660,6 +4713,16 @@ local function NormalList(Add, Mark)
         end
         more()
     end
+    if #db.levelLog > 0 then
+        Add({ text = "|cffffd100Levels|r  |cff888888" .. #db.levelLog .. "|r" })
+        local first, last, more = Pager(#db.levelLog, "lvlPage", "levels", 5) -- fewer: the list is long already
+        for i = first, last do
+            local l = db.levelLog[i]
+            local v = "l:" .. i
+            Add({ text = Mark(v) .. l.name .. (l.part and "  |cff888888part|r" or ""), right = Dur(l.elapsed) .. "  |cff888888" .. date("%b %d", l.ended or l.started) .. "|r", view = v, seg = l })
+        end
+        more()
+    end
     if #db.sessions > 0 then
         Add({ text = "|cffffd100Past sessions|r  |cff888888" .. #db.sessions .. "|r" })
         local first, last, more = Pager(#db.sessions, "sesPage", "sessions")
@@ -4673,7 +4736,7 @@ local function NormalList(Add, Mark)
     Add({ text = "|cffffd100Daily graph...|r", action = function() SetGraphShown(true) end })
     Add({ text = "|cffffd100Your characters|r", right = "|cff888888hover|r", tip = spend.AltsTip })
     Add({ text = "|cffffd100Copy as text...|r", action = function() spend.Try("copy as text", spend.ShowExport) end })
-    if #db.history > 0 or #db.visits > 0 or #db.sessions > 0 then
+    if #db.history > 0 or #db.visits > 0 or #db.levelLog > 0 or #db.sessions > 0 then
         Add({ text = "|cffff6666Delete history|r", clear = true })
     end
 end
@@ -5403,7 +5466,7 @@ end
 -- what can be followed minute by minute in the "This session" view (stored in the session's timeline)
 for _, k in ipairs({ "xp", "gold", "coin", "loot", "net", "kills", "quests", "deaths", "hk", "honor" }) do METRICS[k].session = true end
 
-spend.TICK = { "LevelTick", "FlightTick", "CampTick", "KillCheck", "RunGroupTick", "PvPTick", "ZoneTick", "VisitTick", "BrokerText" }
+spend.TICK = { "LevelTick", "FlightTick", "CampTick", "KillCheck", "RunGroupTick", "PvPTick", "ZoneTick", "VisitTick", "LevelLogTick", "BrokerText" }
 -- a past session's graph keeps at most this many points (evenly spread, the last one kept): enough for its
 -- graph, and the saved file stays small (a long session's minute-by-minute points were ~130 KB each)
 spend.PAST_TL = 180
@@ -5418,13 +5481,13 @@ function spend.Thin(tl, max)
 end
 -- how much history is kept: high enough that nobody misses it, so the saved file can't grow forever
 -- (lifetime totals are kept on their own and never shrink)
-spend.KEEP = { sessions = 300, runs = 1000, visits = 500, days = 730 }
+spend.KEEP = { sessions = 300, runs = 1000, visits = 500, levels = 200, days = 730 }
 -- once at login: past sessions' graphs thinned (saved before this), history past the limits dropped,
 -- data older versions left behind removed
 function spend.Cleanup()
     for _, p in ipairs(db.sessions or {}) do if type(p) == "table" then p.tl = spend.Thin(p.tl, spend.PAST_TL) end end
     local K = spend.KEEP
-    for _, l in ipairs({ { db.sessions, K.sessions }, { db.history, K.runs }, { db.visits, K.visits } }) do
+    for _, l in ipairs({ { db.sessions, K.sessions }, { db.history, K.runs }, { db.visits, K.visits }, { db.levelLog, K.levels } }) do
         local t, max = l[1], l[2]
         if type(t) == "table" then for i = #t, max + 1, -1 do t[i] = nil end end -- newest first: the oldest go
     end
@@ -5445,7 +5508,7 @@ function spend.Cleanup()
     -- pretend runs a pre-release test build added (/sst demo) never stay in your runs
     for i = #(db.history or {}), 1, -1 do if type(db.history[i]) == "table" and db.history[i].demo then table.remove(db.history, i) end end
     -- the window was showing a past session, run or day that's gone now: back to this session
-    if type(db.view) == "string" and db.view:match("^[hpdv]:") and not ViewSeg(db.view) then db.view = "session" end
+    if type(db.view) == "string" and db.view:match("^[hpdvl]:") and not ViewSeg(db.view) then db.view = "session" end
     db.mealDebug, db.mealLog = nil, nil -- old meal timer diagnostics, no longer used
     db.ahUndercutSilver = nil -- the 1 silver undercut option was dropped
     db.demoLog = nil -- self-test results from a pre-release test build
@@ -8129,6 +8192,7 @@ function spend.LevelTick()
     if not spend.Seen(lvl) then lvl = lt and lt.level end -- hidden: the level it was
     if not lvl then return end
     if not lt or lt.level ~= lvl then
+        spend.lvlDone = lt -- for the finished level's entry (spend.LevelEnd)
         -- seen the level-up happen (not a first look after logging in): the count starts exactly at 0
         db.lvlTime = { level = lvl, t = 0, exact = dt > 0 and lt and lt.level == lvl - 1 or false }
         return
@@ -8152,6 +8216,7 @@ ev:SetScript("OnUpdate", function(_, dt)
         if run and not run.outsideSince and not run.waiting then AddTime(run, dt) end
         local visit = db.zoneNow and db.zoneOpen[db.zoneNow]
         if visit and not visit.waiting then AddTime(visit, dt) end
+        if db.levelNow then AddTime(db.levelNow, dt) end
         AddTime(Today(), dt)
     end
     -- lifetime totals never pause: pausing stops only the session (and today / the run with it)
@@ -8623,6 +8688,8 @@ ev:SetScript("OnEvent", function(_, event, ...)
             for _, h in ipairs(db.history) do Fill(h) end
             for _, v in ipairs(db.visits) do Fill(v) end
             for _, v in pairs(db.zoneOpen) do Fill(v) end
+            for _, v in ipairs(db.levelLog) do Fill(v) end
+            if db.levelNow then Fill(db.levelNow) end
             for _, p in ipairs(db.sessions) do Fill(p) end
             for k, d in pairs(db.days) do Fill(d); d.day = k end
             if type(db.view) ~= "string" then db.view = "session" end
@@ -8874,6 +8941,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "TIME_PLAYED_MSG" then
         local _, atLevel = ...
         local lvl = spend.MyLevel()
+        if lvl and db.lvlTime and db.lvlTime.level ~= lvl then spend.lvlDone = db.lvlTime end
         if lvl and tonumber(atLevel) then db.lvlTime = { level = lvl, t = tonumber(atLevel), exact = true } end
     elseif event == "PLAYER_FLAGS_CHANGED" then
         spend.AfkCheck()

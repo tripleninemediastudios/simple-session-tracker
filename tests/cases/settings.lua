@@ -14,7 +14,7 @@ local function Sliders(win)
 end
 -- everything a setting could change, as text (the parts that move on their own left out)
 local SKIP = { session = true, days = true, lastSeen = true, goldLog = true, chars = true, life = true, pos = true, lvlTime = true, weekShown = true,
-    zoneOpen = true, visits = true }
+    zoneOpen = true, visits = true, levelNow = true }
 local function Settings()
     local out = {}
     local function Walk(t, path)

@@ -1,6 +1,6 @@
 -- Simple Session Tracker: search the history.
 -- The box at the top of the list under the window title filters your saved dungeon and battleground runs, zone
--- visits and past sessions as you type: by zone, dungeon, boss, mob, looted item or date. Every word has to be
+-- visits, levels and past sessions as you type: by zone, dungeon, boss, mob, looted item or date. Every word has to be
 -- found somewhere in the entry. What you type is always plain text, never a Lua pattern.
 -- It only reads the saved history. The texts to search are built on the first search and dropped when the list closes.
 local _, ns = ...
@@ -12,6 +12,7 @@ local BOX_H = 24
 local KINDS = {
     { k = "h", list = "history", title = "Dungeon & battleground runs", what = "runs" },
     { k = "v", list = "visits", title = "Zone visits", what = "visits" },
+    { k = "l", list = "levelLog", title = "Levels", what = "levels" },
     { k = "p", list = "sessions", title = "Past sessions", what = "sessions" },
 }
 -- loot and XP lines that aren't a mob or a place
