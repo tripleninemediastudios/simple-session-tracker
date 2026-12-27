@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Boats and zeppelins: at a dock, a bar like the flight timer counts down until the next one arrives and says where it goes. It hides while the ship is at the dock. Times are worked out from the server's clock and marked ~ as an estimate; ride a ship once and it's set exactly. Turn it off under Settings > Timer bars.
 - Fix: auction sales no longer show up as Mail from players when the mailbox is still loading item names. Mail gold now goes to the right line in Net gold.
 - Fix: an expired auction you can't take because your bags are full counts as one failed auction, not two, when you try again.
 - Fix: a mail whose subject the game hides no longer causes an error when you take it.
