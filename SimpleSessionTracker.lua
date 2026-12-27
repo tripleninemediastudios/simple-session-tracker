@@ -3347,7 +3347,7 @@ local function RowTip(r)
             TipTitle("Time: " .. s.name, "Time spent in this battleground. It's saved to the run history when you leave.")
         elseif db.view == "run" then
             TipTitle("Time: " .. s.name, (s.waiting and "|cffffd100Waiting for the first kill: the timer starts then.|r " or "")
-                .. "Time spent inside this dungeon run, from the first kill. Leaving pauses it (walk back in to carry on). It ends and is saved to the run history when every boss is down (see the Bosses row), on an instance reset, after 90 min outside, or with /sst endrun.")
+                .. "Time spent inside this dungeon run, from the first kill. Leaving pauses it (walk back in to carry on). It ends and is saved to the run history when every boss is down (see the Bosses row), when you leave after the final boss, on an instance reset, after 90 min outside, or with /sst endrun.")
         elseif db.view == "zone" then
             TipTitle("Time: " .. s.name, (s.waiting and "|cffffd100Waiting for the first kill, XP or looted gold: the timer starts then.|r " or "")
                 .. "Time in this zone on this visit. It's saved to the zone visits when you've been gone 5 minutes; come back sooner and it carries on. The window follows you to the next zone.")
@@ -4980,11 +4980,12 @@ function spend.RunStart()
     end
 end
 
-FinishRun = function()
+FinishRun = function(shut) -- shut: ended on purpose, so walking back into the same copy doesn't bring it back
     local run = db.run
     if not run then return end
     db.run = nil
     local leftAt = run.outsideSince
+    run.shut = shut or nil
     run.ended = run.outsideSince or spend.loggedOutAt or time() -- a paused run ended when you left, not when the pause ran out
     run.outsideSince, run.resumedFrom, run.viewBack, run.finalOut, run.backAt, run.copyNew = nil, nil, nil, nil, nil, nil
     local saved = run.elapsed >= 30 or next(run.bosses or {}) ~= nil -- a boss kill is always kept (a lone boss is the first kill: no time yet)
@@ -5322,7 +5323,7 @@ end
 -- (or, with every boss down, there's nothing left to record)
 function spend.CopyReopen(run, copy)
     local h = run.waiting and db.history[1]
-    if not (h and not h.pvp and h.copy == copy and h.id == run.id and time() - (h.ended or 0) < RUN_GRACE) then return end
+    if not (h and not h.pvp and not h.shut and h.copy == copy and h.id == run.id and time() - (h.ended or 0) < RUN_GRACE) then return end
     local killed, total = spend.BossCount(h)
     local shown = db.view == "run"
     if killed and killed >= total then
@@ -6963,7 +6964,7 @@ local function BuildOptions()
     Section("Tracking")
     Box("Record dungeon runs", function() return db.recordDungeons end, function(v)
         db.recordDungeons = v
-        if v then CheckZone() elseif db.run and not db.run.pvp then FinishRun() end
+        if v then CheckZone() elseif db.run and not db.run.pvp then FinishRun(true) end
     end, "Track each dungeon or raid run on its own while the session and the day keep counting too. The window shows the run while you're inside and goes back to the session when you leave.")
     Box("Post a summary to my group", function() return db.runSummary end, function(v) db.runSummary = v end,
         "When a dungeon run ends, post one line to your party: time, XP, loot and kills, with per-hour rates. Never in a raid. Off by default.", 18)
@@ -7776,7 +7777,7 @@ function spend.ShipTip(more)
     if not cur then return end
     local r = cur.r
     TipTitle(r.kind .. " to " .. spend.ShipTo(r, cur.i), "Time until it arrives at this dock. "
-        .. (known and "Set by a ride of yours, so it's right to a second or two." or "An estimate from the server's clock, usually within 10 seconds. Ride it once and it's set exactly.") .. (more or ""))
+        .. (known and "Set by a ride of yours, so it's right to a second or two." or "An estimate from the server's clock, usually right to a few seconds. Ride it once and it's set exactly.") .. (more or ""))
     TipLine("Stays at the dock", Dur(cur.stop.stay))
     TipLine("Comes by every", string.format("%d:%02d", math.floor(r.period / 60), math.floor(r.period % 60)))
     for _, o in ipairs(spend.ShipList()) do -- the other ships close by
@@ -8983,12 +8984,12 @@ ev:SetScript("OnEvent", function(_, event, ...)
         -- doesn't leave an old time behind; never earlier than the run's own start)
         spend.loggedOutAt = isInitialLogin and db.lastSeen and math.max(db.lastSeen, db.run and db.run.started or 0) or nil
         if isInitialLogin and db.resetOnLogin then
-            if db.run then FinishRun() end
+            if db.run then FinishRun(true) end
             ArchiveSession()
             NewSession()
             print(TAG .. "new session started (reset on login is on).")
         end
-        if db.run and not (db.run.pvp and db.recordPvP or not db.run.pvp and db.recordDungeons) then FinishRun() end
+        if db.run and not (db.run.pvp and db.recordPvP or not db.run.pvp and db.recordDungeons) then FinishRun(true) end
         spend.seenReady = true -- the logout time has been read: lastSeen can now be refreshed
         CheckZone()
         local _, kind = IsInInstance()
@@ -9376,7 +9377,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "endrun" then
         if db.run then
             local pvp = db.run.pvp
-            FinishRun()
+            FinishRun(true)
             if not pvp then CheckZone() end
         else print(TAG .. "no dungeon run is open.") end -- still inside: a new run waits for its first kill
     elseif cmd == "runs" or cmd == "history" then
