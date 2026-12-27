@@ -40,6 +40,7 @@
 - Fix: quest gold counts as Quest rewards every time. It could land under Looted coin (or Vendor sales, or Other mail), and the coin you looted next was then called quest gold.
 - Fix: after a trade at the mailbox or a vendor, gold from that window goes to the right line again.
 - Fix: buying from a vendor after selling a damaged item no longer counts part of the price as repairs.
+- Fix: repairing while your junk is being sold shows under Repairs. The game can take the repair cost out of the gold of a sale, and it was missing from both lines.
 - Fix: on the auction house, a plain bid shows as bought only once you win it. A lost bid used to stay under Bought.
 - Fix: a fight while the timer is paused, or the part of one from before a reset, no longer adds combat time the session never counted. Lifetime totals still count all of it.
 - Fix: asking to land early on a flight path no longer saves the short flight as that route's time.

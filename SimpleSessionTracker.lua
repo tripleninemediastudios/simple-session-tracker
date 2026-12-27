@@ -1222,7 +1222,7 @@ function spend.Install()
     -- (each also feeds the Auction house row: deposits, buys and cancels per item)
     local ah = spend.ah
     -- remember the item put in the auction slot (the slot can be empty again by the time the post goes through)
-    spend.Hook("RepairAllItems", function() spend.repairAt = GetTime() end)
+    spend.Hook("RepairAllItems", function(guild) spend.repairAt = GetTime(); spend.Try("net gold", spend.RepairAsked, guild) end)
     spend.Hook("TakeTaxiNode", function(index) spend.FlightTaken(index) end)
     -- flights a talk option starts, not the flight map (druids in Moonglade): see spend.GossipPicked
     -- an option ID and a place in the list are different numbers: kept apart ("o" / "i") so keys stay stable
@@ -2506,6 +2506,28 @@ function spend.QuestPaid(money)
     return true
 end
 
+-- "Repair all" was asked for. Its charge can land folded into the gold of a sale: then there's only a smaller gain
+-- and no cost to see. A moment later, what wasn't booked of the repair goes to Repairs, and back to the sales.
+function spend.RepairAsked(guild)
+    local cost = GetRepairAllCost and spend.RepairCost() or 0 -- still the old cost: the answer isn't in yet
+    if spend.repair or guild or not db or cost <= 0 then return end
+    local r = { paid = 0, tables = {}, zone = spend.ZoneName() }
+    Each(function(t) r.tables[#r.tables + 1] = t end)
+    spend.repair = r
+    C_Timer.After(3, function()
+        spend.repair = nil
+        local open = ctxOpen and moneyCtx == "merchant"
+        local left = open and spend.RepairCost() or 0
+        local missing = cost - left - r.paid
+        if not (db and r.done and r.sold) or r.other or missing <= 0 then return end
+        for _, t in ipairs(r.tables) do AddTo(t.inc, "Vendor sales", missing); AddTo(t.exp, "Repairs", missing) end
+        spend.Try("net gold", spend.Det, "Repairs", r.zone, missing, r.paid > 0 and 0 or 1)
+        spend.Try("net gold", spend.Ledger, 0, "merchant", 0, { { "Vendor sales", missing }, { "Repairs", missing } }, "repair")
+        if open then lastRepairCost = left end -- paid: the next buy isn't a repair
+        Render()
+    end)
+end
+
 local function OnMoneyChanged()
     local now = GetMoney()
     if issecretvalue and issecretvalue(now) then return end -- hidden: the next change counts it
@@ -2567,7 +2589,10 @@ local function OnMoneyChanged()
             end
         elseif rest > 0 then
             parts = { { INC_LABEL[ctx] or spend.LootLabel(rest), rest } }
-            if ctx == "merchant" then spend.Try("net gold", spend.SaleIncome, rest) end
+            if ctx == "merchant" then
+                spend.Try("net gold", spend.SaleIncome, rest)
+                if spend.repair then spend.repair.sold = true end
+            end
             spend.Try("net gold", spend.CtxDet, ctx, rest)
             if q == 0 and ctx ~= "trade" and parts[1][1] ~= spend.PICK then spend.GainNote(rest, parts[1][1]) end
         end
@@ -2580,6 +2605,11 @@ local function OnMoneyChanged()
             lastRepairCost = rc
         end
         local rest = cost - repair
+        local asked = ctx == "merchant" and spend.repair
+        if asked then
+            asked.paid = asked.paid + repair
+            if repair > 0 and rest == 0 then asked.sold = true end -- less than the repair cost: a sale is in it
+        end
         local parts = {}
         if repair > 0 then
             parts[#parts + 1] = { "Repairs", repair }
@@ -2604,6 +2634,7 @@ local function OnMoneyChanged()
         spend.tags = keep
         if rest > 0 then
             parts[#parts + 1] = { EXP_LABEL[ctx] or "Other", rest }
+            if asked then asked.other = true end -- a cost nothing explains: it may be the repair itself
             spend.Try("net gold", spend.CtxDet, ctx, rest, true)
         end
         spend.Try("net gold", spend.Ledger, delta, ctx, 0, parts)
@@ -9163,6 +9194,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "TRANSMOGRIFY_OPEN" or event == "TRANSMOGRIFY_CLOSE" then
         SetMoneyContext("transmog", event == "TRANSMOGRIFY_OPEN")
     elseif event == "UPDATE_INVENTORY_DURABILITY" then
+        if spend.repair then spend.repair.done = true end
         if ctxOpen and moneyCtx == "merchant" and GetRepairAllCost and lastRepairCost == nil then lastRepairCost = spend.RepairCost() end
     elseif event == "CHAT_MSG_COMBAT_FACTION_CHANGE" then
         local msg = ...
