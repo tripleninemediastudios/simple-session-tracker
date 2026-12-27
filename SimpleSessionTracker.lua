@@ -7646,7 +7646,7 @@ end
 
 -- Boats and zeppelins: at a dock, how long until the next one arrives (nothing while it's there). A ship runs a fixed
 -- loop on the server's clock (ShipTimes.lua), so no ride is needed. The loop lengths can be a hair off, which adds up to
--- several seconds: an estimate ("~") until you've ridden it once. Then the moment it pulled away from the dock corrects it.
+-- as much as 45 seconds: an estimate ("~") until you've ridden it once. Then the moment it pulled away from the dock corrects it.
 spend.ship = { DOCK = 75, WRAP = 4294967.296 } -- DOCK: yards from the ship's place; WRAP: the clock starts over (2^32 ms)
 function spend.ShipList()
     local sh = spend.ship
@@ -7701,7 +7701,7 @@ function spend.ShipRide(r, stop, left, tower)
     local since = left % sh.WRAP
     local err = (since - stop.arrive - stop.stay + r.period / 2) % r.period - r.period / 2
     -- far off: believed only when a second ride says the same
-    if math.abs(err) > (tower and 15 or 45) and not (sh.odd and sh.odd.id == r.id and math.abs(sh.odd.err - err) < 4) then
+    if math.abs(err) > (tower and 15 or 60) and not (sh.odd and sh.odd.id == r.id and math.abs(sh.odd.err - err) < 4) then
         sh.odd = { id = r.id, err = err }
         return
     end

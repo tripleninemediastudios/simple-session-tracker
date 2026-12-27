@@ -14,6 +14,12 @@ import csv, math, os, sys
 
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'ShipTimes.lua')
 SPEED, ACCEL = 30.0, 1.0
+# (route, game version) -> loop length measured in game: how far off a ride was, spread over the loops since the clock
+# last started over. The worked-out length can be a few thousandths of a second too long, 30 seconds after five weeks.
+MEASURED = {
+    ('menethil-theramore', '16001'): 329.31491,
+    ('stormwind-auberdine', '16001'): 247.06851,
+}
 STEPS = 1000  # pieces per stretch of curve when measuring it
 # path ID -> name of the route, kind, and its docks in the order the path visits them: (name, area ID)
 ROUTES = {
@@ -121,6 +127,9 @@ def main():
             if first and first[path] == nodes:
                 continue
             period, stops = loop(nodes)
+            real = MEASURED.get((key, version), period)
+            assert abs(real - period) < 0.01, key
+            period = real
             assert len(stops) == len(docks), key
             lines.append('    { id = "%s", since = %s, kind = "%s", period = %.5f, stops = {' % (key, version, kind, period))
             for (t, n), (dock, area) in zip(stops, docks):
