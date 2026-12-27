@@ -137,6 +137,23 @@ test("out after the final boss and back into the same copy: that run carries on"
     check("reset: a new run", db.run.xp, 7); check("one saved", #db.history, 1)
 end)
 
+test("a run you ended yourself stays ended, also in the same copy", function()
+    Login(); Enter(); Cast(111); Kill("Test Inmate", 50); Advance(60); Slash("/sst endrun"); check("saved", #db.history, 1)
+    Cast(111); check("not back", #db.history, 1); check("a new one", db.run.xp, 0); Kill("Test Inmate", 7); check("counts apart", db.run.xp, 7)
+    Advance(60); Out(); Slash("/sst endrun"); Reload(); Enter(); Cast(111); check("ended outside, after a reload", #db.history, 2)
+end)
+
+test("reset on login: the run from before doesn't come back in the same copy", function()
+    Login(); db.resetOnLogin = true; Enter(); Cast(111); Kill("Test Inmate", 50); Advance(60); Relog(120)
+    check("saved", #db.history, 1); Cast(111); check("still", #db.history, 1); check("fresh", db.run.xp, 0)
+end)
+
+test("recording turned off and on: the run from before doesn't come back", function()
+    Login(); Enter(); Cast(111); Kill("Test Inmate", 50); Advance(60)
+    db.recordDungeons = false; Reload(); check("saved", #db.history, 1)
+    db.recordDungeons = true; Reload(); Cast(111); check("still", #db.history, 1)
+end)
+
 test("reading an older run when one carries on: it stays open", function()
     Login(); Zone("Deadmines", { kind = "party", id = 36 }); Kill("Defias Miner", 9); Advance(60); Slash("/sst endrun"); Out()
     Enter(); Cast(111); Kill("Test Inmate", 50); Advance(40); Boss(2760); Out(); Enter()
