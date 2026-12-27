@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.8.0
 
 - Boats and zeppelins: at a dock, a bar like the flight timer counts down until the next one arrives and says where it goes. It hides while the ship is at the dock. On board, it counts down to the next dock, from a few seconds after the ship leaves. Times are worked out from the server's clock and marked ~ as an estimate; ride a ship once and it's set exactly. Turn it off under Settings > Timer bars.
 - Fix: dungeon runs start over when someone else resets the dungeon. SST now reads which copy of the dungeon you're in from your own spells, so the first one you cast in a new copy saves the old run (ended when you left) and starts a new one. Once the final boss is down, walking out saves the run; walk back into the same copy and it carries on.

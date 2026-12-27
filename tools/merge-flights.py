@@ -4,6 +4,7 @@ Reads the flight log from your SimpleSessionTracker SavedVariables (written in g
 leaves your PC), then:
   - adds routes FlightTimes.lua doesn't have yet
   - replaces a built-in time with your measured one when they differ
+A time far shorter than the one in the file is left out: most likely a flight that landed early.
 Times in the log are at normal flight speed, and only from characters whose speed SST is sure of (the
 Frequent Flier buff shows, or several flights agree), so the list stays right for everyone. Times saved
 before the log existed are left out: their speed is unknown.
@@ -100,6 +101,10 @@ def main():
     added = changed = same = 0
     for (fac, route), v in sorted(mine.items()):
         old = data[fac].get(route)
+        ref = old or est.get(fac, {}).get(route)
+        if ref and v < ref * 0.75:
+            print('  ? %-8s %-70s %ds, not %ds: too short, left out (landed early?)' % (fac, route, ref, v))
+            continue
         if old is None:
             added += 1
             print('  + %-8s %-70s %ds' % (fac, route, v))
