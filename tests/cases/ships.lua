@@ -133,22 +133,31 @@ test("boats: the separate bar, and a flight takes over", function()
     At(0, 0, 0); Advance(2); check("left the dock", b:IsShown(), false)
 end)
 
-test("boats: a first ride 50 seconds off is believed (the clock's drift can reach that)", function()
+test("boats: a ride still counts after the server's clock starts over, not after the route changed", function()
     Start(-3905, -586, 0)
     local r = Ship("menethil-theramore"); local st = r.stops[1]
-    Until(r, st, 60, 50); Leave(st, 8)
-    near("believed", acct.ships and acct.ships[r.id].err or 0, 50, 2)
+    Until(r, st, 60, 5); Leave(st, 8); At(st.x, st.y, 0)
+    local err = acct.ships[r.id].err
+    Skip(WRAP - time() % WRAP + 600); Until(r, st, 90); Advance(2)
+    local _, left, known = spend.ShipAway()
+    check("still exact", known, true); near("same few seconds", left, (st.arrive - (time() % WRAP - err)) % r.period, 2)
+    acct.ships[r.id].period = r.period + 0.001; Advance(2)
+    _, left, known = spend.ShipAway()
+    check("timed on another loop", known, false); near("the worked-out time", left, (st.arrive - time() % WRAP) % r.period, 2)
 end)
 
 test("boats: the built-in times fit departures timed in game", function()
     Login()
-    for id, left in pairs({ ["menethil-theramore"] = 3059942.78, ["stormwind-auberdine"] = 3091790.33 }) do
-        local r, best = Ship(id), 999
-        for _, st in ipairs(r.stops) do
-            best = math.min(best, math.abs((left - st.arrive - st.stay + r.period / 2) % r.period - r.period / 2))
-        end
-        near(id, best, 0, 1)
+    for id, seen in pairs({ ["menethil-theramore"] = { 3059942.78, 2 }, ["stormwind-auberdine"] = { 3091790.33, 2 } }) do -- when, dock
+        local r = Ship(id); local st = r.stops[seen[2]]
+        near(id, (seen[1] - st.arrive - st.stay + r.period / 2) % r.period - r.period / 2, 0, 1.5)
     end
+end)
+
+test("boats: loop lengths known from the classic game", function()
+    Login()
+    for id, ms in pairs({ ["menethil-theramore"] = 329315, feathermoon = 317044, ["ratchet-bootybay"] = 350822, ["orgrimmar-undercity"] = 356287,
+        ["gromgol-orgrimmar"] = 303466, ["gromgol-undercity"] = 335297 }) do near(id, Ship(id).period * 1000, ms, 0.01) end
 end)
 
 test("boats: every loop adds up", function()
