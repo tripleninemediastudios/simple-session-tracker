@@ -5334,7 +5334,8 @@ function spend.CopyReopen(run, copy)
         h.ended = nil
         h.reopened = true
         db.run = h
-        db.view = "run"
+        local i = tonumber(tostring(db.view):match("^h:(%d+)$")) -- looking at the history: the same entry stays open
+        if i then db.view = i > 1 and "h:" .. (i - 1) or "run" end
         print(TAG .. "same copy of " .. h.name .. " as before: that run carries on.")
     end
     SetView(db.view)
@@ -5364,7 +5365,7 @@ function spend.CopyFound(copy, instMap)
         return
     end
     if not run.resumedFrom then return end -- you haven't been outside, so it can't be another copy
-    print(TAG .. "a new copy of " .. run.name .. " (reset, or another wing): that run is saved, a new one starts.")
+    print(TAG .. "a new copy of " .. run.name .. " (reset, or another wing): the old run is saved, a new one starts.")
     run.outsideSince = run.resumedFrom -- the old run ended when you left, not now
     FinishRun()
     CheckZone()
@@ -7694,12 +7695,13 @@ function spend.ShipTo(r, i)
     return table.concat(to, ", ")
 end
 -- the ship you're riding pulled away from this dock at `left`: how far off the clock was
-function spend.ShipRide(r, stop, left)
+-- (tower: two zeppelins share it, so a ride that doesn't fit well may be the other one's)
+function spend.ShipRide(r, stop, left, tower)
     local sh, acct = spend.ship, SimpleSessionTrackerAccountDB
     local since = left % sh.WRAP
     local err = (since - stop.arrive - stop.stay + r.period / 2) % r.period - r.period / 2
     -- far off: believed only when a second ride says the same
-    if math.abs(err) > 45 and not (sh.odd and sh.odd.id == r.id and math.abs(sh.odd.err - err) < 4) then
+    if math.abs(err) > (tower and 15 or 45) and not (sh.odd and sh.odd.id == r.id and math.abs(sh.odd.err - err) < 4) then
         sh.odd = { id = r.id, err = err }
         return
     end
@@ -7717,11 +7719,15 @@ function spend.ShipTick()
     local taxi = UnitOnTaxi and UnitOnTaxi("player")
     local x, y, _, map = UnitPosition("player")
     if not (spend.Seen(taxi) and spend.Seen(x) and spend.Seen(y) and spend.Seen(map)) or taxi or type(x) ~= "number" or type(y) ~= "number" then sh.x = nil; return end
-    local best, bestD
+    local best, bestD, near, nearD, docks = nil, nil, nil, nil, 0
     for _, r in ipairs(list) do
         for i, st in ipairs(r.stops) do
             if st.map == map then
                 local d = math.sqrt((x - st.x) ^ 2 + (y - st.y) ^ 2)
+                if d <= sh.DOCK + 15 then
+                    docks = docks + 1
+                    if not near or d < nearD then near, nearD = { r = r, stop = st }, d end -- the one you'd be riding
+                end
                 if d <= sh.DOCK + (was and was.stop == st and 15 or 0) then
                     local rank = d - (was and was.stop == st and 8 or 0) -- two zeppelins at one tower: no flipping back and forth
                     if not best or rank < bestD then best, bestD = { r = r, i = i, stop = st }, rank end
@@ -7739,7 +7745,7 @@ function spend.ShipTick()
         sh.run = gain and gain > 0.7 and gain < 1.3 and (sh.run or 0) + 1 or 0
         sh.v, sh.dt = v, dt
         local clock = sh.run == 3 and v < 12 and spend.SafeNum(GetServerTime and GetServerTime())
-        if clock then spend.ShipRide(best.r, best.stop, clock - dt / 2 - v) end
+        if clock and near then spend.ShipRide(near.r, near.stop, clock - dt / 2 - v, docks > 1) end
     else sh.v, sh.dt, sh.run = nil, nil, 0 end
     sh.x, sh.y, sh.map, sh.t = x, y, map, now
     if db.flightBar and spend.ShipAway() and not (spend.flightBar and spend.flightBar:IsShown()) then spend.FlightBar():Show() end
