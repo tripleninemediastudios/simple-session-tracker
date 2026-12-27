@@ -10,6 +10,7 @@ copy /Y "%~dp0Reminders.lua" "%DEST%\" >nul
 copy /Y "%~dp0Group.lua" "%DEST%\" >nul
 copy /Y "%~dp0Search.lua" "%DEST%\" >nul
 copy /Y "%~dp0FlightTimes.lua" "%DEST%\" >nul
+copy /Y "%~dp0ShipTimes.lua" "%DEST%\" >nul
 copy /Y "%~dp0BossData.lua" "%DEST%\" >nul
 copy /Y "%~dp0icon.tga" "%DEST%\" >nul
 echo Installed to %DEST%. Type /reload in game (restart the game when a new file was added).

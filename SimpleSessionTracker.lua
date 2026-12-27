@@ -53,6 +53,7 @@ local DEFAULTS = {
     remindChat = false, -- reminders also as a chat line
     remindMin = 2, -- "about to run out": minutes left
     flightTimer = true,
+    shipTimer = true, -- at a dock: time until the boat or zeppelin arrives
     flightBar = false,
     countAltMail = false, -- gold mailed between your own characters is a transfer: not in Net gold unless turned on
     campTimer = true, -- sleeping bag bar
@@ -4288,7 +4289,7 @@ local function RestoreDefaults()
     db.xpAtMax = nil -- the XP row hides at max level again
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "recordZones", "showLimits", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahSource", "ahUndercut", "prTips", "prMargin", "remindGather", "remindRest", "remindFed", "remindChat", "remindMin", "groupShare", "runSummary" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "shipTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "recordZones", "showLimits", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahSource", "ahUndercut", "prTips", "prMargin", "remindGather", "remindRest", "remindFed", "remindChat", "remindMin", "groupShare", "runSummary" }) do
         db[k] = DEFAULTS[k]
     end
     if spend.GroupApply then spend.Try("group", spend.GroupApply) end
@@ -5466,7 +5467,7 @@ end
 -- what can be followed minute by minute in the "This session" view (stored in the session's timeline)
 for _, k in ipairs({ "xp", "gold", "coin", "loot", "net", "kills", "quests", "deaths", "hk", "honor" }) do METRICS[k].session = true end
 
-spend.TICK = { "LevelTick", "FlightTick", "CampTick", "KillCheck", "RunGroupTick", "PvPTick", "ZoneTick", "VisitTick", "LevelLogTick", "BrokerText" }
+spend.TICK = { "LevelTick", "FlightTick", "ShipTick", "CampTick", "KillCheck", "RunGroupTick", "PvPTick", "ZoneTick", "VisitTick", "LevelLogTick", "BrokerText" }
 -- a past session's graph keeps at most this many points (evenly spread, the last one kept): enough for its
 -- graph, and the saved file stays small (a long session's minute-by-minute points were ~130 KB each)
 spend.PAST_TL = 180
@@ -6799,6 +6800,11 @@ local function BuildOptions()
         if not v and spend.flightBar then spend.flightBar:Hide() end
         Render()
     end, "On a flight path: where you're going and the time left. Each route is learned the first time you fly it (for all your characters).")
+    Box("Boats & zeppelins", function() return db.shipTimer end, function(v)
+        db.shipTimer = v
+        if v then spend.Try("boat timer", spend.ShipTick) end
+        Render()
+    end, "At a dock: how long until the next boat or zeppelin arrives, and where it goes. Nothing shows while it's at the dock. ~ marks an estimate; ride it once and it's exact.")
     Box("Sleeping bag", function() return db.campTimer end, function(v)
         db.campTimer = v
         if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
@@ -7271,12 +7277,22 @@ function spend.FlightBar()
     b:SetScript("OnShow", function(self) self.acc = nil end) -- shown again: drawn right away
     b:SetScript("OnUpdate", function(self, el)
         local f = spend.flight.cur
-        if not f then self:Hide(); return end
+        if not (f or db.flightBar and spend.ship.cur) then self:Hide(); return end
         self.acc = (self.acc or 1) + el
         if self.acc < 0.1 then return end -- ten times a second is smooth enough (the first one right away)
         self.acc = 0
-        local t = GetTime() - f.start
         local full = self:GetWidth() - 4
+        if not f then -- waiting for a boat: the same bar
+            local label, value, pct, known = spend.ShipText()
+            if not label then self:Hide(); return end -- it's here
+            self.text:SetText(label)
+            spend.SetApprox(self.time, value, not known)
+            self.fill:SetColorTexture(0.25, 0.75, 0.70, 0.9)
+            self.fill:SetWidth(math.max(1, full * pct))
+            return
+        end
+        self.fill:SetColorTexture(0.30, 0.65, 1.00, 0.9)
+        local t = GetTime() - f.start
         if f.len then
             local left = math.max(0, f.len - t)
             spend.SetApprox(self.time, string.format("%d:%02d", math.floor(left / 60), math.floor(left % 60)), not f.known)
@@ -7288,7 +7304,10 @@ function spend.FlightBar()
     end)
     b:SetScript("OnEnter", function(self)
         local f = spend.flight.cur
-        if not f then return end
+        if not f then
+            if spend.ShipAway() then GameTooltip:SetOwner(self, "ANCHOR_BOTTOM"); spend.ShipTip(" Drag to move the bar."); GameTooltip:Show() end
+            return
+        end
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         TipTitle("Flight: " .. f.from .. " to " .. f.to, spend.FlightTipText(f) .. " Drag to move the bar.")
         GameTooltip:Show()
@@ -7321,6 +7340,10 @@ function spend.FlightRowFrame()
     fr:SetScript("OnEnter", function(self)
         if not spend.FlightNow() and spend.CampNow() then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.CampTip(); GameTooltip:Show()
+            return
+        end
+        if not spend.FlightNow() and spend.ShipNow() then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.ShipTip(); GameTooltip:Show()
             return
         end
         if not spend.FlightNow() and spend.CraftNow() then
@@ -7539,6 +7562,151 @@ function spend.FlightResume()
         b:Show()
     end
     return true
+end
+
+-- Boats and zeppelins: at a dock, how long until the next one arrives (nothing while it's there). A ship runs a fixed
+-- loop on the server's clock (ShipTimes.lua), so no ride is needed. The loop lengths can be a hair off, which adds up to
+-- several seconds: an estimate ("~") until you've ridden it once. Then the moment it pulled away from the dock corrects it.
+spend.ship = { DOCK = 75, WRAP = 4294967.296 } -- DOCK: yards from the ship's place; WRAP: the clock starts over (2^32 ms)
+function spend.ShipList()
+    local sh = spend.ship
+    if sh.list then return sh.list end
+    sh.list = {}
+    local ok, _, _, _, ver = pcall(GetBuildInfo)
+    if not ok or type(ver) ~= "number" or ver < 16000 or ver >= 20000 then return sh.list end -- other versions have other boats
+    local at = {}
+    for _, r in ipairs(SimpleSessionTrackerShips or {}) do
+        if ver >= r.since then
+            at[r.id] = at[r.id] or #sh.list + 1
+            sh.list[at[r.id]] = r
+        end
+    end
+    return sh.list
+end
+-- seconds into the ship's loop, and whether a ride of yours backs it
+function spend.ShipPhase(r, now)
+    local sh = spend.ship
+    local since, turn = now % sh.WRAP, math.floor(now / sh.WRAP)
+    local acct = SimpleSessionTrackerAccountDB
+    local c = acct and acct.ships and acct.ships[r.id]
+    if not (c and c.period == r.period) then return since % r.period, false end
+    -- a small error grows with the clock (the loop's length is a hair off); a big one is something else, and stays as it is
+    local grows = math.abs(c.err / c.since * r.period) < 0.004
+    if c.turn == turn and not (grows and c.since > 864000) then return (since - c.err) % r.period, true end
+    if grows and c.since > 864000 then return (since - c.err / c.since * since) % r.period, true end
+    return since % r.period, false
+end
+-- seconds until it arrives at this dock; nil while it's there
+function spend.ShipLeft(r, stop)
+    local now = spend.SafeNum(GetServerTime and GetServerTime())
+    if not now then return nil end
+    local phase, known = spend.ShipPhase(r, now)
+    if (phase - stop.arrive) % r.period < stop.stay then return nil end
+    return (stop.arrive - phase) % r.period, known
+end
+-- where it goes from this dock, next stop first
+function spend.ShipTo(r, i)
+    local to = {}
+    for k = 1, #r.stops - 1 do
+        local st = r.stops[(i + k - 1) % #r.stops + 1]
+        local name = C_Map and C_Map.GetAreaInfo and C_Map.GetAreaInfo(st.area)
+        to[k] = spend.Seen(name) and type(name) == "string" and name ~= "" and name or st.name
+    end
+    return table.concat(to, ", ")
+end
+-- the ship you're riding pulled away from this dock at `left`: how far off the clock was
+function spend.ShipRide(r, stop, left)
+    local sh, acct = spend.ship, SimpleSessionTrackerAccountDB
+    local since = left % sh.WRAP
+    local err = (since - stop.arrive - stop.stay + r.period / 2) % r.period - r.period / 2
+    -- far off: believed only when a second ride says the same
+    if math.abs(err) > 45 and not (sh.odd and sh.odd.id == r.id and math.abs(sh.odd.err - err) < 4) then
+        sh.odd = { id = r.id, err = err }
+        return
+    end
+    sh.odd = nil
+    acct.ships = acct.ships or {}
+    acct.ships[r.id] = { err = err, since = since, turn = math.floor(left / sh.WRAP), period = r.period }
+end
+-- once a second: which dock you're at, and whether you're leaving it on the ship
+function spend.ShipTick()
+    local sh = spend.ship
+    local was = sh.cur
+    sh.cur = nil
+    local list = spend.ShipList()
+    if #list == 0 or not (db.shipTimer and UnitPosition) or (IsInInstance and IsInInstance()) then sh.x = nil; return end
+    local taxi = UnitOnTaxi and UnitOnTaxi("player")
+    local x, y, _, map = UnitPosition("player")
+    if not (spend.Seen(taxi) and spend.Seen(x) and spend.Seen(y) and spend.Seen(map)) or taxi or type(x) ~= "number" or type(y) ~= "number" then sh.x = nil; return end
+    local best, bestD
+    for _, r in ipairs(list) do
+        for i, st in ipairs(r.stops) do
+            if st.map == map then
+                local d = math.sqrt((x - st.x) ^ 2 + (y - st.y) ^ 2)
+                if d <= sh.DOCK + (was and was.stop == st and 15 or 0) then
+                    local rank = d - (was and was.stop == st and 8 or 0) -- two zeppelins at one tower: no flipping back and forth
+                    if not best or rank < bestD then best, bestD = { r = r, i = i, stop = st }, rank end
+                end
+            end
+        end
+    end
+    sh.cur = best and was and was.stop == best.stop and was or best
+    -- a ship leaves at 1 yard/s more every second; nothing you do on foot moves you like that
+    local now = GetTime()
+    if best and sh.x and sh.map == map and now > sh.t and now - sh.t < 3 then
+        local dt = now - sh.t
+        local v = math.sqrt((x - sh.x) ^ 2 + (y - sh.y) ^ 2) / dt
+        local gain = sh.v and (v - sh.v) / ((dt + sh.dt) / 2)
+        sh.run = gain and gain > 0.7 and gain < 1.3 and (sh.run or 0) + 1 or 0
+        sh.v, sh.dt = v, dt
+        local clock = sh.run == 3 and v < 12 and spend.SafeNum(GetServerTime and GetServerTime())
+        if clock then spend.ShipRide(best.r, best.stop, clock - dt / 2 - v) end
+    else sh.v, sh.dt, sh.run = nil, nil, 0 end
+    sh.x, sh.y, sh.map, sh.t = x, y, map, now
+    if db.flightBar and spend.ShipAway() and not (spend.flightBar and spend.flightBar:IsShown()) then spend.FlightBar():Show() end
+end
+-- the ship you're waiting for: { r, i, stop }, seconds left, known
+function spend.ShipAway()
+    local cur = db.shipTimer and spend.ship.cur
+    if not cur then return nil end
+    local left, known = spend.ShipLeft(cur.r, cur.stop)
+    if left then return cur, left, known end
+end
+function spend.ShipNow()
+    if IsLive() then return spend.ShipAway() end
+end
+function spend.ShipText()
+    local cur, left, known = spend.ShipAway()
+    if not cur then return nil end
+    return "|cff7fd8d0" .. cur.r.kind .. ":|r " .. spend.ShipTo(cur.r, cur.i), string.format("%d:%02d", math.floor(left / 60), math.floor(left % 60)),
+        1 - left / (cur.r.period - cur.stop.stay), known
+end
+function spend.ShipRow()
+    local fr = spend.flightRow
+    local label, value, pct, known = spend.ShipText()
+    if not (fr and label and spend.flightLaid) then return end
+    fr.label:SetText(label)
+    spend.SetApprox(fr.value, "|cff7fd8d0" .. value .. "|r", not known, 0.5, 0.85, 0.82)
+    fr.fill:SetColorTexture(0.25, 0.75, 0.70, 0.35)
+    fr.fill:SetWidth(math.max(1, (fr:GetWidth() or 200) * pct))
+    fr.fill:Show()
+end
+function spend.ShipTip(more)
+    local cur, _, known = spend.ShipAway()
+    if not cur then return end
+    local r = cur.r
+    TipTitle(r.kind .. " to " .. spend.ShipTo(r, cur.i), "Time until it arrives at this dock. "
+        .. (known and "Set by a ride of yours, so it's right to a second or two." or "An estimate from the server's clock, usually within 10 seconds. Ride it once and it's set exactly.") .. (more or ""))
+    TipLine("Stays at the dock", Dur(cur.stop.stay))
+    TipLine("Comes by every", string.format("%d:%02d", math.floor(r.period / 60), math.floor(r.period % 60)))
+    for _, o in ipairs(spend.ShipList()) do -- the other ships close by
+        for i, st in ipairs(o.stops) do
+            if st ~= cur.stop and st.map == cur.stop.map and (st.x - cur.stop.x) ^ 2 + (st.y - cur.stop.y) ^ 2 < 300 ^ 2 then
+                local left, sure = spend.ShipLeft(o, st)
+                TipLine(o.kind .. " to " .. spend.ShipTo(o, i), left and string.format("%s%d:%02d", sure and "" or "~", math.floor(left / 60), math.floor(left % 60)) or "at the dock")
+            end
+        end
+    end
 end
 
 -- Sleeping bag timer. Lying in a WoW Forever sleeping bag gives you the "Resting" buff, and each minute in it
@@ -7870,9 +8038,9 @@ function spend.CraftBar()
     return b
 end
 
--- the bar under the Time row: a flight comes first, then the sleeping bag or campfire, then crafting, then AFK
+-- the bar under the Time row: a flight comes first, then the sleeping bag or campfire, then a boat, then crafting, then AFK
 function spend.SubTimerNow()
-    return spend.FlightNow() or spend.CampNow() or spend.CraftNow() or spend.AfkNow()
+    return spend.FlightNow() or spend.CampNow() or spend.ShipNow() or spend.CraftNow() or spend.AfkNow()
 end
 function spend.SubTimerRow()
     if spend.FlightNow() then
@@ -7880,6 +8048,8 @@ function spend.SubTimerRow()
         spend.FlightRow()
     elseif spend.CampNow() then
         spend.CampRow()
+    elseif spend.ShipNow() then
+        spend.ShipRow()
     elseif spend.CraftNow() then
         spend.CraftRow()
     else

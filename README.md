@@ -46,6 +46,9 @@ The run compiles every Lua file, shows how close each is to Lua's limits (200 lo
 ## Branches
 Feature branches go into `dev` by pull request. When a batch is ready for play testing, `dev` is merged into `rcqa` (release candidate) and that's what gets played. Once it checks out in game, `rcqa` goes into `main` and is tagged (below). Hotfixes branch from `main` and are merged back into `rcqa` and `dev`.
 
+## Boat and zeppelin times
+`ShipTimes.lua` is made by `tools\ship-times.py` from the game's `TaxiPathNode` table (how it works is explained at the top of the script). When a game update changes a route, export that table as CSV and run it again.
+
 ## Releasing
 First, with WoW closed or after a `/reload`, merge your own timed flights into `FlightTimes.lua` (every release):
 

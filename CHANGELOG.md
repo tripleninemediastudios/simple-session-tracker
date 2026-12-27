@@ -29,6 +29,7 @@
 - Post a summary to my group (Settings > Tracking, off by default): when a dungeon run ends, one line to your party with time, XP, loot and kills. Never in a raid or battleground, and after you've left the dungeon only while someone from that run is still in your group.
 - Copy as text (in the title list, or /sst export): what the window shows as plain text, ready to copy into a chat, a forum post or a spreadsheet.
 - Fix: the sleeping bag timer now also works when the game isn't in English.
+- Boats and zeppelins: at a dock, a bar like the flight timer counts down until the next one arrives and says where it goes. It hides while the ship is at the dock. Times are worked out from the server's clock and marked ~ as an estimate; ride a ship once and it's set exactly. Turn it off under Settings > Timer bars.
 - Fix: auction sales no longer show up as Mail from players when the mailbox is still loading item names. Mail gold now goes to the right line in Net gold.
 - Fix: an expired auction you can't take because your bags are full counts as one failed auction, not two, when you try again. The same for an auction you won: it no longer counts another bid on that item as won too.
 - Fix: a mail whose subject the game hides no longer causes an error when you take it.
