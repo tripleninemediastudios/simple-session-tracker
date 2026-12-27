@@ -133,6 +133,24 @@ test("boats: the separate bar, and a flight takes over", function()
     At(0, 0, 0); Advance(2); check("left the dock", b:IsShown(), false)
 end)
 
+test("boats: a first ride 50 seconds off is believed (the clock's drift can reach that)", function()
+    Start(-3905, -586, 0)
+    local r = Ship("menethil-theramore"); local st = r.stops[1]
+    Until(r, st, 60, 50); Leave(st, 8)
+    near("believed", acct.ships and acct.ships[r.id].err or 0, 50, 2)
+end)
+
+test("boats: the built-in times fit departures timed in game", function()
+    Login()
+    for id, left in pairs({ ["menethil-theramore"] = 3059942.78, ["stormwind-auberdine"] = 3091790.33 }) do
+        local r, best = Ship(id), 999
+        for _, st in ipairs(r.stops) do
+            best = math.min(best, math.abs((left - st.arrive - st.stay + r.period / 2) % r.period - r.period / 2))
+        end
+        near(id, best, 0, 1)
+    end
+end)
+
 test("boats: every loop adds up", function()
     Login()
     for _, s in ipairs(SimpleSessionTrackerShips) do

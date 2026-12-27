@@ -3,7 +3,7 @@
 -- long it stays, and the place's area ID (its name in the game's language). since = the game version it's for: a later
 -- entry with the same id replaces the earlier one from that version on.
 SimpleSessionTrackerShips = {
-    { id = "menethil-theramore", since = 16001, kind = "Boat", period = 329.31606, stops = {
+    { id = "menethil-theramore", since = 16001, kind = "Boat", period = 329.31491, stops = {
         { map = 0, x = -3905.2, y = -585.8, arrive = 54.308, stay = 60, area = 150, name = "Menethil Harbor" },
         { map = 1, x = -4016.4, y = -4740.6, arrive = 217.995, stay = 60, area = 513, name = "Theramore Isle" },
     } },
@@ -16,7 +16,7 @@ SimpleSessionTrackerShips = {
         { map = 1, x = 8532.0, y = 1023.7, arrive = 42.034, stay = 60, area = 702, name = "Rut'theran Village" },
         { map = 1, x = 6594.4, y = 759.8, arrive = 206.288, stay = 60, area = 442, name = "Auberdine" },
     } },
-    { id = "stormwind-auberdine", since = 16001, kind = "Boat", period = 247.07115, stops = {
+    { id = "stormwind-auberdine", since = 16001, kind = "Boat", period = 247.06851, stops = {
         { map = 1, x = 6548.3, y = 942.2, arrive = 34.816, stay = 60, area = 442, name = "Auberdine" },
         { map = 0, x = -8654.5, y = 1344.4, arrive = 162.100, stay = 60, area = 17203, name = "Stormwind Harbor" },
     } },
