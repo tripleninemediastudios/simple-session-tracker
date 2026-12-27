@@ -1,0 +1,84 @@
+-- dungeon run, battleground and saved history bugs that were fixed: each test failed before its fix
+local test = T.test
+
+local STOCKADE, WARSONG = { kind = "party", id = 34 }, { kind = "pvp", id = 489 }
+local function Go(zone, instance) -- through a loading screen
+    W.zone, W.instance = zone, instance
+    Fire("PLAYER_ENTERING_WORLD", false, false); Zone(zone, instance)
+end
+local function Stockade() Go("The Stockade", STOCKADE) end
+local function Warsong() Go("Warsong Gulch", WARSONG) end
+local function Win() W.winner = 1; Fire("UPDATE_BATTLEFIELD_STATUS"); Fire("PVP_MATCH_COMPLETE", 1, 60) end
+
+test("a lone boss, killed before anything else, is saved", function()
+    Login(); Go("The Tainted Scar", { kind = "party", id = 2789 }); Advance(120)
+    Fire("ENCOUNTER_END", 3026, "Lord Kazzak", 1, 5, 1); Fire("BOSS_KILL", 3026, "Lord Kazzak")
+    check("saved", #db.history, 1); check("its name", db.history[1] and db.history[1].name, "The Tainted Scar")
+end)
+
+test("a battleground won while a dungeon run is paused counts once, not on the run", function()
+    Login({ account = { lifetime = true } })
+    Stockade(); Kill("Test Inmate", 50); Advance(60); Warsong(); Advance(60); Win()
+    check("session", db.session.wins, 1); check("today", db.days["2026-12-18"].wins, 1); check("lifetime", db.life.wins, 1)
+    check("the paused run", db.run.wins, 0)
+    Reload(); Fire("UPDATE_BATTLEFIELD_STATUS"); check("not again after a /reload", db.session.wins, 1)
+end)
+
+test("battleground wins count with recording off, each once", function()
+    Login()
+    for _, dungeons in ipairs({ true, false }) do
+        db.recordPvP, db.recordDungeons = false, dungeons
+        local before = db.session.wins
+        Warsong(); Win(); Win()
+        check("counted", db.session.wins, before + 1)
+        W.winner = nil; Go("Stormwind City")
+    end
+end)
+
+test("reset on login: the old session and run end at logout", function()
+    Login(); db.resetOnLogin = true
+    Stockade(); Kill("Test Inmate", 50); Advance(100)
+    local out = time()
+    Relog(3 * 86400)
+    near("session", db.sessions[1] and db.sessions[1].ended, out, 3); near("run", db.history[1] and db.history[1].ended, out, 3)
+    Kill("Test Inmate", 50); Advance(100); Slash("/sst reset"); near("a later reset ends now", db.sessions[1].ended, time(), 2)
+end)
+
+test("a battleground you were disconnected from ends at logout", function()
+    Login(); Warsong(); Advance(100)
+    local out = time()
+    Relog(86400, function() W.zone, W.instance = "Stormwind City", nil end)
+    near("ended", db.history[1] and db.history[1].ended, out, 3)
+end)
+
+test("no zone time while a run waits for its first kill", function()
+    Login(); Stockade(); Advance(60)
+    local zones = db.run.zones
+    near("waiting", zones["The Stockade"] and zones["The Stockade"].t or 0, 0, 1)
+    Kill("Test Inmate", 50); Advance(100); near("then like its clock", db.run.zones["The Stockade"].t, db.run.elapsed, 1.5)
+end)
+
+test("the last seconds before midnight reach the account's days", function()
+    Login()
+    Skip(12 * 3600 - 21); Advance(5) -- 23:59:45
+    local yesterday = db.days["2026-12-18"]
+    Kill("Young Wolf", 70); Advance(130)
+    check("a new day", db.days["2026-12-19"] ~= nil, true); check("the day itself", yesterday.xp, 70)
+    local saved = acct.chars["Ann-Smith"].days["2026-12-18"]
+    check("on the account", saved and saved.xp, 70)
+end)
+
+test("a new character's first login leaves the account's kills alone", function()
+    Login({ account = { lifetime = true, life = { nhk = 4, kb = 9, kills = 20 } } })
+    check("no honor", acct.life.nhk, 4); check("killing blows", acct.life.kb, 9); check("kills", acct.life.kills, 20)
+end)
+
+test("a character's old no-honor kills move only their own part of the account's", function()
+    Login({ account = { lifetime = true } })
+    db.pvpFix1 = nil
+    db.life.nhk, db.life.kb, db.life.kills = 3, 3, 0
+    acct.life.nhk, acct.life.kb, acct.life.kills = 5, 5, 0
+    Relog()
+    check("character", db.life.nhk, 0); check("character kills", db.life.kills, 3)
+    check("account", acct.life.nhk, 2); check("account kills", acct.life.kills, 3)
+end)
