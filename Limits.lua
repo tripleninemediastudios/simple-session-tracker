@@ -7,7 +7,7 @@
 -- So this shows how many you entered, and never says you can't enter. The game's own "too many instances"
 -- message is noted when it shows.
 -- One copy counts once: walking back in, a corpse run or a /reload adds nothing. Until a mob shows which copy
--- it is (spend.UnitCopy), a dungeon you were in before is taken as the same copy, unless you saw it being reset.
+-- it is (spend.CopyFound), a dungeon you were in before is taken as the same copy, unless you saw it being reset.
 local _, ns = ...
 local spend, api = ns and ns.spend, ns and ns.api
 if not (spend and api) then return end
@@ -15,7 +15,7 @@ if not (spend and api) then return end
 local HOUR, DAY = 3600, 86400
 local PER_HOUR, PER_DAY = 5, 30
 local MAX_LOG = 200 -- copies kept (only the last day's are kept anyway)
-local cur -- the instance you're in: { e = its entry in the log, id = map ID, at = when you walked in, known = a mob showed the copy }
+local cur -- the instance you're in: { e = its entry in the log, id = map ID, at = when you walked in, known = a spell you cast or a mob showed the copy }
 
 -- server time, so a changed PC clock doesn't move the hour or the day
 local function Now()
@@ -91,11 +91,10 @@ local function Look(fresh)
     end
 end
 
--- a mob here (called from spend.RunCopyCheck): which copy is this? Once per visit is enough
-function spend.LimitCopy(unit)
+-- a spell you cast or a mob here (called from spend.CopyFound): which copy is this? Once per visit is enough
+function spend.LimitCopy(copy, map)
     if not cur or cur.known then return end
-    local copy, map = spend.UnitCopy(unit)
-    if not copy or map ~= cur.id then return end
+    if map ~= tonumber(cur.id) then return end
     cur.known = true
     if cur.e.c == copy then return end
     local L = Data()

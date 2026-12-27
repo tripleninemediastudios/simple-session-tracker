@@ -30,8 +30,10 @@
 - Copy as text (in the title list, or /sst export): what the window shows as plain text, ready to copy into a chat, a forum post or a spreadsheet.
 - Fix: the sleeping bag timer now also works when the game isn't in English.
 - Boats and zeppelins: at a dock, a bar like the flight timer counts down until the next one arrives and says where it goes. It hides while the ship is at the dock. Times are worked out from the server's clock and marked ~ as an estimate; ride a ship once and it's set exactly. Turn it off under Settings > Timer bars.
-- Fix: dungeon runs start over when someone else resets the dungeon. Once the final boss is down, walking out saves the run and walking back in starts a new one. Reset before the final boss, the new run starts when a boss you already killed is up again.
-- Fix: bosses that are rare, summoned or can't be fought by your faction (Lordaeron Captain, The Lost Dwarves, Lyn the Ignored, King Op, Avatar of Hakkar) no longer keep a dungeon from counting as cleared. They still show when you kill them.
+- Fix: dungeon runs start over when someone else resets the dungeon. SST now reads which copy of the dungeon you're in from your own spells, so the first one you cast in a new copy saves the old run (ended when you left) and starts a new one. Once the final boss is down, walking out saves the run; walk back into the same copy and it carries on.
+- Fix: bosses that are rare, summoned, often left alive or can't be fought by your faction (Lordaeron Captain, The Lost Dwarves, Lyn the Ignored, King Op, Avatar of Hakkar, Princess Moira Bronzebeard, Cho'Rush the Observer, Mana Wraith) no longer keep a dungeon from counting as cleared. They still show when you kill them.
+- Fix: the Bosses list uses the names bosses have in the dungeon (The Baron, Magmatus, Arcanic Enigma, Overlord Mugg and others), and boss kills count on every dungeon difficulty.
+- Boss lists for Hyjal Summit and The Barrow Deeps.
 - Fix: auction sales no longer show up as Mail from players when the mailbox is still loading item names. Mail gold now goes to the right line in Net gold.
 - Fix: an expired auction you can't take because your bags are full counts as one failed auction, not two, when you try again. The same for an auction you won: it no longer counts another bid on that item as won too.
 - Fix: a mail whose subject the game hides no longer causes an error when you take it.
