@@ -11,7 +11,7 @@ local PAGE = 15               -- runs / sessions listed at a time (all are kept)
 local SUB_ROWS = 30           -- most lines under a clicked row (the "Lines under an opened row" setting; scroll for more)
 local SUB_MAX = 100           -- most lines kept in that list
 local SUB_H = 14
-local FINAL_OUT = 120         -- seconds outside after the final boss (bosses skipped) before the run ends: a quick step out keeps it
+local FINAL_OUT = 120         -- a run saved by an older version, left after its final boss: seconds outside before it ends
 local RUN_GRACE = 5400        -- seconds a dungeon run stays paused outside before it ends (your own reset ends it at once; a party leader's reset: /sst endrun)
 local MAX_BARS = 8            -- bars in the sources window
 local OTHER_XP = "Exploring & other"
@@ -2901,7 +2901,7 @@ local function RowTip(r)
         end
     elseif k == "bosses" then
         TipTitle("Bosses: " .. (s.name or "dungeon"), "Bosses killed in this run, with the run time at each kill. When every boss is down the run is cleared: "
-            .. "it ends and is saved right away (leftover trash starts no new run; a reset does). Killed the final boss before the others? The run keeps going until the rest are down, or ends 2 min after you leave. Rare, summoned and event bosses show when you kill them but don't count. "
+            .. "it ends and is saved right away (leftover trash starts no new run; walking out and back in does). Killed the final boss before the others? The run keeps going until the rest are down or you leave. Rare, summoned and event bosses show when you kill them but don't count. "
             .. "In a dungeon with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme), only the wings you've killed a boss in count.")
         local killed, total, cleared = spend.BossCount(s)
         if killed and total > 0 then
@@ -4355,7 +4355,7 @@ FinishRun = function()
     if not run then return end
     db.run = nil
     run.ended = run.outsideSince or spend.loggedOutAt or time() -- a paused run ended when you left, not when the pause ran out
-    run.outsideSince, run.resumedFrom, run.viewBack, run.finalOut = nil, nil, nil, nil
+    run.outsideSince, run.resumedFrom, run.viewBack, run.finalOut, run.backAt = nil, nil, nil, nil, nil
     local saved = run.elapsed >= 30 or next(run.bosses or {}) ~= nil -- a boss kill is always kept (a lone boss is the first kill: no time yet)
     if saved then
         table.insert(db.history, 1, run)
@@ -4390,21 +4390,22 @@ local function CheckZone()
             spend.loggedOutAt = nil
             return
         end
-        if run and run.id == id then
+        if run and run.id == id and not run.finalOut then
             -- logged back in inside: if this turns out to be a new copy, the old run ended at logout
             if not run.outsideSince and spend.loggedOutAt then run.resumedFrom = spend.loggedOutAt end
             if run.outsideSince and not UnitIsDeadOrGhost("player") then
                 print(TAG .. "back in " .. run.name .. ": run resumed.")
             end
             -- kept until the first mob shows this is the same copy: if it was reset meanwhile, the old run ended when you left
+            if run.outsideSince or spend.loggedOutAt then run.backAt = math.floor(run.elapsed or 0) end -- kills after this are in the copy you're in now
             if run.outsideSince then run.resumedFrom = run.outsideSince end
             run.outsideSince = nil -- back in: from outside, a corpse run, or logged back in inside
             run.finalOut = nil
             if run.viewBack and db.view == "session" then db.view = "run"; SetView(db.view) end -- the window goes back to the run
             run.viewBack = nil
         elseif not run and db.cleared and db.cleared.id == id and time() - (db.cleared.at or 0) < RUN_GRACE then
-            -- back in a dungeon you've cleared: no new run for its leftover trash. A reset (the reset
-            -- message, or mobs from a new copy) or a boss kill starts one.
+            -- still in a dungeon you've cleared (or ran back to your corpse in): no new run for its leftover
+            -- trash. Walking out and back in, a reset or a boss kill starts one.
         else
             if run then
                 run.outsideSince = run.outsideSince or spend.loggedOutAt -- ended when you left or logged out
@@ -4423,12 +4424,11 @@ local function CheckZone()
         if run.pvp or (run.waiting and not UnitIsDeadOrGhost("player")) then
             FinishRun() -- a battleground is over once you leave; a run with no kill yet has nothing to keep
         elseif run.cleared and not UnitIsDeadOrGhost("player") then
-            -- walked out after the final boss (with some bosses skipped): the run is done unless you're back
-            -- within FINAL_OUT (a quick step out). It ends when you left, or when you logged out inside.
+            -- walked out after the final boss (with some bosses skipped): the run is done, and walking in
+            -- again is the next one. Most resets are the party leader's, which the game doesn't tell you
+            -- about, so waiting to see if you come back would mix two runs. Logged out inside: it ended then.
             run.outsideSince = spend.loggedOutAt or time()
-            run.finalOut = true
-            if db.view == "run" then db.view = "session"; run.viewBack = true; SetView(db.view) end
-            print(TAG .. "left " .. run.name .. " after the final boss: the run is saved in " .. math.floor(FINAL_OUT / 60) .. " min unless you walk back in.")
+            FinishRun()
         else
             -- left the dungeon (walked out, hearthed, released after dying): the run pauses and carries
             -- on when you walk back in. It ends on an instance reset, a different dungeon, /sst endrun,
@@ -4443,6 +4443,7 @@ local function CheckZone()
             end
         end
     end
+    if not inInstance and not UnitIsDeadOrGhost("player") then db.cleared = nil end -- out of the cleared dungeon: the next time in is a new run
     spend.loggedOutAt = nil
     SetView(db.view)
 end
@@ -4455,8 +4456,11 @@ do
     f:SetScript("OnEvent", function()
         local ok, err = pcall(function()
             local run = db and db.run
-            if run and run.outsideSince and run.cleared and not run.pvp and not UnitIsDeadOrGhost("player") and not IsInInstance() then
-                run.finalOut = true -- died after the final boss and came back to life outside: it ends like walking out
+            local out = db and not UnitIsDeadOrGhost("player") and not IsInInstance()
+            if out then db.cleared = nil end
+            if out and run and run.outsideSince and run.cleared and not run.pvp then
+                FinishRun() -- died after the final boss and came back to life outside: it ends like walking out
+                return
             end
             if run and run.outsideSince and db.view == "run" and not UnitIsDeadOrGhost("player") and not IsInInstance() then
                 db.view = "session"; run.viewBack = true; SetView(db.view)
@@ -4549,11 +4553,25 @@ do
         end
         return list
     end
-    -- a cleared run ends and is saved; walking back into that copy (leftover trash) starts no new run
+    -- a cleared run ends and is saved; leftover trash starts no new run until you've been outside
     function spend.EndCleared(run)
         run.finalOut = nil
         db.cleared = { id = run.id, name = run.name, copy = run.copy, at = time(), bosses = run.bosses }
         FinishRun()
+    end
+    -- a boss this run already killed is up again, and you've been outside since: a new copy (someone reset
+    -- it). The old run is saved as ended when you left, and a new one starts. True when that happened.
+    function spend.BossAgain(id)
+        if type(id) ~= "number" or (issecretvalue and issecretvalue(id)) then return end
+        local run = db and db.run
+        if not run or run.pvp or run.outsideSince or not run.resumedFrom or not IsInInstance() then return end
+        local at = run.bosses and run.bosses[id]
+        if not at or (run.backAt and at >= run.backAt) then return end -- killed since you came back in: this copy
+        print(TAG .. run.name .. " was reset: that run is saved, a new one starts.")
+        run.outsideSince = run.resumedFrom
+        FinishRun()
+        CheckZone()
+        return db.run ~= nil
     end
     function spend.BossKill(event, id, name, success)
         if event == "ENCOUNTER_END" and success ~= 1 then return end -- a wipe
@@ -4567,7 +4585,11 @@ do
         end
         local run = db and db.run
         if not run or run.pvp or run.outsideSince or not IsInInstance() then return end
-        if run.bosses and run.bosses[id] then return end -- the second event for the same kill
+        if run.bosses and run.bosses[id] then
+            if not spend.BossAgain(id) then return end -- the second event for the same kill
+            run = db.run
+            if not run then return end
+        end
         if run.waiting then spend.RunStart() end -- a boss down: the run clock runs from here
         run.bosses = run.bosses or {}
         run.bosses[id] = math.floor(run.elapsed or 0)
@@ -4593,8 +4615,13 @@ do
         if Render then Render() end
     end
     local f = CreateFrame("Frame")
-    for _, e in ipairs({ "ENCOUNTER_END", "BOSS_KILL" }) do pcall(f.RegisterEvent, f, e) end
+    for _, e in ipairs({ "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL" }) do pcall(f.RegisterEvent, f, e) end
     f:SetScript("OnEvent", function(_, event, id, name, _, _, success)
+        if event == "ENCOUNTER_START" then
+            local ok, new = pcall(spend.BossAgain, id)
+            if ok and new then spend.RunStart() end -- the clock runs from the pull
+            return
+        end
         pcall(spend.BossKill, event, id, name, success)
     end)
 end
@@ -5991,7 +6018,7 @@ local function BuildOptions()
         skills = "Skill points gained in professions and weapon skills.",
         rep = "Reputation gained per faction.",
         combat = "Share of time spent in combat, and number of fights.",
-        bosses = "Dungeon runs only: bosses killed and still to go, with the run time at each kill. Once every boss is down the run is cleared, and it ends and is saved right away (final boss first: it ends 2 min after you leave).",
+        bosses = "Dungeon runs only: bosses killed and still to go, with the run time at each kill. Once every boss is down the run is cleared, and it ends and is saved right away (final boss first: it ends when you leave).",
     }
     local MAIN = { time = true, xp = true, value = true, net = true }
 
