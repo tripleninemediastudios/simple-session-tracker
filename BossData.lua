@@ -1,6 +1,6 @@
 -- Dungeon and raid bosses, from the game's own encounter list (DungeonEncounter, client 1.60.1).
 -- By instance ID (GetInstanceInfo): { encounter ID, name, wing = part of the dungeon, last = ends that part,
--- opt = rare, summoned or event boss: shown when killed, not counted }. Names are the English ones; the
+-- opt = rare, summoned, event or one-faction boss: shown when killed, not counted }. Names are the English ones; the
 -- game's own name (any language) is used once you kill the boss.
 SimpleSessionTrackerBosses = {
     [33] = { -- Shadowfang Keep
@@ -59,7 +59,7 @@ SimpleSessionTrackerBosses = {
     },
     [70] = { -- Uldaman
         { 547, "Revelosh" },
-        { 548, "The Lost Dwarves" },
+        { 548, "The Lost Dwarves", opt = true },
         { 549, "Ironaya" },
         { 1887, "Obsidian Sentinel" },
         { 551, "Ancient Stone Keeper" },
@@ -78,7 +78,7 @@ SimpleSessionTrackerBosses = {
         { 3582, "Atal'alarion", opt = true },
         { 3588, "Dreamscythe" },
         { 3587, "Weaver" },
-        { 3583, "Avatar of Hakkar" },
+        { 3583, "Avatar of Hakkar", opt = true },
         { 3589, "Jammal'an the Prophet" },
         { 3586, "Morphaz" },
         { 3585, "Hazzas" },
@@ -357,7 +357,7 @@ SimpleSessionTrackerBosses = {
         { 3300, "Mana Devourer" },
         { 3301, "Mana Elemental" },
         { 3302, "Unstable Sentinel" },
-        { 3310, "Lyn the Ignored" },
+        { 3310, "Lyn the Ignored", opt = true },
         { 3311, "Atrexis the Grave Knight" },
         { 3312, "Mana Wraith" },
         { 3303, "Shade of the Archmage", last = true },
@@ -396,7 +396,7 @@ SimpleSessionTrackerBosses = {
         { 3353, "Witherfang" },
         { 3357, "The Abandoned" },
         { 3355, "The Butcher" },
-        { 3408, "Lordaeron Captain" },
+        { 3408, "Lordaeron Captain", opt = true },
         { 3411, "Viktor the Vile" },
         { 3412, "Bjork" },
         { 3354, "Rath'mael", last = true },
@@ -408,7 +408,7 @@ SimpleSessionTrackerBosses = {
         { 3501, "Venomridge" },
         { 3507, "Direhorn Matriarch" },
         { 3503, "Cinder" },
-        { 3504, "King Op" },
+        { 3504, "King Op", opt = true },
         { 3597, "Snowtalon" },
         { 3505, "Bolt" },
         { 3600, "Vitrix" },

@@ -30,6 +30,8 @@
 - Copy as text (in the title list, or /sst export): what the window shows as plain text, ready to copy into a chat, a forum post or a spreadsheet.
 - Fix: the sleeping bag timer now also works when the game isn't in English.
 - Boats and zeppelins: at a dock, a bar like the flight timer counts down until the next one arrives and says where it goes. It hides while the ship is at the dock. Times are worked out from the server's clock and marked ~ as an estimate; ride a ship once and it's set exactly. Turn it off under Settings > Timer bars.
+- Fix: dungeon runs start over when someone else resets the dungeon. Once the final boss is down, walking out saves the run and walking back in starts a new one. Reset before the final boss, the new run starts when a boss you already killed is up again.
+- Fix: bosses that are rare, summoned or can't be fought by your faction (Lordaeron Captain, The Lost Dwarves, Lyn the Ignored, King Op, Avatar of Hakkar) no longer keep a dungeon from counting as cleared. They still show when you kill them.
 - Fix: auction sales no longer show up as Mail from players when the mailbox is still loading item names. Mail gold now goes to the right line in Net gold.
 - Fix: an expired auction you can't take because your bags are full counts as one failed auction, not two, when you try again. The same for an auction you won: it no longer counts another bid on that item as won too.
 - Fix: a mail whose subject the game hides no longer causes an error when you take it.
@@ -69,7 +71,7 @@
 
 - Fix: a mail error from the inbox (bags full) while a gold send was waiting no longer drops the send, so gold mailed to an alt isn't booked as postage.
 - New "Report a bug" button in settings (or `/sst bug`): a small window with the link to report a bug or ask for a feature, and a line with your version, game build and last saved errors, each ready to copy.
-- Fix: killing a dungeon's final boss before the others (like Bazil Thredd before the rest of the Stockade) no longer ends the run. It keeps going, so the bosses after it still count, and it ends and is saved once every boss is down, or 2 minutes after you walk out (step out and back in sooner and it carries on). Dying after the final boss and coming back to life outside ends it the same way. With every boss down it still ends right at the last kill, as before.
+- Fix: killing a dungeon's final boss before the others (like Bazil Thredd before the rest of the Stockade) no longer ends the run. It keeps going, so the bosses after it still count, and it ends and is saved once every boss is down, or when you walk out. Dying after the final boss and coming back to life outside ends it the same way. With every boss down it still ends right at the last kill, as before.
 - Bosses drop-down: a green check marks each boss that's down (with the run time at the kill) and a gray dot each one still to go; the final boss is tagged "final". The row says "cleared" only when every boss is down, and "final boss" when the final one is down with others skipped.
 - The XP row now hides by itself at max level, since there's no XP left to gain. To keep it anyway, tick "XP" in settings on that character.
 - Fix: the `/sst help` line showed "partyaid" for the report channels (the game read "|r" as a color code); it now reads say/party/raid/guild.
