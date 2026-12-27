@@ -91,6 +91,19 @@ test("boats: one odd ride isn't believed, two that agree are", function()
     near("now it is", acct.ships and acct.ships[r.id].err or 0, 100, 2)
 end)
 
+test("boats: two zeppelins at one tower: a ride never sets the other one's clock", function()
+    Start(1318, -4658, 1)
+    local a, z = Ship("orgrimmar-undercity"), Ship("gromgol-orgrimmar")
+    local st, other
+    for _, s in ipairs(a.stops) do if s.map == 1 then st = s end end
+    for _, s in ipairs(z.stops) do if s.map == 1 then other = s end end
+    Until(a, st, 60, 5); Leave(st, 8)
+    near("its own", acct.ships and acct.ships[a.id] and acct.ships[a.id].err or 0, 5, 1.6); check("not the other", acct.ships and acct.ships[z.id], nil)
+    acct.ships = nil
+    At(other.x, other.y, 1); Advance(5) -- standing by the other one when this one leaves: 30 seconds off is no proof here
+    Until(z, other, 60, 30); Leave(other, 8); check("a poor fit isn't believed", acct.ships, nil)
+end)
+
 test("boats: turned off, hidden values, no position, other game versions", function()
     Start(-3905, -586, 0); local r = Ship("menethil-theramore"); Until(r, r.stops[1], 90)
     check("on", Row_() ~= nil, true)
