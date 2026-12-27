@@ -59,7 +59,12 @@ local PLAY = {
                 W.merchant[1] = { name = "Test Pouch", price = price }; BuyMerchantItem(1, 1); Advance(LAG); Pay("Vendor purchases", price)
             elseif W.repair > 0 then
                 local cost = W.repair
-                RepairAllItems(); Advance(LAG); W.repair = 0; Pay("Repairs", cost)
+                RepairAllItems(); Advance(LAG); W.repair = 0; Fire("UPDATE_INVENTORY_DURABILITY")
+                if Coin() then Pay("Repairs", cost)
+                else -- its charge comes folded into the gold of a sale
+                    local v = Roll(1, 4000)
+                    Add("out: Repairs", cost); Add("in: Vendor sales", v); SetMoney(v - cost); Advance(3)
+                end
             end
             Advance(1.1)
         end

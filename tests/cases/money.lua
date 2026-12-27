@@ -278,6 +278,34 @@ test("expense: junk sold and gear repaired in the same moment, durability first"
     Balance()
 end)
 
+-- the game can fold a repair's charge into the gold of a sale that lands with it: one smaller gain, no cost to see
+test("expense: a repair folded into a junk sale", function()
+    Play(); W.repair = 499; Vendor()
+    SetMoney(300); RepairAllItems(); Advance(0.2); W.repair = 0; Fire("UPDATE_INVENTORY_DURABILITY")
+    SetMoney(5527 - 499); SetMoney(700); Advance(4)
+    check("repair", Exp("Repairs"), 499); check("sales", Inc("Vendor sales"), 300 + 5527 + 700); Balance()
+    check("zone", In("Repairs", "Elwynn Forest"), 499)
+    W.merchant = { { name = "Test Pouch", price = 2000 } }
+    BuyMerchantItem(1, 1); SetMoney(-2000)
+    check("a later buy is no repair", Exp("Vendor purchases"), 2000); check("repair stays", Exp("Repairs"), 499); Balance()
+end)
+test("expense: a repair that cost more than the sale it landed with", function()
+    Play(); W.repair = 1000; Vendor()
+    RepairAllItems(); Advance(0.2); W.repair = 0; Fire("UPDATE_INVENTORY_DURABILITY"); SetMoney(400 - 1000); Advance(4)
+    check("repair", Exp("Repairs"), 1000); check("sales", Inc("Vendor sales"), 400); Balance()
+end)
+test("expense: a sale next to a repair that wasn't folded in, wasn't paid by you or didn't happen", function()
+    Play(); W.repair = 1000; Vendor()
+    RepairAllItems(); SetMoney(250); Advance(0.2); W.repair = 0; Fire("UPDATE_INVENTORY_DURABILITY"); SetMoney(-1000); Advance(4)
+    check("once", Exp("Repairs"), 1000); check("sales", Inc("Vendor sales"), 250)
+    Fire("MERCHANT_CLOSED"); W.repair = 600; Fire("MERCHANT_SHOW")
+    RepairAllItems(true); W.repair = 0; Fire("UPDATE_INVENTORY_DURABILITY"); SetMoney(100); Advance(4) -- the guild paid
+    check("guild", Exp("Repairs"), 1000); check("sales 2", Inc("Vendor sales"), 350)
+    Fire("MERCHANT_CLOSED"); W.repair = 600; Fire("MERCHANT_SHOW")
+    RepairAllItems(); SetMoney(100); Advance(4) -- refused: the cost is still there
+    check("refused", Exp("Repairs"), 1000); check("sales 3", Inc("Vendor sales"), 450); Balance()
+end)
+
 test("expense: repairs, alone and together with a purchase", function()
     Play(); W.repair = 1000; Vendor()
     W.repair = 0; SetMoney(-1000)
