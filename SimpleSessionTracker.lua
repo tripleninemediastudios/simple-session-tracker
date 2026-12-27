@@ -7645,8 +7645,8 @@ function spend.FlightResume()
 end
 
 -- Boats and zeppelins: at a dock, how long until the next one arrives (nothing while it's there). A ship runs a fixed
--- loop on the server's clock (ShipTimes.lua), so no ride is needed. The loop lengths can be a hair off, which adds up to
--- as much as 45 seconds: an estimate ("~") until you've ridden it once. Then the moment it pulled away from the dock corrects it.
+-- loop on the server's clock (ShipTimes.lua), so no ride is needed. The times are worked out, not seen:
+-- an estimate ("~") until you've ridden it once. Then the moment it pulled away from the dock corrects it.
 spend.ship = { DOCK = 75, WRAP = 4294967.296 } -- DOCK: yards from the ship's place; WRAP: the clock starts over (2^32 ms)
 function spend.ShipList()
     local sh = spend.ship
@@ -7666,15 +7666,11 @@ end
 -- seconds into the ship's loop, and whether a ride of yours backs it
 function spend.ShipPhase(r, now)
     local sh = spend.ship
-    local since, turn = now % sh.WRAP, math.floor(now / sh.WRAP)
+    local since = now % sh.WRAP
     local acct = SimpleSessionTrackerAccountDB
     local c = acct and acct.ships and acct.ships[r.id]
     if not (c and c.period == r.period) then return since % r.period, false end
-    -- a small error grows with the clock (the loop's length is a hair off); a big one is something else, and stays as it is
-    local grows = math.abs(c.err / c.since * r.period) < 0.004
-    if c.turn == turn and not (grows and c.since > 864000) then return (since - c.err) % r.period, true end
-    if grows and c.since > 864000 then return (since - c.err / c.since * since) % r.period, true end
-    return since % r.period, false
+    return (since - c.err) % r.period, true
 end
 -- seconds until it arrives at this dock; nil while it's there
 function spend.ShipLeft(r, stop)
@@ -7695,19 +7691,19 @@ function spend.ShipTo(r, i)
     return table.concat(to, ", ")
 end
 -- the ship you're riding pulled away from this dock at `left`: how far off the clock was
--- (tower: two zeppelins share it, so a ride that doesn't fit well may be the other one's)
-function spend.ShipRide(r, stop, left, tower)
+-- (one that doesn't fit well may be another ship's: two zeppelins can share a tower)
+function spend.ShipRide(r, stop, left)
     local sh, acct = spend.ship, SimpleSessionTrackerAccountDB
     local since = left % sh.WRAP
     local err = (since - stop.arrive - stop.stay + r.period / 2) % r.period - r.period / 2
     -- far off: believed only when a second ride says the same
-    if math.abs(err) > (tower and 15 or 60) and not (sh.odd and sh.odd.id == r.id and math.abs(sh.odd.err - err) < 4) then
+    if math.abs(err) > 15 and not (sh.odd and sh.odd.id == r.id and math.abs(sh.odd.err - err) < 4) then
         sh.odd = { id = r.id, err = err }
         return
     end
     sh.odd = nil
     acct.ships = acct.ships or {}
-    acct.ships[r.id] = { err = err, since = since, turn = math.floor(left / sh.WRAP), period = r.period }
+    acct.ships[r.id] = { err = err, since = since, period = r.period }
 end
 -- once a second: which dock you're at, and whether you're leaving it on the ship
 function spend.ShipTick()
@@ -7719,13 +7715,12 @@ function spend.ShipTick()
     local taxi = UnitOnTaxi and UnitOnTaxi("player")
     local x, y, _, map = UnitPosition("player")
     if not (spend.Seen(taxi) and spend.Seen(x) and spend.Seen(y) and spend.Seen(map)) or taxi or type(x) ~= "number" or type(y) ~= "number" then sh.x = nil; return end
-    local best, bestD, near, nearD, docks = nil, nil, nil, nil, 0
+    local best, bestD, near, nearD = nil, nil, nil, nil
     for _, r in ipairs(list) do
         for i, st in ipairs(r.stops) do
             if st.map == map then
                 local d = math.sqrt((x - st.x) ^ 2 + (y - st.y) ^ 2)
                 if d <= sh.DOCK + 15 then
-                    docks = docks + 1
                     if not near or d < nearD then near, nearD = { r = r, stop = st }, d end -- the one you'd be riding
                 end
                 if d <= sh.DOCK + (was and was.stop == st and 15 or 0) then
@@ -7745,7 +7740,7 @@ function spend.ShipTick()
         sh.run = gain and gain > 0.7 and gain < 1.3 and (sh.run or 0) + 1 or 0
         sh.v, sh.dt = v, dt
         local clock = sh.run == 3 and v < 12 and spend.SafeNum(GetServerTime and GetServerTime())
-        if clock and near then spend.ShipRide(near.r, near.stop, clock - dt / 2 - v, docks > 1) end
+        if clock and near then spend.ShipRide(near.r, near.stop, clock - dt / 2 - v) end
     else sh.v, sh.dt, sh.run = nil, nil, 0 end
     sh.x, sh.y, sh.map, sh.t = x, y, map, now
     if db.flightBar and spend.ShipAway() and not (spend.flightBar and spend.flightBar:IsShown()) then spend.FlightBar():Show() end
