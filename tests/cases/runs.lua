@@ -6,14 +6,16 @@ local BOSSES = { 2756, 2757, 2758, 2759, 2760 } -- the last one is the final bos
 local function Enter(copy) Zone("The Stockade", copy or STOCKADE) end
 local function Out() Zone("Stormwind City") end
 local function Boss(id, success) Fire("ENCOUNTER_END", id, "Boss " .. id, 1, 5, success or 1); Fire("BOSS_KILL", id, "Boss " .. id) end
-local function Mob(copy) -- a hostile mob from this copy of the dungeon, targeted
-    W.target = { name = "Test Inmate", hostile = true, guid = "Creature-0-10-34-" .. copy .. "-1706-0000000001" }
-    Fire("PLAYER_TARGET_CHANGED")
+-- the game scrambles the IDs of spells and mobs inside dungeons: other numbers every time, in one and the same copy
+local ids = 0
+local function Cast()
+    ids = ids + 7919
+    Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-3-" .. ids % 65000 .. "-34-" .. ids * 31 .. "-133-0000000001", 133)
 end
-
-local function Hide(v) return W.Hide(v) end
-local function Cast(copy, map) -- your own spell, cast in this copy of the dungeon
-    Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "Cast-3-10-" .. (map or 34) .. "-" .. copy .. "-133-0000000001", 133)
+local function Mob()
+    ids = ids + 7919
+    W.target = { name = "Test Inmate", hostile = true, guid = "Creature-0-" .. ids % 65000 .. "-34-" .. ids * 31 .. "-1706-0000000001" }
+    Fire("PLAYER_TARGET_CHANGED"); Fire("UPDATE_MOUSEOVER_UNIT"); Fire("NAME_PLATE_UNIT_ADDED", "target")
 end
 
 test("starts on the first kill and counts apart from the session", function()
@@ -58,13 +60,6 @@ test("a different dungeon ends it and starts its own", function()
     check("saved", db.history[1].name, "The Stockade"); check("new", db.run.name, "Deadmines"); check("XP", db.run.xp, 0)
 end)
 
-test("a mob from a new copy starts a new run", function()
-    Login(); Enter(); Mob(111); Kill("Test Inmate", 50); Advance(60); Mob(111)
-    check("same copy", #db.history, 0)
-    Out(); Advance(30); Enter(); Mob(222)
-    check("saved", #db.history, 1); check("ended when you left", db.history[1].ended < time() - 25, true); check("fresh", db.run.xp, 0)
-end)
-
 test("bosses: a wipe doesn't count, a kill counts once", function()
     Login(); Enter(); Kill("Test Inmate", 5); Advance(30)
     Fire("ENCOUNTER_END", 2756, "Boss", 1, 5, 0); check("wipe", spend.BossCount(db.run), 0)
@@ -72,7 +67,7 @@ test("bosses: a wipe doesn't count, a kill counts once", function()
 end)
 
 test("every boss down: saved right away, leftover trash starts nothing", function()
-    Login(); Enter(); Mob(111); Kill("Test Inmate", 5); Advance(40)
+    Login(); Enter(); Mob(); Kill("Test Inmate", 5); Advance(40)
     for _, id in ipairs(BOSSES) do Boss(id); Advance(1) end
     check("ended", db.run, nil); check("saved", #db.history, 1); check("cleared", db.history[1].cleared, true)
     Kill("Test Inmate", 5); Advance(5); check("no new run", db.run, nil)
@@ -110,63 +105,13 @@ test("reset by someone else mid-run: a boss that's up again starts a new run", f
     Boss(2756); check("one boss", spend.BossCount(db.run), 1); check("still one saved", #db.history, 1)
 end)
 
-test("your own casts tell a new copy: reset by someone else mid-run", function()
-    Login(); Enter(); Cast(111); Kill("Test Inmate", 50); Advance(60); Cast(111); check("copy known", db.run.copy, "10:111")
-    Cast(222); check("never left: ignored", #db.history, 0)
-    Out(); local left = time(); Cast(999, 0); Advance(30); Enter(); Cast(111); Kill("Test Inmate", 5); check("not reset", db.run.xp, 55)
-    Out(); left = time(); Advance(30); Enter(); Cast(222)
-    check("saved", #db.history, 1); check("its XP", db.history[1].xp, 55); near("ended when you left", db.history[1].ended, left, 1)
-    check("fresh", db.run.xp, 0); check("shown", db.view, "run"); Kill("Test Inmate", 7); check("counts", db.run.xp, 7)
-end)
-
-test("a cast ID that's hidden, odd or from another map changes nothing", function()
-    Login(); Enter(); Cast(111); Kill("Test Inmate", 50); Advance(60); Out(); Enter()
-    for _, g in ipairs({ Hide("Cast-3-10-34-222-133-1"), "x", "", "Cast-3-10-0-222-133-1", "Cast-3-10-34-0-133-1", "Cast-3-10-34", 5 }) do
-        Fire("UNIT_SPELLCAST_SUCCEEDED", "player", g, 133)
-    end
-    Fire("UNIT_SPELLCAST_SUCCEEDED", "player", nil, 133)
-    check("same run", #db.history, 0); check("same copy", db.run.copy, "10:111")
-end)
-
-test("out after the final boss and back into the same copy: that run carries on", function()
-    Login(); Enter(); Cast(111); Kill("Test Inmate", 50); Advance(40); Boss(2760); Out()
-    check("saved", #db.history, 1); Advance(30); Enter(); check("a new one waits", db.run.waiting, true)
-    Cast(111); check("back", db.run.xp, 50); check("not saved twice", #db.history, 0); check("no end", db.run.ended, nil); check("shown", db.view, "run")
-    Boss(2756); check("bosses go on", spend.BossCount(db.run), 2)
-    Out(); Advance(30); Enter(); Cast(222); Kill("Test Inmate", 7)
-    check("reset: a new run", db.run.xp, 7); check("one saved", #db.history, 1)
-end)
-
-test("a run you ended yourself stays ended, also in the same copy", function()
-    Login(); Enter(); Cast(111); Kill("Test Inmate", 50); Advance(60); Slash("/sst endrun"); check("saved", #db.history, 1)
-    Cast(111); check("not back", #db.history, 1); check("a new one", db.run.xp, 0); Kill("Test Inmate", 7); check("counts apart", db.run.xp, 7)
-    Advance(60); Out(); Slash("/sst endrun"); Reload(); Enter(); Cast(111); check("ended outside, after a reload", #db.history, 2)
-end)
-
-test("reset on login: the run from before doesn't come back in the same copy", function()
-    Login(); db.resetOnLogin = true; Enter(); Cast(111); Kill("Test Inmate", 50); Advance(60); Relog(120)
-    check("saved", #db.history, 1); Cast(111); check("still", #db.history, 1); check("fresh", db.run.xp, 0)
-end)
-
-test("recording turned off and on: the run from before doesn't come back", function()
-    Login(); Enter(); Cast(111); Kill("Test Inmate", 50); Advance(60)
-    db.recordDungeons = false; Reload(); check("saved", #db.history, 1)
-    db.recordDungeons = true; Reload(); Cast(111); check("still", #db.history, 1)
-end)
-
-test("reading an older run when one carries on: it stays open", function()
-    Login(); Zone("Deadmines", { kind = "party", id = 36 }); Kill("Defias Miner", 9); Advance(60); Slash("/sst endrun"); Out()
-    Enter(); Cast(111); Kill("Test Inmate", 50); Advance(40); Boss(2760); Out(); Enter()
-    check("the one to read", db.history[2].name, "Deadmines"); db.view = "h:2"
-    Cast(111); check("still open", db.view, "h:1"); check("the same run", db.history[1].name, "Deadmines"); check("the other carries on", db.run.xp, 50)
-end)
-
-test("back into a copy that's all cleared: no run for its leftover trash", function()
-    Login(); Enter(); Cast(111); Kill("Test Inmate", 5); Advance(40)
-    for _, id in ipairs(BOSSES) do Boss(id); Advance(1) end
-    Out(); Advance(5); Enter(); Cast(111); check("no run", db.run, nil); check("session shown", db.view, "session")
-    Kill("Test Inmate", 5); check("still none", db.run, nil); check("one saved", #db.history, 1)
-    Out(); Advance(5); Enter(); Cast(222); Kill("Test Inmate", 7); check("reset: a new run", db.run.xp, 7)
+test("the IDs of spells and mobs never split a run", function()
+    Login(); Enter(); Cast(); Kill("Test Inmate", 50); Advance(60); Cast(); Mob()
+    Out(); Advance(30); Enter(); Cast(); Mob(); Cast(); Kill("Test Inmate", 5)
+    check("walked out and back: one run", db.run.xp, 55); check("none saved", #db.history, 0)
+    W.dead = true; Fire("PLAYER_DEAD"); Out(); Enter(); W.dead = false; Fire("PLAYER_ALIVE"); Cast(); Mob(); Cast(); Kill("Test Inmate", 5)
+    check("corpse run", db.run.xp, 60); Relog(120); Cast(); Mob(); Cast(); Kill("Test Inmate", 5)
+    check("logged out inside", db.run.xp, 65); check("still none saved", #db.history, 0)
 end)
 
 test("the same boss under another difficulty's ID counts", function()
@@ -210,8 +155,8 @@ test("dying keeps the run open until you're back", function()
 end)
 
 test("a /reload inside keeps the run", function()
-    Login(); Enter(); Mob(111); Kill("Test Inmate", 50); Advance(60); Boss(2756)
-    Reload(); Mob(111); Kill("Test Inmate", 5)
+    Login(); Enter(); Mob(); Kill("Test Inmate", 50); Advance(60); Boss(2756)
+    Reload(); Mob(); Kill("Test Inmate", 5)
     check("run", db.run and db.run.xp, 55); check("view", db.view, "run"); check("boss", spend.BossCount(db.run), 1); check("none saved", #db.history, 0)
 end)
 
@@ -267,17 +212,18 @@ test("saved runs and sessions open from the list, and can be deleted", function(
     check("runs", #db.history, 0); check("sessions", #db.sessions, 0)
 end)
 
--- made-up evenings of dungeon runs, with resets nobody tells you about: every copy of the dungeon must end up
--- as one run with exactly its own XP and bosses, however you walk, die, log out and reload in between
+-- made-up evenings of dungeon runs: every copy of the dungeon must end up as one run with exactly its own XP
+-- and bosses, however you walk, die, log out and reload in between
 for seed = 1, 12 do
     test("random evening " .. seed .. ": one run per copy, nothing mixed", function()
         math.randomseed(seed)
         local R = math.random
         Login()
-        local copy, copies = 100, {}
-        local inside, died = false, false
+        local copy, copies = 0, {}
+        local inside = false
         local function New() copy = copy + 1; copies[copy] = { xp = 0, down = {}, n = 0 } end
-        local function Arrive() Enter(); inside = true; Cast(copy) end
+        local function Mark() Cast(); Mob(); if db.run then check("same copy", db.run.testCopy or copy, copy); db.run.testCopy = copy end end
+        local function Arrive() Enter(); inside = true; Mark() end
         New(); Arrive()
         for _ = 1, 120 do
             local c, x = copies[copy], R()
@@ -289,28 +235,32 @@ for seed = 1, 12 do
                 elseif x < 0.62 then
                     local id = BOSSES[R(#BOSSES)]
                     if not c.down[id] then
-                        Fire("ENCOUNTER_START", id, "Boss", 1, 5); Advance(R(20, 60)); 
+                        Fire("ENCOUNTER_START", id, "Boss", 1, 5); Advance(R(20, 60))
                         if R() < 0.2 then Fire("ENCOUNTER_END", id, "Boss " .. id, 1, 5, 0) else Boss(id); c.down[id] = true; c.n = c.n + 1 end
                     end
                 elseif x < 0.70 then -- dies, runs back
                     W.dead = true; Fire("PLAYER_DEAD"); Advance(R(1, 20)); Out(); Advance(R(20, 90))
-                    if R() < 0.7 then Enter(); W.dead = false; Fire("PLAYER_ALIVE"); Cast(copy)
+                    if R() < 0.7 then Enter(); W.dead = false; Fire("PLAYER_ALIVE"); Mark()
                     else W.dead = false; Fire("PLAYER_UNGHOST"); inside = false end
-                elseif x < 0.76 then Reload(); Cast(copy)
-                elseif x < 0.80 then Relog(R(60, 900)); Cast(copy)
+                elseif x < 0.76 then Reload(); Mark()
+                elseif x < 0.80 then Relog(R(60, 900)); Mark()
                 elseif x < 0.95 then Out(); inside = false end
             else
                 Advance(R(5, 200))
-                if x < 0.5 then New() end -- the party leader resets it: no message for you
-                if x < 0.55 then Relog(R(60, 600)) end
+                if x < 0.5 or c.down[2760] or c.n == #BOSSES then -- after the final boss the next time in is a new run
+                    if x < 0.25 or not db.run then New() -- the party leader's reset sends no message
+                    else New(); Fire("CHAT_MSG_SYSTEM", "The Stockade has been reset.") end
+                    if db.run then Slash("/sst endrun") end -- a reset without a message: ended by hand
+                end
+                if R() < 0.05 then Relog(R(60, 600)) end
                 Arrive()
             end
         end
         if db.run then Slash("/sst endrun") end
         local seen = {}
         for _, run in ipairs(db.history) do
-            local n = tonumber(run.copy and run.copy:match(":(%d+)$"))
-            check("copy known", n ~= nil, true); check("one run for copy " .. tostring(n), seen[n], nil)
+            local n = run.testCopy
+            check("copy known", n ~= nil, true); check("one run for copy " .. tostring(n), seen[n or 0], nil)
             if n then
                 seen[n] = true
                 check("XP of copy " .. n, run.xp, copies[n].xp)
