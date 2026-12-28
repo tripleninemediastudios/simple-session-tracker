@@ -125,7 +125,7 @@ test("instance count: one per copy, a reset or a boss that's up again adds one",
     local function In() Zone("The Stockade", S) end
     local function Out() Zone("Stormwind City"); Advance(20) end
     local function N() return #SimpleSessionTrackerAccountDB.limits.log end
-    In(); Kill("Test Inmate", 5); Advance(40); Fire("ENCOUNTER_END", 2756, "Boss", 1, 5, 1); check("first", N(), 1)
+    In(); Kill("Test Inmate", 5); Advance(40); Fire("ENCOUNTER_END", 2756, "Boss", 1, 5, 1); Advance(5); check("first", N(), 1)
     Out(); In(); Reload(); check("back in, reloaded", N(), 1)
     Fire("ENCOUNTER_START", 2756, "Boss", 1, 5); check("the leader reset it", N(), 2); check("a new run", #db.history, 1)
     Kill("Test Inmate", 5); Advance(40); Out(); Fire("CHAT_MSG_SYSTEM", "The Stockade has been reset."); In(); check("your own reset", N(), 3)
