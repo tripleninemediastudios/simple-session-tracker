@@ -8,5 +8,6 @@
 ## X-Curse-Project-ID: 1847897
 
 FlightTimes.lua
+ShipTimes.lua
 BossData.lua
 SimpleSessionTracker.lua
