@@ -18,7 +18,10 @@ local function Gain(line, v) Add("in: " .. line, v); SetMoney(v) end
 local function Pay(line, v) Add("out: " .. line, v); SetMoney(-v) end
 
 local function OpenMail(list) W.inbox = list; MailFrame:Show(); Fire("MAIL_SHOW"); Fire("MAIL_INBOX_UPDATE"); Advance(0.5) end
-local function CloseMail() MailFrame:Hide(); Fire("MAIL_CLOSED") end
+local function CloseMail()
+    MailFrame:Hide()
+    if Coin() then Fire("MAIL_CLOSED") else Fire("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 17) end
+end
 
 -- one random mail; line: where its gold belongs ("own": from your other character, no income)
 local function RandomMail()

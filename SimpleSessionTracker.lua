@@ -1293,6 +1293,7 @@ function spend.Install()
     spend.HookIn(C_MerchantFrame, "SellAllJunkItems", function() pcall(spend.SellJunk) end)
     spend.Hook("BuyTrainerService", function(i) spend.Try("net gold", spend.TrainerBuy, i) end)
     spend.Hook("PurchaseSlot", function() spend.Tag("Bank slots") end)
+    spend.HookIn(C_Bank, "PurchaseBankTab", function() spend.Tag("Bank slots") end)
     spend.Hook("BuyStableSlot", function() spend.Tag("Stable slots") end)
     spend.Hook("ConfirmTalentWipe", function() spend.Tag("Talent resets") end)
     spend.Hook("BuyGuildCharter", function() spend.Tag("Guild charter") end)
@@ -6438,6 +6439,24 @@ ToggleOptions = function()
 end
 end -- settings window
 
+-- the mailbox opened or closed
+function spend.MailWindow(open)
+    pcall(spend.MailSnapReset)
+    spend.inboxN = nil
+    if spend.ah and spend.ah.seen then wipe(spend.ah.seen) end -- the places may hold other mails next time
+    SetMoneyContext("mail", open)
+end
+-- newer clients don't send MAIL_CLOSED, only that a window of some kind closed (17: the mailbox). Without this, gold
+-- after a visit to the mailbox went on counting as mail until the next vendor, trainer or auction house.
+do
+    local f = CreateFrame("Frame")
+    pcall(f.RegisterEvent, f, "PLAYER_INTERACTION_MANAGER_FRAME_HIDE")
+    f:SetScript("OnEvent", function(_, _, kind)
+        if spend.Num(kind) ~= (Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.MailInfo or 17) then return end
+        if db and db.session then spend.MailWindow(false) end
+    end)
+end
+
 ------------------------------------------------------------------------
 -- events
 ------------------------------------------------------------------------
@@ -8435,10 +8454,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         end
         spend.inboxN = n
     elseif event == "MAIL_SHOW" or event == "MAIL_CLOSED" then
-        pcall(spend.MailSnapReset)
-        spend.inboxN = nil
-        if spend.ah and spend.ah.seen then wipe(spend.ah.seen) end -- the places may hold other mails next time
-        SetMoneyContext("mail", event == "MAIL_SHOW")
+        spend.MailWindow(event == "MAIL_SHOW")
     elseif event == "AUCTION_HOUSE_SHOW" or event == "AUCTION_HOUSE_CLOSED" then
         SetMoneyContext("auction", event == "AUCTION_HOUSE_SHOW")
         if event == "AUCTION_HOUSE_SHOW" then

@@ -406,6 +406,7 @@ C_Container = { -- W.bags["0:1"] = { name = "Linen Cloth", n = 5 }
 }
 function GetTrainerServiceInfo(i) local t = W.trainer[i]; if t then return t.name, t.rank, "available" end end
 function GetTrainerServiceCost(i) return W.trainer[i] and W.trainer[i].cost or 0 end
+C_Bank = { PurchaseBankTab = noop }
 BuyTrainerService, PurchaseSlot, BuyStableSlot, ConfirmTalentWipe, BuyGuildCharter, BuyPetition = noop, noop, noop, noop, noop, noop
 
 -- flights
