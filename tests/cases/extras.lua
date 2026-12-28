@@ -152,6 +152,24 @@ test("XP tooltip: quests ready to turn in", function()
     C_QuestLog.IsComplete = function() error("no") end; Tip("xp"); db.errors = nil
     GetQuestLogRewardXP = nil; check("a client without it", Line(), nil)
 end)
+test("XP of finished quests: Well-Rested is added once", function()
+    Login()
+    local xp, st = { 3900, 1350 }, { }
+    C_QuestLog.GetNumQuestLogEntries = function() return #xp, #xp end
+    C_QuestLog.GetInfo = function(i) return { questID = i } end
+    C_QuestLog.IsComplete = function() return true end
+    GetQuestLogRewardXP = function(id) return xp[id] end
+    local n, sum, _, pct = spend.QuestsReady(); check("no buff", sum, 5250); check("none", pct, 0)
+    local ends = GetTime() + 600
+    C_UnitAuras = { GetBuffDataByIndex = function(_, i)
+        if i == 1 and GetTime() < ends + 900 then return { name = "Well-Rested", spellId = 429959, applications = 3, duration = 3600, expirationTime = ends } end end }
+    Fire("UNIT_AURA", "player"); Advance(2)
+    n, sum, _, pct = spend.QuestsReady(); check("3 stacks: 4,017 + 1,390", sum, 5407); check("3%", pct, 3)
+    check("said", Tip("xp"):find("with Well-Rested", 1, true) ~= nil, true)
+    xp = { 4017, 1390 }; n, sum, _, pct = spend.QuestsReady(); check("already in it", sum, 5407); check("not twice", pct, 0)
+    xp = { 3900, 1350 }; Advance(700); n, sum = spend.QuestsReady(); check("ran out", sum, 5250)
+    C_UnitAuras = nil
+end)
 test("instance count: one per copy, a reset or a boss that's up again adds one", function()
     Login(); SimpleSessionTrackerAccountDB.limits = nil
     local S = { kind = "party", id = 34 }

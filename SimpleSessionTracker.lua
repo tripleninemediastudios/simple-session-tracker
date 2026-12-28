@@ -3243,7 +3243,7 @@ end
 function spend.QuestsReady()
     local Q = C_QuestLog
     if not (Q and Q.GetInfo and Q.GetNumQuestLogEntries and Q.IsComplete and GetQuestLogRewardXP) then return 0, 0, 0 end
-    local n, sum, unknown = 0, 0, 0
+    local n, sum, unknown, list, odd = 0, 0, 0, {}, false
     for i = 1, spend.Num(Q.GetNumQuestLogEntries()) or 0 do
         local info = Q.GetInfo(i)
         local id = spend.Seen(info) and type(info) == "table" and spend.Num(info.questID) or 0
@@ -3257,7 +3257,9 @@ function spend.QuestsReady()
             if ready and not Yes(Q.IsFailed) then
                 n = n + 1
                 local xp = spend.Num(GetQuestLogRewardXP(id)) or 0
-                if xp > 0 then sum = sum + xp
+                if xp > 0 then
+                    list[#list + 1] = xp
+                    odd = odd or xp % (xp <= 100 and 5 or xp <= 500 and 10 or xp <= 1000 and 25 or 50) ~= 0
                 else -- not loaded, or it gives none: still 0 a while after asking means none
                     local asked = spend.questAsked or {}
                     spend.questAsked = asked
@@ -3270,14 +3272,21 @@ function spend.QuestsReady()
             end
         end
     end
-    return n, sum, unknown
+    -- a quest gives a round number, plus 1% per Well-Rested stack (3,900 with 3 stacks: 4,017). If the log's numbers are
+    -- all round, the bonus isn't in them yet, so it's added; an odd one shows it already is
+    local st = aura.Get()
+    local pct = not odd and spend.Num(st.wrStacks) or 0
+    if pct > 0 and (spend.Num(st.wrExp) or 0) > 0 and st.wrExp <= GetTime() then pct = 0 end -- just ran out
+    for _, xp in ipairs(list) do sum = sum + math.floor(xp * (100 + pct) / 100) end
+    return n, sum, unknown, sum > 0 and pct or 0
 end
 function spend.QuestsReadyTip(need, max)
-    local n, sum, unknown = spend.QuestsReady()
+    local n, sum, unknown, pct = spend.QuestsReady()
     if sum == 0 and unknown == 0 then return end
     TipLine("Quests ready to turn in  |cff999999(" .. n .. ")|r", sum == 0 and "|cff999999loading, look again|r"
         or (Comma(sum) .. (unknown > 0 and "+" or "") .. " XP  " .. (sum >= need and "|cff66ff66enough to level up|r"
             or "|cff999999" .. math.floor(sum / max * 100 + 0.5) .. "% of a level|r")))
+    if pct > 0 then TipLine("  |cff999999with Well-Rested|r", "|cff999999+" .. pct .. "%|r") end
 end
 -- XP and Time row tooltips: time to your next level at the pace you're going right now
 function spend.LevelNowTip()
