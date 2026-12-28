@@ -6,8 +6,9 @@
 --  * WoW Classic: 5 an hour over all dungeons, and 30 a day (since 2020), dungeons and raids, not battlegrounds.
 -- So this shows how many you entered, and never says you can't enter. The game's own "too many instances"
 -- message is noted when it shows.
--- One copy counts once: walking back in, a corpse run or a /reload adds nothing. Until a mob shows which copy
--- it is (spend.CopyFound), a dungeon you were in before is taken as the same copy, unless you saw it being reset.
+-- One copy counts once: walking back in, a corpse run or a /reload adds nothing. A dungeon you were in before is
+-- taken as the same copy, unless you saw it being reset or a boss you killed is up again (spend.LimitNew). The game
+-- scrambles the IDs that would tell copies apart, so a reset by your party leader can go uncounted.
 local _, ns = ...
 local spend, api = ns and ns.spend, ns and ns.api
 if not (spend and api) then return end
@@ -15,7 +16,7 @@ if not (spend and api) then return end
 local HOUR, DAY = 3600, 86400
 local PER_HOUR, PER_DAY = 5, 30
 local MAX_LOG = 200 -- copies kept (only the last day's are kept anyway)
-local cur -- the instance you're in: { e = its entry in the log, id = map ID, at = when you walked in, known = a spell you cast or a mob showed the copy }
+local cur -- the instance you're in: { e = its entry in the log, id = map ID, at = when you walked in }
 
 -- server time, so a changed PC clock doesn't move the hour or the day
 local function Now()
@@ -23,7 +24,7 @@ local function Now()
     return type(t) == "number" and t > 1e9 and t or time()
 end
 
--- saved for the account: log = { { t = entered, id = map ID, n = name, by = character, c = copy, gone = was reset }, ... }, oldest
+-- saved for the account: log = { { t = entered, id = map ID, n = name, by = character, gone = was reset }, ... }, oldest
 -- first; block = { t, h, d } = the last "too many instances" message, and what was counted then (last hour, last day)
 local function Data()
     local a = SimpleSessionTrackerAccountDB
@@ -87,33 +88,14 @@ local function Look(fresh)
     end
     if not cur.e then
         cur.e = Add(L, { t = cur.at, id = id, by = me, n = spend.Seen(name) and type(name) == "string" and name or "Instance" })
-        cur.new = true
     end
 end
 
--- a spell you cast or a mob here (called from spend.CopyFound): which copy is this? Once per visit is enough
-function spend.LimitCopy(copy, map)
-    if not cur or cur.known then return end
-    if map ~= tonumber(cur.id) then return end
-    cur.known = true
-    if cur.e.c == copy then return end
-    local L = Data()
+-- a boss you already killed is up again: this is a new copy, entered when you walked in
+function spend.LimitNew()
+    local L = cur and Data()
     if not L then return end
-    for _, e in ipairs(L.log) do
-        if e.id == cur.id and e.c == copy then -- a copy counted before (another wing, or with another character)
-            if cur.new then
-                for i = #L.log, 1, -1 do if L.log[i] == cur.e then table.remove(L.log, i) end end
-            end
-            e.by, e.gone = spend.MyKey(), nil
-            cur.e, cur.new = e, nil
-            return
-        end
-    end
-    if cur.e.c then -- not the copy you were in before: a new one, entered when you walked in
-        cur.e = Add(L, { t = cur.at, id = cur.id, by = spend.MyKey(), n = cur.e.n })
-        cur.new = true
-    end
-    cur.e.c = copy
+    cur.e = Add(L, { t = cur.at, id = cur.id, by = spend.MyKey(), n = cur.e.n })
 end
 
 -- "Deadmines has been reset.": going back in is a new copy

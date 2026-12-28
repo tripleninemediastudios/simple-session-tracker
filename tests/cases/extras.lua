@@ -118,3 +118,15 @@ test("profit: nothing, huge stacks and losses", function()
     spend.pr.ItemTip(GameTooltip, 2840); spend.PrRowTip(db.session); spend.PrRowList(db.session, {}, { prProfit = true })
     for _, line in ipairs(GameTooltip._lines) do check("a number", line:find("nan") or line:find("inf") or line:find("#IND"), nil) end
 end)
+
+test("instance count: one per copy, a reset or a boss that's up again adds one", function()
+    Login(); SimpleSessionTrackerAccountDB.limits = nil
+    local S = { kind = "party", id = 34 }
+    local function In() Zone("The Stockade", S) end
+    local function Out() Zone("Stormwind City"); Advance(20) end
+    local function N() return #SimpleSessionTrackerAccountDB.limits.log end
+    In(); Kill("Test Inmate", 5); Advance(40); Fire("ENCOUNTER_END", 2756, "Boss", 1, 5, 1); check("first", N(), 1)
+    Out(); In(); Reload(); check("back in, reloaded", N(), 1)
+    Fire("ENCOUNTER_START", 2756, "Boss", 1, 5); check("the leader reset it", N(), 2); check("a new run", #db.history, 1)
+    Kill("Test Inmate", 5); Advance(40); Out(); Fire("CHAT_MSG_SYSTEM", "The Stockade has been reset."); In(); check("your own reset", N(), 3)
+end)
