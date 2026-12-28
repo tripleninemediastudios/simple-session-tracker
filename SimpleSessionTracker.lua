@@ -440,7 +440,7 @@ function aura.Scan()
             local n = SpellName(id)
             if n then foodNames[#foodNames + 1] = n:lower() end
         end
-        aura.foodNames = foodNames
+        if #foodNames == 5 and SpellName(19705) then aura.foodNames = foodNames end -- a name not loaded yet: ask again next time
         aura.drinkName = (SpellName(430) or "drink"):lower()
         aura.fedName = (SpellName(19705) or "well fed"):lower() -- Well Fed (from buff food), in the game's language
     end
@@ -1092,6 +1092,7 @@ do
         spend.Tag("Auction deposits", nil, function(amt) Add("ahDep", name, amt); spend.Det("Auction deposits", name, amt, 1); Pr("PrDeposit", name, amt) end)
     end
     function ah.Bought(name, count, id)
+        spend.NoteItem(name, id)
         name = Name(name)
         Add("ahBuyN", name, tonumber(count) or 1)
         spend.Tag("Auction purchases", nil, function(amt) Add("ahBuy", name, amt); Pr("PrBuy", id or name, tonumber(count) or 1, amt) end)
@@ -1122,6 +1123,7 @@ do
     -- the newer auction house: a bid under the buyout price is a plain bid; anything SST can't tell counts as a buy
     function ah.BidByID(id, bid)
         local name = ah.IDName(id)
+        spend.NoteItem(name, ah.IDItem(id)) -- the "won" mail comes with a name only
         local ok, info = pcall(function() return C_AuctionHouse.GetAuctionInfoByID(id) end)
         info = ok and type(info) == "table" and info or nil
         local buyout = info and spend.Num(info.buyoutAmount) or 0 -- 0: no buyout, bids only
@@ -1130,7 +1132,7 @@ do
             ah.PruneBids()
             return ah.BidPlaced(name, spend.Num(info.quantity), bid)
         end
-        ah.Bought(name, 1, ah.IDItem(id))
+        ah.Bought(name, math.max(1, info and spend.Num(info.quantity) or 1), ah.IDItem(id))
     end
     function ah.BidPlaced(name, count, bid)
         spend.Tag("Auction purchases")
@@ -1143,7 +1145,10 @@ do
         spend.Tag("Auction cancel fees", nil, function(amt) Add("ahDep", name, amt); spend.Det("Auction cancel fees", name, amt, 1); Pr("PrDeposit", name, amt, true) end)
         Pr("PrLost", name)
     end
-    local function PopBid(name)
+    local function PopBid(name, amt) -- the bid of that amount, else the oldest
+        for i, b in ipairs(db.ahBids) do
+            if b.name == name and b.amount == amt then return table.remove(db.ahBids, i) end
+        end
         for i, b in ipairs(db.ahBids) do
             if b.name == name then return table.remove(db.ahBids, i) end
         end
@@ -1183,13 +1188,19 @@ do
         if item then Pr("PrLost", Name(item)); return Add("ahExp", Name(item), 1) end
         item = subject:match(ah.OUTBID)
         if item then
-            PopBid(Name(item))
+            money = spend.Num(money) or 0
+            PopBid(Name(item), money > 0 and money or spend.SnapMoney(subject, i))
             Each(function(t) t.ahOutbid = (t.ahOutbid or 0) + 1 end)
             return
         end
         item = subject:match(ah.WON)
         if item then
-            local b = PopBid(Name(item))
+            local kind, paid, buyout, _
+            if GetInboxInvoiceInfo then kind, _, _, paid, buyout = GetInboxInvoiceInfo(i) end
+            paid, buyout = spend.Num(paid), spend.Num(buyout)
+            if not spend.Seen(kind) or kind ~= "buyer" then paid = nil end
+            if paid and paid > 0 and paid == buyout then return end -- bought out: counted when you bought it
+            local b = PopBid(Name(item), paid)
             if b then
                 Add("ahBuy", b.name, b.amount)
                 Add("ahBuyN", b.name, b.count)
@@ -1316,7 +1327,7 @@ function spend.Install()
     end
     local function COD(i)
         if not GetInboxHeaderInfo then return end
-        local _, _, _, subject, _, cod = GetInboxHeaderInfo(i)
+        local _, _, sender, subject, _, cod = GetInboxHeaderInfo(i)
         cod = spend.Seen(cod) and tonumber(cod) or 0
         local snap = spend.mail.codAt and spend.mail.codAt[i]
         if cod <= 0 and snap then cod = snap.cod end -- already reads 0: the price the inbox showed before
@@ -1329,6 +1340,7 @@ function spend.Install()
             -- written only when the gold really leaves your bags (a COD you can't afford is refused)
             local ok, what = pcall(spend.MailCODName, i)
             local codID, codN = spend.MailOneItem(i) -- what you paid for: only when it's one kind of item
+            if spend.IsAlt(sender) then codID = nil end -- from your own character: what it cost is already known
             spend.Tag("COD payments", cod, function(take)
                 pcall(spend.MailCOD, ok and what or "COD item", take)
                 if codID then ah.Pr("PrBuy", codID, codN, take) end
@@ -1789,7 +1801,10 @@ function spend.VisitTick()
     end
     if db.recordZones and not (IsInInstance and IsInInstance()) and not (UnitOnTaxi and UnitOnTaxi("player")) then
         z = spend.zoneSeen
-        if z == "Unknown" then return end -- the name can't be read right now: stay as we are
+        if z == "Unknown" then -- the name can't be read right now: stay as we are
+            if open[db.zoneNow or ""] then open[db.zoneNow].seen = now end -- still there: it doesn't end
+            return
+        end
     end
     if db.zoneNow ~= z then
         local old = db.zoneNow and open[db.zoneNow]
@@ -1839,6 +1854,9 @@ function spend.LevelLogTick()
     if not spend.Seen(lvl) or type(lvl) ~= "number" or lvl < 1 then return end -- hidden: stay as we are
     if v and v.level ~= lvl then
         local seen = spend.levelOn == v.level and lvl > v.level
+        -- one more second: the kill or quest itself can be reported just after its XP
+        if seen and spend.levelUp ~= lvl then spend.levelUp = lvl; return end
+        spend.levelUp = nil
         spend.LevelEnd(seen)
         v = nil
         spend.levelOn = seen and lvl or nil
@@ -2392,6 +2410,22 @@ function spend.LifePrune(seg)
     for k in pairs(seg.srcItems or {}) do -- drop-rate lists follow the sources that are kept
         if not seg.src.loot[k] and not (seg.nodes and seg.nodes[k]) then seg.srcItems[k] = nil end
     end
+    if seg.srcItems then -- at max level there's no XP to trim by: every new mob would stay, so keep the 100 with the most drops
+        local size = {}
+        for k, items in pairs(seg.srcItems) do
+            Trim(items, items)
+            size[k] = 0
+            for _, n in pairs(items) do size[k] = size[k] + n end
+        end
+        Trim(size, seg.srcItems)
+        for k in pairs(size) do -- looted again later: its rate starts over
+            if not seg.srcItems[k] then
+                seg.k0 = seg.k0 or {}
+                seg.k0[k] = seg.src.kills[k]
+                if seg.nodes then seg.nodes[k] = nil end
+            end
+        end
+    end
 end
 
 -- drop rates: records from before drops were kept per source remember the kills they already had (k0), so an
@@ -2933,9 +2967,11 @@ do
     end
     function spend.FarmGoalCheck(item)
         for _, g in ipairs(spend.FarmGoals()) do
-            if g.item == item and not g.done then
-                local got, sec = Got(g)
-                if got >= g.n then
+            -- typed before the game knew the item ("thorium ore"): take its real spelling, as loot is counted by it
+            if g.item ~= item and g.item:lower() == item:lower() then g.item = item end
+            if g.item == item then
+                local got, sec = Got(g) -- first: a new session clears "done"
+                if got >= g.n and not g.done then
                     g.done = true
                     print(TAG .. "farm goal reached: " .. g.n .. " " .. g.item .. " in " .. Dur(sec) .. ".")
                 end
@@ -2955,8 +2991,9 @@ do
         local off, rest = raw:match("^([Oo][Ff][Ff])%s*(.*)$")
         if off then
             local name = Name(rest)
+            local had = #goals
             for i = #goals, 1, -1 do if name == "" or goals[i].item:lower() == name:lower() then table.remove(goals, i) end end
-            print(TAG .. (name == "" and "farm goals cleared." or ("farm goal cleared: " .. name)))
+            print(TAG .. (name == "" and "farm goals cleared." or ((#goals < had and "farm goal cleared: " or "no farm goal for ") .. name)))
             return
         end
         local n, what = raw:match("^(%d+)%s+(.+)$")
@@ -2978,13 +3015,15 @@ do
 
     -- Your characters: level, gold, rested XP and when each was last played (from what each saved at its last visit).
     -- Rested XP keeps building while logged out: estimated from the time since (5% of a level per 8 hours in an
-    -- inn or city, a quarter of that elsewhere; at most 1.5 levels).
+    -- inn or city, a quarter of that elsewhere; at most 1.5 levels). A Legacy perk adds up to 20% to both: restRate
+    -- is what this character was seen gaining in an inn (1 = normal).
     function spend.AltRested(c)
         if not (c.rested and c.restMax and c.restMax > 0) then return nil end
         local lv = c.rested / c.restMax
         if c.seen and (c.level or 0) < MaxLevel() then
             local hours = math.max(0, time() - c.seen) / 3600
-            lv = math.max(lv, math.min(1.5, lv + hours / 8 * 0.05 * (c.resting and 1 or 0.25)))
+            local rate = c.restRate or 1
+            lv = math.max(lv, math.min(1.5 * rate, lv + hours / 8 * 0.05 * rate * (c.resting and 1 or 0.25)))
         end
         return lv
     end
@@ -3009,6 +3048,21 @@ do
         if #list > 1 then GameTooltip:AddLine(" "); TipLine("Gold, all characters", Money(total, true)) end
         if #list == 0 then GameTooltip:AddLine("Nothing saved yet: log in on each character once.", 0.6, 0.6, 0.6, true) end
     end
+    -- 20 minutes or more of resting without a break, timed from one gain to another: normal speed or a perk rank (4% each)
+    function spend.RestRate(me)
+        local w, now = spend.restWatch, time()
+        if not (w and me.resting and w.max == me.restMax and me.rested >= w.last) then
+            spend.restWatch = me.resting and me.rested and { last = me.rested, max = me.restMax } or nil
+            return
+        end
+        if me.rested == w.last then return end
+        w.last = me.rested
+        if not w.at then w.at, w.from = now, me.rested; return end
+        local got = me.rested - w.from
+        if now - w.at < 1200 or got < 50 then return end
+        local rate = got / me.restMax / 0.05 * 8 * 3600 / (now - w.at)
+        me.restRate = 1 + 0.04 * math.max(0, math.min(5, math.floor((rate - 1) / 0.04 + 0.5)))
+    end
     function spend.AltSave(me)
         me.seen = time()
         if spend.leaving then return end -- logging out: the game already says 0 gold and 0 XP, so the last known stay
@@ -3020,6 +3074,7 @@ do
         if not (issecretvalue and (issecretvalue(r) or issecretvalue(mx))) and mx and mx > 0 then me.rested, me.restMax = r or 0, mx end
         local resting = IsResting and IsResting()
         if not (issecretvalue and issecretvalue(resting)) then me.resting = resting and true or nil end
+        spend.RestRate(me)
     end
     -- gold, rested XP and being in an inn are saved as they change, so a logout right after isn't missed
     local w = CreateFrame("Frame")
@@ -3032,9 +3087,10 @@ do
 
     -- Best clear per dungeon (per wing where it has wings): when a cleared run (every boss down) beats your
     -- fastest one, "new best!". The final boss first with some skipped isn't a clear to compare; a run with every
-    -- boss down ends at its last kill, so its time is the clear time.
+    -- boss down ends at its last kill, so its time is the clear time. late: the run was only noticed at a boss, so
+    -- the way there is missing from its time.
     local function Clear(run)
-        if type(run) ~= "table" or not run.cleared or run.demo or (run.elapsed or 0) < 30 then return nil end
+        if type(run) ~= "table" or not run.cleared or run.demo or run.late or (run.elapsed or 0) < 30 then return nil end
         local key, wing = spend.ClearKey(run)
         local killed, total = spend.BossCount(run)
         if key and killed and killed >= total then return key, wing end
@@ -4435,7 +4491,8 @@ do
         eb:SetHeight(22)
         eb:SetAutoFocus(false)
         eb:SetScript("OnEscapePressed", function() parent:Hide() end)
-        eb:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+        eb:SetScript("OnEditFocusGained", function(self) if InCombatLockdown() then self:ClearFocus() else self:HighlightText() end end) -- in a fight the keyboard stays with the game
+        eb:RegisterEvent("PLAYER_REGEN_DISABLED"); eb:SetScript("OnEvent", function(self) self:ClearFocus() end)
         eb:SetScript("OnMouseUp", function(self) self:SetFocus(); self:HighlightText() end)
         eb:SetScript("OnTextChanged", function(self, user) if user then self:SetText(self.value or ""); self:HighlightText() end end) -- read-only
         return eb
@@ -4851,7 +4908,13 @@ local function FillMenu()
             menu:Hide()
             if e.clear then StaticPopup_Show("SIMPLESESSIONTRACKER_CLEARRUNS")
             elseif e.action then e.action()
-            else spend.zoneBack = nil; SetView(e.view) end -- your own pick stays
+            else
+                spend.zoneBack = nil -- your own pick stays
+                local v, kind, i = e.view, e.view:match("^(%a:)(%d+)$")
+                i = tonumber(i)
+                while i and ViewSeg(v) and ViewSeg(v) ~= e.seg do i = i + 1; v = kind .. i end -- one saved since the list was drawn moved it down
+                SetView(v)
+            end
         end)
         b:Show()
         y = y - 16
@@ -5307,9 +5370,9 @@ do
         if not at or (run.backAt and at >= run.backAt) then return end -- killed since you came back in: this copy
         print(TAG .. run.name .. " was reset: that run is saved, a new one starts.")
         run.outsideSince = run.resumedFrom
-        if spend.LimitNew then spend.Try("instance limits", spend.LimitNew) end
         FinishRun()
         CheckZone()
+        if db.run then db.run.late = true end
         return db.run ~= nil
     end
     function spend.BossKill(event, id, name, success)
@@ -5322,6 +5385,7 @@ do
         if db and not db.run and db.cleared and IsInInstance() then
             db.cleared = nil -- a boss after the clear (another wing): a new run starts with it
             CheckZone()
+            if db.run then db.run.late = true end
         end
         local run = db and db.run
         if not run or run.pvp or run.outsideSince or not IsInInstance() then return end
@@ -5563,6 +5627,17 @@ spend.KEEP = { sessions = 300, runs = 1000, visits = 500, levels = 200, days = 7
 -- once at login: past sessions' graphs thinned (saved before this), history past the limits dropped,
 -- data older versions left behind removed
 function spend.Cleanup()
+    -- a damaged entry in a saved list is dropped (or gets its name back), so the rest still loads
+    for key, name in pairs({ history = "Dungeon", visits = "Unknown", levelLog = "Level", sessions = "Session" }) do
+        for i = #db[key], 1, -1 do
+            local e = db[key][i]
+            if type(e) ~= "table" then table.remove(db[key], i) elseif type(e.name) ~= "string" then e.name = name end
+        end
+    end
+    for name, v in pairs(db.zoneOpen) do
+        if type(v) ~= "table" then db.zoneOpen[name] = nil elseif type(v.name) ~= "string" then v.name = name end
+    end
+    if db.levelNow and (type(db.levelNow) ~= "table" or type(db.levelNow.level) ~= "number") then db.levelNow = nil end
     for _, p in ipairs(db.sessions or {}) do if type(p) == "table" then p.tl = spend.Thin(p.tl, spend.PAST_TL) end end
     local K = spend.KEEP
     for _, l in ipairs({ { db.sessions, K.sessions }, { db.history, K.runs }, { db.visits, K.visits }, { db.levelLog, K.levels } }) do
@@ -6810,7 +6885,7 @@ local function BuildOptions()
         time = "Session time. Hover it for start time and combat time.",
         xp = "XP gained, per hour and time to level. Hover for kills, quest vs kill XP and rested XP. Hidden by itself at max level; tick it there to show it anyway.",
         quests = "Quests turned in with their XP and gold rewards.",
-        value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted and vendor value at the top, then items by where they dropped. Pickpocketing and quest rewards get their own lines.",
+        value = "Gold looted plus the vendor value of looted items. Click the row to see gold looted and vendor value at the top, then your items. Pickpocketing and quest rewards get their own lines.",
         lootah = "Gold looted plus what your looted items are worth at the auction house, from TSM, Forever Profiteer or Auctionator (pick which in settings; the others fill gaps). Items none of them knows count at vendor price. Needs one of them; turn it on next to Loot (vendor) to see both.",
         net = "Your real gold change: all income minus all expenses. Hover for the breakdown; click it, then Gained or Spent, then a line (+) to see what's in it: items sold and bought, skills trained, flights, quests, repairs by zone.",
         exp = "Gold spent: repairs, vendors, training, flights, auction deposits and buys, postage, gold mailed, COD, talent resets, bank slots, transmog.",
@@ -7372,6 +7447,7 @@ function spend.FlightBar()
     b:SetScript("OnShow", function(self) self.acc = nil end) -- shown again: drawn right away
     b:SetScript("OnUpdate", function(self, el)
         local f = spend.flight.cur
+        if f and (f.unknown or not db.flightTimer) then self:Hide(); return end -- it was up for a boat: not for this flight
         if not (f or db.flightBar and (spend.ship.cur or spend.ship.ride)) then self:Hide(); return end
         self.acc = (self.acc or 1) + el
         if self.acc < 0.1 then return end -- ten times a second is smooth enough (the first one right away)
@@ -8667,10 +8743,8 @@ local function OnLoot(msg)
             while #t.best > 3 do table.remove(t.best) end
         end
     end)
-    if not quest then
-        local ok, err = pcall(spend.FarmGoalCheck, itemName)
-        if not ok then spend.Oops("farm goal", err) end
-    end
+    local ok, err = pcall(spend.FarmGoalCheck, itemName) -- quest items too: they count in the goal's progress
+    if not ok then spend.Oops("farm goal", err) end
 end
 
 -- diagnostics: when the game blocks something and blames this addon, keep a note of what and when
@@ -9342,6 +9416,9 @@ function spend.ShowExport()
         e:SetScript("OnTextChanged", function(self, user) if user then self:SetText(f.text or ""); self:HighlightText() end end)
         sf:SetScrollChild(e)
         f:SetScript("OnMouseDown", function() e:SetFocus(); e:HighlightText() end) -- click anywhere: selected again, Esc closes
+        -- in a fight the keyboard stays with the game
+        e:SetScript("OnEditFocusGained", function(self) if InCombatLockdown() then self:ClearFocus() end end)
+        f:RegisterEvent("PLAYER_REGEN_DISABLED"); f:SetScript("OnEvent", function() e:ClearFocus() end)
         f.edit = e
         tinsert(UISpecialFrames, "SimpleSessionTrackerExport") -- Escape closes it
         spend.exportFrame = f
@@ -9357,7 +9434,8 @@ function spend.PartyName(i)
     local u = "party" .. i
     if not UnitExists(u) then return nil end
     local n = GetUnitName and GetUnitName(u, true) or UnitName(u)
-    return spend.Seen(n) and n or nil
+    if not spend.Seen(n) then return nil, true end -- hidden right now
+    return n ~= UNKNOWNOBJECT and n or nil -- "Unknown": not loaded yet, could be anyone
 end
 function spend.RunGroupTick()
     local run = db.run
@@ -9365,11 +9443,13 @@ function spend.RunGroupTick()
     local g = spend.runGroup
     if not g or g.run ~= run then g = { run = run, who = {} }; spend.runGroup = g end
     if IsInRaid and IsInRaid() then g.raid = true end
-    wipe(g.who)
+    local who = {}
     for i = 1, 4 do
-        local n = spend.PartyName(i)
-        if n then g.who[n] = true end
+        local n, hidden = spend.PartyName(i)
+        if hidden then return end -- keep the names from before
+        if n then who[n] = true end
     end
+    g.who = who
 end
 -- a dungeon run just ended: one line to your group (party, or the instance group), never in a raid or a
 -- battleground. Once you've left the dungeon (leftAt), only while someone who was in the run is still with you.
@@ -9487,10 +9567,11 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
     elseif cmd == "bug" then
         spend.ReportBug()
     elseif cmd == "farm" then
-        spend.FarmCmd((input or ""):match("^%S*%s*(.-)$"))
+        spend.FarmCmd((input or ""):match("^%s*%S*%s*(.-)$"))
     elseif cmd == "alts" or cmd == "chars" then
         SetShown(true)
-        if not (menu and menu:IsShown()) then ToggleMenu() end
+        if not (menu and menu:IsShown()) then ToggleMenu()
+        elseif spend.FindReset then spend.FindReset(); spend.MenuFill() end -- a search hides that line
         print(TAG .. "hover \"Your characters\" at the bottom of the list.")
     elseif (cmd == "limits" or cmd == "limit") and spend.LimitCmd then
         spend.LimitCmd()

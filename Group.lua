@@ -2,7 +2,8 @@
 -- Party members who also run this addon and turned this on see each other's XP and net gold per hour, in the XP and
 -- Net gold row tooltips and with /sst group. Off: nothing is sent, nothing is listened to, nothing is shown.
 --  * Sent: your level, XP per hour, net gold per hour and session length. Only to your party, never in a raid or
---    battleground, at most every 30 seconds, only when the numbers changed, and not while the game blocks addon messages.
+--    battleground, at most every 30 seconds, only when the numbers changed (or every 4 minutes, so
+--    a paused member isn't dropped), and not while the game blocks addon messages.
 --  * Received: anything may arrive, so a message must fit the exact format and ranges and come from someone in your
 --    party now. Names shown are the ones the game gives for your party, never text from a message.
 -- Nothing is saved except the setting itself (db.groupShare).
@@ -21,6 +22,7 @@ local MAX_PEERS = 4 -- a full party without you
 local EVERY = 30 -- seconds between two messages at the least
 local JITTER = 8 -- and up to this much more, so a party doesn't send all at once
 local BACKOFF_MAX = 300 -- longest wait after the game refused a message
+local KEEP = 240 -- the same numbers are sent again after this long, before the others drop you
 local STALE = 300 -- a member not heard from for this long is dropped
 local R = { ok = 0, throttle = 3, noGroup = 5, channel = 8 } -- Enum.SendAddonMessageResult
 
@@ -184,7 +186,7 @@ function spend.GroupTick()
     local me = Mine()
     if not me then g.next = now + 5; return end
     local body = FORMAT:format("U", me.level, me.xp, me.gold, me.min)
-    if body == g.last and not (g.hello or g.reply) then g.next = now + 5; return end
+    if body == g.last and not (g.hello or g.reply) and now - (g.sentAt or 0) < KEEP then g.next = now + 5; return end
     local ok, res = Send(g.hello and FORMAT:format("H", me.level, me.xp, me.gold, me.min) or body)
     g.sentAt = now -- a refused try counts too: never more than one every 30 seconds
     if ok then

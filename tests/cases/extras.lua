@@ -181,3 +181,169 @@ test("instance count: one per copy, a reset or a boss that's up again adds one",
     Fire("ENCOUNTER_START", 2756, "Boss", 1, 5); check("the leader reset it", N(), 2); check("a new run", #db.history, 1)
     Kill("Test Inmate", 5); Advance(40); Out(); Fire("CHAT_MSG_SYSTEM", "The Stockade has been reset."); In(); check("your own reset", N(), 3)
 end)
+do
+    local BOSSES = { 2756, 2757, 2758, 2759, 2760 }
+    local function In() Zone("The Stockade", { kind = "party", id = 34 }) end
+    local function Out() Advance(10); Zone("Stormwind City"); Advance(20) end
+    local function N() return #SimpleSessionTrackerAccountDB.limits.log end
+    local function Down(id) Fire("ENCOUNTER_START", id, "Boss", 1, 5); Advance(20); Fire("ENCOUNTER_END", id, "Boss", 1, 5, 1); Fire("BOSS_KILL", id, "Boss") end
+    test("instance count: full clears with the leader resetting in between", function()
+        Login()
+        for i = 1, 3 do
+            In(); Kill("Test Inmate", 5); Advance(40)
+            for _, id in ipairs(BOSSES) do Down(id) end
+            check("copies", N(), i); check("runs", #db.history, i); Out()
+        end
+    end)
+    test("instance count: the same with dungeon runs not recorded", function()
+        Login(); db.recordDungeons = false
+        for i = 1, 2 do In(); Down(2756); check("copies", N(), i); Out() end
+        check("no run", db.run, nil)
+    end)
+    test("instance count: wipes, reloads, corpse runs and relogs add nothing", function()
+        Login(); In(); Down(2756); Advance(5); Reload()
+        Fire("ENCOUNTER_START", 2756, "Boss", 1, 5); check("a /reload isn't walking in", N(), 1)
+        for _ = 1, 2 do Fire("ENCOUNTER_START", 2757, "Boss", 1, 5); Fire("ENCOUNTER_END", 2757, "Boss", 1, 5, 0) end
+        W.dead = true; Fire("PLAYER_DEAD"); Out(); In(); W.dead = false; Fire("PLAYER_ALIVE"); Down(2757); check("corpse run", N(), 1)
+        Relog(300); Down(2758); check("relog", N(), 1)
+        Zone("Deadmines", { kind = "party", id = 36 }); check("another dungeon", N(), 2); In(); check("and back", N(), 2)
+        Skip(3600); ClearChat(); Slash("/sst limits"); check("hour over", Said("last hour 0,"), true); check("day", Said("24 hours 2."), true)
+        Skip(86400); ClearChat(); Slash("/sst limits"); check("day over", Said("24 hours 0."), true)
+    end)
+    test("instance count: the limit is per dungeon", function()
+        Login()
+        for i = 1, 3 do In(); Down(2756); Out() end
+        Zone("Deadmines", { kind = "party", id = 36 })
+        ClearChat(); Slash("/sst limits")
+        check("in all", Said("last hour 4,"), true); check("each", Said("The Stockade 3 of 5") and Said("Deadmines 1 of 5"), true)
+    end)
+    test("best clear: a run only noticed at a boss isn't one", function()
+        Login(); In(); Kill("Test Inmate", 5); Advance(600)
+        for _, id in ipairs(BOSSES) do Down(id) end
+        local best = db.bestRuns[34].t
+        Out(); In(); Kill("Test Inmate", 5); Advance(60); Down(2756); Out(); In(); Kill("Test Inmate", 5); Advance(900)
+        for _, id in ipairs(BOSSES) do Down(id) end
+        check("cleared", db.history[1].cleared, true); check("the leader reset it", db.bestRuns[34].t, best)
+        local SM = { kind = "party", id = 189 }
+        Out(); Zone("Scarlet Monastery", SM); Kill("Test Monk", 5); Advance(300); Down(444); Down(2779)
+        check("one wing", db.bestRuns["189:Graveyard"] ~= nil, true); Advance(400); Down(449); Advance(20); Down(450)
+        check("second wing saved", spend.ClearKey(db.history[1]), "189:Cathedral"); check("without its trash", db.bestRuns["189:Cathedral"], nil)
+    end)
+end
+test("farm goals: a typed name in any case counts, even for an item never seen before", function()
+    Login(); Slash("/sst farm 3 thorium ore")
+    W.items["Thorium Ore"] = { id = 10620, sell = 250 }
+    LootItem("Thorium Ore", 2); check("counted", Tip("value"):find("Thorium Ore\t2/3", 1, true) ~= nil or Tip("value"):find("2/3", 1, true) ~= nil, true)
+    ClearChat(); LootItem("Thorium Ore"); check("reached", Said("farm goal reached: 3 Thorium Ore"), true)
+end)
+test("farm goals: reached again in a new session says so again", function()
+    Login(); W.items["Linen Cloth"] = { id = 2589, sell = 13 }
+    Slash("/sst farm 2 Linen Cloth"); LootItem("Linen Cloth", 2); check("first", Said("farm goal reached"), true)
+    Advance(120); Slash("/sst reset"); Advance(5); ClearChat()
+    LootItem("Linen Cloth"); check("not yet", Said("farm goal reached"), false)
+    LootItem("Linen Cloth"); check("again", Said("farm goal reached"), true)
+end)
+test("farm goals: a quest reward that completes one says so", function()
+    Login(); W.items["Linen Cloth"] = { id = 2589, sell = 13 }
+    Slash("/sst farm 2 Linen Cloth"); LootItem("Linen Cloth"); ClearChat()
+    Fire("QUEST_TURNED_IN", 1, 100, 0); Fire("CHAT_MSG_LOOT", "You receive item: " .. W.Link("Linen Cloth") .. ".")
+    check("shown as done", Tip("value"):find("2/2  done", 1, true) ~= nil, true); check("said", Said("farm goal reached: 2 Linen Cloth"), true)
+end)
+test("farm goals: clearing one that isn't there says so", function()
+    Login(); Slash("/sst farm 40 Linen Cloth"); ClearChat()
+    Slash("/sst farm off linen"); check("still there", #spend.FarmGoals(), 1); check("not called cleared", Said("cleared"), false); check("said", Said("no farm goal for linen"), true)
+    Slash("/sst farm off linen cloth"); check("gone", #spend.FarmGoals(), 0); check("cleared", Said("farm goal cleared: linen cloth"), true)
+end)
+-- reminders: helpers. buffs: a list of { name, spellId, seconds left }
+local function Buffs(list)
+    local out = {}
+    for i, b in ipairs(list) do out[i] = { name = b[1], spellId = b[2], applications = 1, duration = 3600, expirationTime = b[3] and GetTime() + b[3] or 0 } end
+    C_UnitAuras = { GetBuffDataByIndex = function(_, i) return out[i] end }
+    Fire("UNIT_AURA", "player")
+end
+local function Count(what)
+    local n = 0
+    for _, line in ipairs(W.printed) do if line:find("reminder:", 1, true) and line:find(what, 1, true) then n = n + 1 end end
+    return n
+end
+
+-- the bag renews the buff: no "runs out" while you're already lying in it
+test("sleeping bag reminder: no 'runs out' while you lie in the bag", function()
+    Buffs({ { "Well-Rested", 429959, 150 }, { "Resting", 1331671 } })
+    Login(); db.remindRest, db.remindChat = true, true
+    Advance(60); check("silent", Count("Well-Rested"), 0)
+    Buffs({ { "Well-Rested", 429959, 90 } })
+    Advance(10); check("got up without renewing it", Count("Well-Rested runs out"), 1)
+    C_UnitAuras = nil
+end)
+test("food reminder: no 'runs out' while you eat, and drinking doesn't count as eating", function()
+    Buffs({ { "Well Fed", 1248406, 100 }, { "Food", 433, 30 } })
+    Login(); db.remindFed, db.remindChat = true, true
+    Advance(40); check("eating", Count("Well Fed"), 0)
+    Buffs({ { "Drink", 430, 30 } })
+    Advance(10); check("drinking", Count("Well Fed is missing"), 1); check("line", spend.remind.laid, 1)
+    C_UnitAuras = nil
+end)
+-- the game may not have a spell's name yet right after a login
+test("food reminder: another language, with the spell names loading late", function()
+    local real = C_Spell.GetSpellName
+    C_Spell.GetSpellName = function(id) if GetTime() < W.t0 + 10 then return nil end return id == 19705 and "Satt" or real(id) end
+    W.t0 = GetTime()
+    Buffs({ { "Satt", 1248406, 3000 } })
+    Login(); db.remindFed, db.remindChat = true, true
+    Advance(12); Fire("UNIT_AURA", "player")
+    Advance(60); check("silent", Count("Well Fed"), 0)
+    C_Spell.GetSpellName = real; C_UnitAuras = nil
+end)
+test("reminders: repeats, fights, town, minutes setting, reload", function()
+    Buffs({}); Login(); db.remindFed, db.remindRest, db.remindChat = true, true, true
+    Advance(120); check("once", Count("Well Fed is missing"), 1); check("line gone", spend.remind.laid, 0)
+    W.combat = true; Advance(1000); check("fight", Count("Well Fed"), 1)
+    W.combat = false; W.resting = true; Advance(100); check("town", Count("Well Fed"), 1)
+    W.resting = false; Advance(30); check("again later", Count("Well Fed"), 2)
+    db.remindSaid = nil; ClearChat()
+    db.remindMin = 5; Buffs({ { "Well Fed", 1248406, 400 }, { "Well-Rested", 429959, 3000 } })
+    Advance(90); check("not yet", Count("Well Fed"), 0)
+    Advance(20); check("5 min", Count("Well Fed runs out in 5 min"), 1)
+    Reload(); Advance(60); check("not again after a reload", Count("Well Fed"), 0)
+    C_UnitAuras = nil
+end)
+test("gathering reminder: one of two on, off, hidden, unknown, none known", function()
+    local known, active = { [2383] = true, [2580] = true }, { [2383] = true }
+    IsPlayerSpell = function(id) return known[id] or false end
+    C_Minimap = { GetNumTrackingTypes = function() return 2 end, GetTrackingInfo = function(i)
+        local id = i == 1 and 2383 or 2580
+        local a = active[id]; if a == nil then a = false end
+        return { name = "x" .. id, spellID = id, active = a } end }
+    Login(); db.remindGather, db.remindChat = true, true
+    Advance(60); check("one on", Count("Gathering"), 0)
+    active[2383] = W.Hide(true); Fire("MINIMAP_UPDATE_TRACKING"); Advance(60); check("hidden", Count("Gathering"), 0)
+    active = {}; Fire("MINIMAP_UPDATE_TRACKING"); Advance(1000); check("off", Count("Gathering"), 2)
+    known = {}; Fire("SPELLS_CHANGED"); Advance(1000); check("none known", Count("Gathering"), 2)
+    IsPlayerSpell, C_Minimap = nil, nil
+end)
+
+test("lifetime drop lists stay small at max level, and a dropped mob's rate starts over", function()
+    Login({ account = { lifetime = true } }); W.level = 60
+    for i = 1, 150 do W.items["Test Item " .. i] = { id = 50000 + i, sell = 5 } end
+    for m = 1, 300 do
+        W.target = { name = "Test Mob " .. m, dead = true }
+        Fire("LOOT_OPENED"); LootItem("Test Item " .. (m % 150 + 1), m > 100 and 2 or 1); Fire("LOOT_CLOSED"); Advance(4)
+        db.life.src.kills["Test Mob " .. m] = 7
+    end
+    Advance(61)
+    local n = 0; for _ in pairs(db.life.srcItems) do n = n + 1 end
+    check("mobs kept", n <= 120, true)
+    check("dropped", db.life.srcItems["Test Mob 1"], nil); check("its kills so far don't count", (db.life.k0 or {})["Test Mob 1"], 7)
+    for i = 1, 150 do db.life.srcItems["Test Mob 300"]["Test Item " .. i] = i end
+    Advance(61); n = 0; for _ in pairs(db.life.srcItems["Test Mob 300"] or {}) do n = n + 1 end
+    check("items kept", n > 0 and n <= 120, true)
+end)
+test("damaged saved lists: the bad entries go, the rest still loads", function()
+    Login({ char = { session = { coin = 5, xp = 7 }, view = "session", visits = { true, {}, { name = "Westfall", elapsed = 90 } }, levelLog = { {}, 3 },
+        zoneOpen = { Duskwood = true, Westfall = {} }, zoneNow = "Duskwood", levelNow = {}, history = { false, { name = "The Stockade" } } } })
+    check("session kept", db.session.xp, 7); check("window", SimpleSessionTrackerFrame ~= nil, true)
+    check("visits", #db.visits, 2); check("visit kept", db.visits[2].name, "Westfall"); check("levels", #db.levelLog, 1); check("runs", #db.history, 1)
+    Slash("/sst runs"); Zone("Elwynn Forest"); Kill("Test Boar", 50); Advance(5)
+    check("this level counts", db.levelNow.kills, 1)
+end)

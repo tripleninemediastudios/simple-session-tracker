@@ -110,6 +110,8 @@ local function Matches(e, kind)
     for _, w in ipairs(words) do
         if w.day then -- one or two digits: a whole number, so "dec 2" isn't every day in 2026
             if not c[1]:find(w.day) then return false end
+        elseif w.date then -- the same for month/day: "1/2" isn't 11/25
+            if not c[2]:find(w.date) then return false end
         elseif not (c[1]:find(w.t, 1, true) or c[2]:find(w.t, 1, true)) then return false end
     end
     return true
@@ -127,7 +129,9 @@ local function SetQuery(t)
     if t == query then return end
     query, words = t, {}
     for w in Lower(t):gmatch("[^ ]+") do
-        words[#words + 1] = { t = w, day = w:find("^%d%d?$") and ("%f[%d]" .. w .. "%f[%D]") or nil }
+        w = w:gsub(",+$", "") -- "Dec 28, 2026"
+        local whole = "%f[%d]" .. w .. "%f[%D]"
+        if w ~= "" then words[#words + 1] = { t = w, day = w:find("^%d%d?$") and whole, date = w:find("^%d%d?/%d%d?$") and whole } end
     end
     wipe(pages)
 end

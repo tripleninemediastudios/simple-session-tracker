@@ -116,10 +116,10 @@ function rm.State(key)
     local lvl = UnitLevel("player")
     if not spend.Seen(lvl) or lvl >= api.MaxLevel() then return nil end -- both are for leveling (Well-Rested only gives XP)
     if key == "rest" then
-        if st.resting and not st.wrStacks then return nil end -- lying in the bag: it's on its way
+        if st.resting then return nil end -- lying in the bag: it's on its way
         return Buff(st.wrStacks ~= nil, st.wrExp, st.hidden, soon)
     end
-    if st.food and not st.fed then return nil end -- eating: it's on its way
+    if st.eat then return nil end -- eating (not just drinking): it's on its way
     return Buff(st.fed, st.fedExp, st.hidden, soon)
 end
 

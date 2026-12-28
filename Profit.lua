@@ -66,7 +66,8 @@ end
 function pr.Paid(id)
     local a = Acct()
     local e = a and id and a.prCost[id]
-    if e and e.n > 0 and e.c > 0 then return e.c / e.n, e.n end
+    local c = e and e.c - (e.d or 0) or 0 -- a deposit that can still come back isn't a cost yet
+    if e and e.n > 0 and c > 0 then return c / e.n, e.n end
 end
 -- the market price of one (price addon), else nil; second value: the vendor price
 function pr.Market(id)
@@ -100,6 +101,7 @@ function spend.PrBuy(x, n, amt, vendor)
     local e = a.prCost[id]
     if not e then e = { n = 0, c = 0, t = time() }; a.prCost[id] = e; pr.PruneCost(a) end
     e.n, e.c, e.t = e.n + n, e.c + amt, time()
+    spend.NoteItem((Info(id)), id) -- its sale comes with a name only, maybe when the game no longer has the item at hand
 end
 -- an auction deposit or cancel fee: part of what the items cost you (a deposit comes back with the sale money if it
 -- sells: PrSold takes it out again). fee: gone for good.
@@ -123,8 +125,7 @@ function pr.Take(id, n)
     local e = id and a and a.prCost[id]
     if not e or e.n <= 0 then return 0, 0 end
     local k = math.min(n, e.n)
-    -- deposits of auctions still up aren't part of these ones' cost; with the last one everything left goes
-    local cost = k >= e.n and e.c or (e.c - (e.d or 0)) / e.n * k
+    local cost = (e.c - (e.d or 0)) / e.n * k -- deposits of auctions still up aren't part of these ones' cost
     e.n, e.c, e.t = e.n - k, e.c - cost, time()
     if e.n <= 0.001 then a.prCost[id] = nil end
     return cost, k
@@ -164,8 +165,12 @@ function spend.PrSold(x, cnt, money, deposit)
     -- the deposit in the mail is your own gold coming back: no profit, and no longer a cost
     local dep, held = math.min(money, math.max(0, Num(deposit) or 0)), a.prCost[id]
     if held and (held.dn or 0) > 0 then
-        local back = math.min(dep, held.d)
-        held.c, held.d, held.dn = held.c - back, held.d - back, held.dn - 1
+        if dep <= 0 then spend.PrLost(id) -- the mail didn't say: it's in the gold, so it stays in the cost
+        else
+            local back = math.min(dep, held.d)
+            held.c, held.d = held.c - back, held.d - back
+            held.dn = held.d > 0 and math.max(1, held.dn - 1) or 0 -- one deposit can come back over several sales
+        end
     end
     money = money - dep
     local cost, k = pr.Take(id, cnt)
@@ -349,7 +354,7 @@ function pr.Open() -- how many items, what they cost, what they'd bring, and for
     for id, e in pairs(a and a.prCost or {}) do
         if e.n > 0 then
             n = n + 1
-            paid = paid + e.c
+            paid = paid + e.c - (e.d or 0)
             local u = pr.Usual(id)
             if u then worth, known = worth + u * e.n, known + 1 end
         end

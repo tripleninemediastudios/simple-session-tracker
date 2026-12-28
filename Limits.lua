@@ -1,5 +1,5 @@
 -- Simple Session Tracker: instance limits.
--- Counts the new dungeon and raid copies you enter, on all your characters, against the game's limits.
+-- Counts the new dungeon and raid copies you enter, on all your characters, next to the game's limits.
 -- What is known about them (Dec 2026):
 --  * WoW Forever: "reset and enter each dungeon a maximum of 5 times per hour" (hotfix of Nov 20, 2026; 10 before).
 --    No daily limit has been announced for it, and not whether it's per character or per account.
@@ -7,7 +7,7 @@
 -- So this shows how many you entered, and never says you can't enter. The game's own "too many instances"
 -- message is noted when it shows.
 -- One copy counts once: walking back in, a corpse run or a /reload adds nothing. A dungeon you were in before is
--- taken as the same copy, unless you saw it being reset or a boss you killed is up again (spend.LimitNew). The game
+-- taken as the same copy, unless you saw it being reset or a boss you killed is up again (Boss). The game
 -- scrambles the IDs that would tell copies apart, so a reset by your party leader can go uncounted.
 local _, ns = ...
 local spend, api = ns and ns.spend, ns and ns.api
@@ -15,8 +15,9 @@ if not (spend and api) then return end
 
 local HOUR, DAY = 3600, 86400
 local PER_HOUR, PER_DAY = 5, 30
+local FOREVER = (tonumber((select(4, GetBuildInfo()))) or 0) >= 16000 -- its limit is per dungeon, with none per day
 local MAX_LOG = 200 -- copies kept (only the last day's are kept anyway)
-local cur -- the instance you're in: { e = its entry in the log, id = map ID, at = when you walked in }
+local cur -- the instance you're in: { e = its entry in the log, id = map ID }
 
 -- server time, so a changed PC clock doesn't move the hour or the day
 local function Now()
@@ -24,8 +25,8 @@ local function Now()
     return type(t) == "number" and t > 1e9 and t or time()
 end
 
--- saved for the account: log = { { t = entered, id = map ID, n = name, by = character, gone = was reset }, ... }, oldest
--- first; block = { t, h, d } = the last "too many instances" message, and what was counted then (last hour, last day)
+-- saved for the account: log = { { t = entered, id = map ID, n = name, by = character, gone = was reset,
+-- at = last walked in, b = { boss = when killed } }, ... }, oldest first; block = { t, h, d } = the last "too many instances" message, and what was counted then (last hour, last day)
 local function Data()
     local a = SimpleSessionTrackerAccountDB
     if type(a) ~= "table" then return nil end
@@ -51,15 +52,19 @@ local function Count(L, win, limit)
         if now - e.t < win then
             times[#times + 1] = e.t
             local k = e.id or e.n
-            if not per[k] then per[k] = { name = e.n or "?", n = 0 }; order[#order + 1] = per[k] end
+            if not per[k] then per[k] = { name = e.n or "?", n = 0, times = {} }; order[#order + 1] = per[k] end
             per[k].n = per[k].n + 1
+            table.insert(per[k].times, e.t)
         end
     end
-    table.sort(times)
     table.sort(order, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.name < b.name end)
-    local n = #times
-    local first = times[math.max(1, n - limit + 1)]
-    return n, first and first + win - now, order
+    local function Wait(t)
+        table.sort(t)
+        local first = t[math.max(1, #t - limit + 1)]
+        return first and first + win - now
+    end
+    for _, e in ipairs(order) do e.wait = Wait(e.times) end
+    return #times, Wait(times), order
 end
 
 local function Add(L, e)
@@ -69,7 +74,8 @@ local function Add(L, e)
 end
 
 -- you're in an instance (or not): a dungeon this character has been in is taken as the same copy for now
-local function Look(fresh)
+-- (reload: the interface was reloaded, so you didn't walk in now)
+local function Look(fresh, reload)
     local inside, kind = IsInInstance()
     if not inside or (kind ~= "party" and kind ~= "raid") then cur = nil return end
     local name, _, _, _, _, _, _, id = GetInstanceInfo()
@@ -78,7 +84,7 @@ local function Look(fresh)
     local L = Data()
     if not L then return end
     local me = spend.MyKey()
-    cur = { id = id, at = Now() }
+    cur = { id = id }
     for i = #L.log, 1, -1 do
         local e = L.log[i]
         if e.id == id and e.by == me then
@@ -87,15 +93,28 @@ local function Look(fresh)
         end
     end
     if not cur.e then
-        cur.e = Add(L, { t = cur.at, id = id, by = me, n = spend.Seen(name) and type(name) == "string" and name or "Instance" })
+        cur.e = Add(L, { t = Now(), id = id, by = me, n = spend.Seen(name) and type(name) == "string" and name or "Instance" })
     end
+    if not (reload and cur.e.at) then cur.e.at = Now() end
 end
 
--- a boss you already killed is up again: this is a new copy, entered when you walked in
-function spend.LimitNew()
-    local L = cur and Data()
+-- a boss you killed before you last walked in is up again: this is a new copy, entered when you walked in.
+-- Kept here and not taken from the runs: a cleared run is closed by then, and runs can be turned off.
+local function Boss(event, id, success)
+    if not (cur and cur.e and spend.Seen(id) and type(id) == "number") then return end
+    local L = Data()
     if not L then return end
-    cur.e = Add(L, { t = cur.at, id = cur.id, by = spend.MyKey(), n = cur.e.n })
+    id = (SimpleSessionTrackerBossIDs or {})[id] or id
+    local e = cur.e
+    local down = e.b and e.b[id]
+    if down and down < e.at then
+        e = Add(L, { t = e.at, at = e.at, id = e.id, by = e.by, n = e.n })
+        cur.e = e
+    end
+    if event == "BOSS_KILL" or event == "ENCOUNTER_END" and spend.Seen(success) and success == 1 then
+        e.b = e.b or {}
+        e.b[id] = Now()
+    end
 end
 
 -- "Deadmines has been reset.": going back in is a new copy
@@ -146,12 +165,15 @@ function spend.LimitTip(full)
     if d == 0 then return end
     local h, hWait, list = Count(L, HOUR, PER_HOUR)
     if h > 0 then
-        api.TipLine("New instances, last hour", Used(h, PER_HOUR, hWait))
-        if full and #list > 1 then
-            for i = 1, math.min(#list, 5) do api.TipLine("   " .. list[i].name, list[i].n) end
+        api.TipLine("New instances, last hour", FOREVER and h or Used(h, PER_HOUR, hWait))
+        if FOREVER or full and #list > 1 then
+            for i = 1, math.min(#list, 5) do
+                local e = list[i]
+                api.TipLine("   " .. e.name, FOREVER and Used(e.n, PER_HOUR, e.wait) or e.n)
+            end
         end
     end
-    api.TipLine("New instances, last 24 hours", Used(d, PER_DAY, dWait))
+    api.TipLine("New instances, last 24 hours", FOREVER and d or Used(d, PER_DAY, dWait))
     local ago = BlockedAgo(L)
     if ago then GameTooltip:AddLine("The game said \"too many instances\" " .. api.Dur(ago) .. " ago.", 1, 0.6, 0.2, true) end
 end
@@ -162,11 +184,11 @@ function spend.LimitCmd()
     if not L then return end
     local h, hWait, list = Count(L, HOUR, PER_HOUR)
     local d, dWait = Count(L, DAY, PER_DAY)
-    print(api.TAG .. "new dungeon and raid copies entered, all your characters: last hour " .. Used(h, PER_HOUR, hWait)
-        .. ", last 24 hours " .. Used(d, PER_DAY, dWait) .. ".")
+    print(api.TAG .. "new dungeon and raid copies entered, all your characters: last hour " .. (FOREVER and h or Used(h, PER_HOUR, hWait))
+        .. ", last 24 hours " .. (FOREVER and d or Used(d, PER_DAY, dWait)) .. ".")
     if h > 0 then
         local t = {}
-        for _, e in ipairs(list) do t[#t + 1] = e.name .. " " .. e.n end
+        for _, e in ipairs(list) do t[#t + 1] = e.name .. " " .. (FOREVER and Used(e.n, PER_HOUR, e.wait) or e.n) end
         print("   Last hour: " .. table.concat(t, ", ") .. ".")
     end
     local b = L.block
@@ -179,13 +201,15 @@ end
 
 do
     local f = CreateFrame("Frame")
-    for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "UI_ERROR_MESSAGE", "UI_INFO_MESSAGE", "CHAT_MSG_SYSTEM" }) do
+    for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "UI_ERROR_MESSAGE", "UI_INFO_MESSAGE", "CHAT_MSG_SYSTEM",
+        "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL" }) do
         pcall(f.RegisterEvent, f, e)
     end
-    f:SetScript("OnEvent", function(_, event, a, b)
-        if event == "PLAYER_ENTERING_WORLD" then spend.Try("instance limits", Look, true)
+    f:SetScript("OnEvent", function(_, event, a, b, _, _, success)
+        if event == "PLAYER_ENTERING_WORLD" then spend.Try("instance limits", Look, true, b) -- b: a /reload
         elseif event == "ZONE_CHANGED_NEW_AREA" then spend.Try("instance limits", Look)
         elseif event == "CHAT_MSG_SYSTEM" then spend.Try("instance limits", Blocked, a)
+        elseif event == "ENCOUNTER_START" or event == "ENCOUNTER_END" or event == "BOSS_KILL" then spend.Try("instance limits", Boss, event, a, success)
         else spend.Try("instance limits", Blocked, b) end -- message type, message
     end)
 end

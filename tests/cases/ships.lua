@@ -240,3 +240,57 @@ test("boats: a mount never counts as being on board, the separate bar shows the 
     local b = spend.flightBar
     check("bar", b and b:IsShown(), true); check("text", Plain(b.text:GetText()), "Boat arrives: Theramore Isle"); W.Script(b, "OnEnter"); W.Script(b, "OnLeave")
 end)
+
+test("boats: the separate bar never keeps the boat's text on a flight with the flight timer off", function()
+    Start(-12406.9, 211.8, 0) -- the zeppelin tower here is close to the flight master
+    db.flightBar = true; db.flightTimer = false
+    local z = Ship("gromgol-undercity"); Until(z, z.stops[1], 90)
+    local b = spend.flightBar
+    check("waiting", b ~= nil and b:IsShown(), true)
+    W.flying = true; Advance(3)
+    check("hidden on the flight", b:IsShown(), false)
+    W.flying = false; Advance(3); check("back at the dock", b:IsShown(), true)
+end)
+test("boats: an unknown flight doesn't show the boat's text", function()
+    Start(-12406.9, 211.8, 0)
+    db.flightBar = true
+    local z = Ship("gromgol-undercity"); Until(z, z.stops[1], 90)
+    W.flying = true; Advance(3)
+    check("hidden", spend.flightBar:IsShown(), false)
+end)
+
+test("your characters: rested XP while logged out", function()
+    W.level, W.xpMax, W.rested, W.resting = 37, 76100, 166, true
+    Login()
+    local me = acct.chars[spend.MyKey()]
+    local function In(days, over)
+        local c = {}
+        for k, v in pairs(me) do c[k] = v end
+        for k, v in pairs(over or {}) do c[k] = v end
+        c.seen = time() - days * 86400
+        return spend.AltRested(c)
+    end
+    near("no perk known: 5% per 8 hours", In(2), 166 / 76100 + 0.30, 0.001)
+    -- in the inn: 9.6 XP a minute, the Legacy perk's 20% more
+    local from = W.rested
+    for i = 1, 30 do W.rested = from + math.floor(i * 9.61); Fire("UPDATE_EXHAUSTION"); Advance(60) end
+    near("20% more", In(2), W.rested / 76100 + 0.36, 0.001)
+    near("a higher cap", In(60), 1.8, 0.001)
+    near("outside", In(2, { resting = false }), W.rested / 76100 + 0.09, 0.001)
+    local before = W.rested
+    Relog(3600, function() W.level, W.xpMax, W.rested, W.resting = 37, 76100, before + 577, true end)
+    me = acct.chars[spend.MyKey()]
+    near("remembered", In(2), W.rested / 76100 + 0.36, 0.001)
+end)
+test("your characters: a short or broken rest sets no rate, a normal one sets normal", function()
+    W.level, W.xpMax, W.rested, W.resting = 37, 76100, 500, true
+    Login()
+    local me = acct.chars[spend.MyKey()]
+    local function Rest(min, perMin) for _ = 1, min do W.rested = W.rested + perMin; Fire("UPDATE_EXHAUSTION"); Advance(60) end end
+    Rest(15, 10); W.rested = W.rested - 100; Fire("UPDATE_EXHAUSTION"); Rest(15, 10)
+    check("broken off by a kill", me.restRate, nil)
+    W.resting = false; Fire("PLAYER_UPDATE_RESTING"); Advance(600); W.resting = true; Fire("PLAYER_UPDATE_RESTING"); Rest(15, 10)
+    check("left the inn", me.restRate, nil)
+    W.resting = false; Fire("PLAYER_UPDATE_RESTING"); W.resting = true; Fire("PLAYER_UPDATE_RESTING"); Rest(30, 8)
+    check("normal", me.restRate, 1)
+end)

@@ -85,3 +85,17 @@ test("levels: the list, the window, search and delete", function()
     StaticPopupDialogs.SIMPLESESSIONTRACKER_CLEARRUNS.OnAccept(); Advance(2)
     check("deleted", #db.levelLog, 0); check("the level you're on goes on", db.levelNow.level, 19)
 end)
+
+test("levels: a quest that levels you is filed with its XP when the turn-in is reported late", function()
+    W.level, W.xp, W.xpMax = 21, 0, 1000
+    Login(); Advance(90); GainXP(900)
+    -- the XP and the new level first, the turn-in up to a second later
+    W.level, W.xp, W.xpMax = 22, 200, 1100
+    Fire("PLAYER_XP_UPDATE"); Fire("PLAYER_LEVEL_UP", 22)
+    Advance(1); Fire("QUEST_TURNED_IN", 7, 300, 0); Advance(2)
+    local l, n = db.levelLog[1], db.levelNow
+    check("saved once", #db.levelLog, 1); check("total", l.xp, 1200); check("its quest XP", l.questXP, 300); check("whole", l.part, nil)
+    near("played", l.played, 91, 3)
+    check("next", n.level, 22); check("no XP", n.xp, 0); check("no quest XP either", n.questXP, 0); check("whole too", n.part, nil)
+    GainXP(50); check("then it counts", n.xp, 50); check("the session has it all", db.session.xp, 1250)
+end)
