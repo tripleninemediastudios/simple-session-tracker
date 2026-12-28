@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.8.0
+## Unreleased
 
 - Levels: each time you level up, the level you finished is saved to the list under the window title as "Level 23", with everything you did on it across all your sessions: time, XP, gold, loot, kills and more. Click it to see it in the window, or find it with the search box. The level you're on when you install this is marked "part", since its start wasn't tracked.
 - Auction profit: SST now remembers what you paid for items (auction buys, COD, vendor buys, and crafted items at what their mats cost you), account-wide. Auction deposits and cancel fees add to it (a deposit is taken out again when the item sells, as it comes back with the gold); selling, vendoring or crafting with the items takes from it. Buying an item back from a vendor puts its cost back.
@@ -29,13 +29,21 @@
 - Post a summary to my group (Settings > Tracking, off by default): when a dungeon run ends, one line to your party with time, XP, loot and kills. Never in a raid or battleground, and after you've left the dungeon only while someone from that run is still in your group.
 - Copy as text (in the title list, or /sst export): what the window shows as plain text, ready to copy into a chat, a forum post or a spreadsheet.
 - Fix: the sleeping bag timer now also works when the game isn't in English.
-- Boats and zeppelins: at a dock, a bar like the flight timer counts down until the next one arrives and says where it goes. While the ship is at the dock, it shows when it leaves. On board, it counts down to the next dock, from a few seconds after the ship leaves. Times are worked out from the server's clock and marked ~ as an estimate; ride a ship once and it's set exactly. Turn it off under Settings > Timer bars.
+- Boats and zeppelins: while the ship is at the dock, the bar shows when it leaves.
+- The settings window is shorter: "Other windows" moved to the left column, so it hardly shrinks on small screens.
+- Fix: the summary of a session or lifetime total with many skill-ups no longer grows taller than the screen (the top 5, then how many more).
+- Fix: making the windows bigger while the graph is open no longer pushes the graph past the edge of the screen.
+- Fix: gold, loot, kills and dungeon runs still count right when the game hides a repair cost, an item's details, the killing blow total or the dungeon's name for a moment.
+
+## 1.8.0
+
+- Boats and zeppelins: at a dock, a bar like the flight timer counts down until the next one arrives and says where it goes. It hides while the ship is at the dock. On board, it counts down to the next dock, from a few seconds after the ship leaves. Times are worked out from the server's clock and marked ~ as an estimate; ride a ship once and it's set exactly. Turn it off under Settings > Timer bars.
 - Fix: dungeon runs start over when someone else resets the dungeon. SST now reads which copy of the dungeon you're in from your own spells, so the first one you cast in a new copy saves the old run (ended when you left) and starts a new one. Once the final boss is down, walking out saves the run; walk back into the same copy and it carries on.
 - Fix: bosses that are rare, summoned, often left alive or can't be fought by your faction (Lordaeron Captain, The Lost Dwarves, Lyn the Ignored, King Op, Avatar of Hakkar, Princess Moira Bronzebeard, Cho'Rush the Observer, Mana Wraith) no longer keep a dungeon from counting as cleared. They still show when you kill them.
 - Fix: the Bosses list uses the names bosses have in the dungeon (The Baron, Magmatus, Arcanic Enigma, Overlord Mugg and others), and boss kills count on every dungeon difficulty.
 - Boss lists for Hyjal Summit and The Barrow Deeps.
 - Fix: auction sales no longer show up as Mail from players when the mailbox is still loading item names. Mail gold now goes to the right line in Net gold.
-- Fix: an expired auction you can't take because your bags are full counts as one failed auction, not two, when you try again. The same for an auction you won: it no longer counts another bid on that item as won too.
+- Fix: an expired auction you can't take because your bags are full counts as one failed auction, not two, when you try again.
 - Fix: a mail whose subject the game hides no longer causes an error when you take it.
 - Fix: quest gold counts as Quest rewards every time. It could land under Looted coin (or Vendor sales, or Other mail), and the coin you looted next was then called quest gold.
 - Fix: after a trade at the mailbox or a vendor, gold from that window goes to the right line again.
@@ -62,12 +70,9 @@
 - Fix: the graph stays marked as open when you hide the interface (Alt+Z), so it's back after a /reload. Its lists stay on screen, and a long running total of time no longer crowds the scale with numbers.
 - Fix: the list under the window title shrinks to fit the screen when the window is set to a big size, and clicking the title right after dragging the window opens it on the first click.
 - Fix: `/sst report` works on clients that moved the chat function, posts to the battleground's group in a battleground, and a mistyped channel posts nothing.
+- Restore defaults also puts the auction price source back to TSM.
 - Settings update right away when you use a command (size, minimap button, goals, sources) while they're open.
 - Long text in a row is cut short in a narrow window instead of running over the row's name.
-- The settings window is shorter: "Other windows" moved to the left column, so it hardly shrinks on small screens.
-- Fix: the summary of a session or lifetime total with many skill-ups no longer grows taller than the screen (the top 5, then how many more).
-- Fix: making the windows bigger while the graph is open no longer pushes the graph past the edge of the screen.
-- Fix: gold, loot, kills and dungeon runs still count right when the game hides a repair cost, an item's details, the killing blow total or the dungeon's name for a moment.
 - Lighter: open lists, the all-characters graph, the separate timer bars and Open All at the mailbox do less work.
 
 ## 1.7.0
