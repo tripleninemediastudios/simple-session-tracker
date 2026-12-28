@@ -111,6 +111,12 @@ test("copy as text: every kind of entry", function()
         check(name .. " has no color codes", spend.ExportText():find("|", 1, true), nil)
     end
 end)
+test("copy as text: closing it gives the keyboard back", function()
+    Login(); Slash("/sst export")
+    local f = SimpleSessionTrackerExport
+    check("typing", f.edit:HasFocus(), true); f.edit:GetScript("OnEscapePressed")(f.edit)
+    check("closed", f:IsShown(), false); check("let go", f.edit:HasFocus(), false)
+end)
 test("bug report window: a fight gets the keyboard back", function()
     Login(); Slash("/sst bug")
     local win = SimpleSessionTrackerReportBug

@@ -9419,6 +9419,7 @@ function spend.ShowExport()
         -- in a fight the keyboard stays with the game
         e:SetScript("OnEditFocusGained", function(self) if InCombatLockdown() then self:ClearFocus() end end)
         f:RegisterEvent("PLAYER_REGEN_DISABLED"); f:SetScript("OnEvent", function() e:ClearFocus() end)
+        f:SetScript("OnHide", function() e:ClearFocus() end)
         f.edit = e
         tinsert(UISpecialFrames, "SimpleSessionTrackerExport") -- Escape closes it
         spend.exportFrame = f
