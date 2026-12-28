@@ -119,6 +119,14 @@ test("profit: nothing, huge stacks and losses", function()
     for _, line in ipairs(GameTooltip._lines) do check("a number", line:find("nan") or line:find("inf") or line:find("#IND"), nil) end
 end)
 
+test("the Loot tooltip: item qualities stay under the items, farm goals come after", function()
+    Login(); W.items["Linen Cloth"] = { id = 2589, sell = 13 }
+    Fire("CHAT_MSG_LOOT", "You receive loot: " .. W.Link("Linen Cloth") .. "x3."); Slash("/sst farm 40 Linen Cloth")
+    local t = Tip("value")
+    local goals = t:find("Farm goals", 1, true)
+    local common = t:find("\n  [^\n]- x3 = ")
+    check("both there", goals ~= nil and common ~= nil, true); check("order", common < goals, true)
+end)
 test("instance count: one per copy, a reset or a boss that's up again adds one", function()
     Login(); SimpleSessionTrackerAccountDB.limits = nil
     local S = { kind = "party", id = 34 }

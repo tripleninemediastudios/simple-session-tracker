@@ -3487,10 +3487,10 @@ local function RowTip(r)
         TipLine("Items (vendor value)", Money(s.loot - qLoot - pLoot) .. "  |cff999999x" .. Comma(s.items - qN - pN) .. "|r")
         if pGold + pLoot + pN > 0 then TipLine("|cffcc99ffPickpocketing|r", Money(pGold + pLoot) .. (pN > 0 and ("  |cff999999x" .. pN .. " items|r") or "")) end
         if qGold + qLoot > 0 then TipLine("|cffffe066Quest rewards|r", Money(qGold + qLoot) .. (qN > 0 and ("  |cff999999x" .. qN .. " items|r") or "")) end
-        pcall(spend.FarmGoalsTip)
         for q = 0, 5 do
             if s.qn[q] then TipLine("  " .. QualityName(q) .. "  |cff999999x" .. s.qn[q] .. "|r", Money(s.q[q] or 0)) end
         end
+        pcall(spend.FarmGoalsTip)
         if #s.best > 0 then
             GameTooltip:AddLine(" "); GameTooltip:AddLine("Best drops", 1, 0.82, 0)
             for _, bd in ipairs(s.best) do TipLine(bd.link, Money(bd.v)) end
