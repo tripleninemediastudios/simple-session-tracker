@@ -278,6 +278,19 @@ test("expense: junk sold and gear repaired in the same moment, durability first"
     Balance()
 end)
 
+-- this client doesn't send MAIL_CLOSED: only the general "a window closed" event, with the window's number
+test("the mailbox closes without MAIL_CLOSED", function()
+    Play(); MailFrame:Show(); Fire("MAIL_SHOW"); Advance(1); MailFrame:Hide()
+    Fire("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 5); SetMoney(-30); check("another window: still open", Exp("Mail postage"), 30)
+    Fire("PLAYER_INTERACTION_MANAGER_FRAME_HIDE", 17); Advance(5)
+    SetMoney(14); check("looted coin", Inc("Looted coin & other"), 14); check("no mail", Inc("Other mail"), nil)
+    SetMoney(-1000); check("a later cost", Exp("Other"), 1000); check("postage stays", Exp("Mail postage"), 30); Balance()
+end)
+test("expense: a bank slot, bought the newer way", function()
+    Play(); C_Bank.PurchaseBankTab(0); Advance(0.3); SetMoney(-1000)
+    Only(db.session.exp, "Bank slots", 1000); Balance()
+end)
+
 -- the game can fold a repair's charge into the gold of a sale that lands with it: one smaller gain, no cost to see
 test("expense: a repair folded into a junk sale", function()
     Play(); W.repair = 499; Vendor()
