@@ -127,6 +127,31 @@ test("the Loot tooltip: item qualities stay under the items, farm goals come aft
     local common = t:find("\n  [^\n]- x3 = ")
     check("both there", goals ~= nil and common ~= nil, true); check("order", common < goals, true)
 end)
+test("XP tooltip: quests ready to turn in", function()
+    local log, xp, asked = {}, {}, {}
+    C_QuestLog.GetNumQuestLogEntries = function() return #log, #log end
+    C_QuestLog.GetInfo = function(i) return log[i] end
+    C_QuestLog.IsComplete = function(id) return id < 10 end
+    C_QuestLog.IsFailed = function(id) return id == 3 end
+    C_QuestLog.GetNumQuestObjectives = function(id) return id >= 20 and 0 or 1 end
+    C_QuestLog.GetRequiredMoney = function(id) return id == 21 and 1e9 or 0 end
+    C_QuestLog.RequestLoadQuestByID = function(id) asked[#asked + 1] = id end
+    GetQuestLogRewardXP = function(id) return xp[id] end
+    local function Line() return Tip("xp"):match("Quests ready to turn in[^\n]*") end
+    Login(); check("no quests", Line(), nil)
+    log = { { isHeader = true, title = "Desolace", questID = 0 }, { questID = 1 }, { questID = 11 }, { questID = 3 }, { questID = 20 }, { questID = 21 } }
+    xp = { [1] = 100, [3] = 5000, [11] = 5000, [20] = 50, [21] = 5000 } -- not done, failed or not enough gold: not counted
+    local need = UnitXPMax("player") - UnitXP("player")
+    check("two", Line():find("(2)", 1, true) ~= nil and Line():find("150", 1, true) ~= nil, true); check("not enough", Line():find("level up", 1, true), nil)
+    xp[1] = need; check("enough", Line():find("level up", 1, true) ~= nil, true)
+    xp[1] = 0; check("one not loaded yet", Line():find("50+", 1, true) ~= nil, true); check("asked for it", asked[1], 1)
+    xp[20] = nil; check("none known", Line():find("loading", 1, true) ~= nil, true)
+    xp[1] = W.Hide(500); check("hidden", Line():find("loading", 1, true) ~= nil, true)
+    Advance(10); check("they give none: no line", Line(), nil); xp[20] = 50; check("no plus sign", Line():find("50 XP", 1, true) ~= nil, true); log[7] = { questID = 2 }; xp[2] = nil
+    log[2] = W.Hide(log[2]); check("a hidden quest is left out", Line():find("(2)", 1, true) ~= nil, true)
+    C_QuestLog.IsComplete = function() error("no") end; Tip("xp"); db.errors = nil
+    GetQuestLogRewardXP = nil; check("a client without it", Line(), nil)
+end)
 test("instance count: one per copy, a reset or a boss that's up again adds one", function()
     Login(); SimpleSessionTrackerAccountDB.limits = nil
     local S = { kind = "party", id = 34 }

@@ -3238,6 +3238,47 @@ end
 function spend.GoalColor(value, goal)
     return (value >= goal) and "|cff66ff66" or "|cffffaa44"
 end
+-- XP waiting in your quest log: the quests that are ready to turn in. Returns how many, their XP, and how many of
+-- them the game hasn't loaded the reward of yet (asked for, so the next look has it)
+function spend.QuestsReady()
+    local Q = C_QuestLog
+    if not (Q and Q.GetInfo and Q.GetNumQuestLogEntries and Q.IsComplete and GetQuestLogRewardXP) then return 0, 0, 0 end
+    local n, sum, unknown = 0, 0, 0
+    for i = 1, spend.Num(Q.GetNumQuestLogEntries()) or 0 do
+        local info = Q.GetInfo(i)
+        local id = spend.Seen(info) and type(info) == "table" and spend.Num(info.questID) or 0
+        if id > 0 and not info.isHeader and not info.isHidden then
+            local function Yes(fn) local v = fn and fn(id); return spend.Seen(v) and v and true or false end
+            local ready = Yes(Q.IsComplete) or Yes(Q.ReadyForTurnIn)
+            if not ready and Q.GetNumQuestObjectives and spend.Num(Q.GetNumQuestObjectives(id)) == 0 and not info.startEvent then
+                -- nothing to do but bring it (and the gold it asks for)
+                ready = (spend.Num(GetMoney()) or 0) >= (Q.GetRequiredMoney and spend.Num(Q.GetRequiredMoney(id)) or 0)
+            end
+            if ready and not Yes(Q.IsFailed) then
+                n = n + 1
+                local xp = spend.Num(GetQuestLogRewardXP(id)) or 0
+                if xp > 0 then sum = sum + xp
+                else -- not loaded, or it gives none: still 0 a while after asking means none
+                    local asked = spend.questAsked or {}
+                    spend.questAsked = asked
+                    if not asked[id] then
+                        asked[id] = GetTime()
+                        if Q.RequestLoadQuestByID then Q.RequestLoadQuestByID(id) end
+                    end
+                    if GetTime() - asked[id] < 5 then unknown = unknown + 1 end
+                end
+            end
+        end
+    end
+    return n, sum, unknown
+end
+function spend.QuestsReadyTip(need, max)
+    local n, sum, unknown = spend.QuestsReady()
+    if sum == 0 and unknown == 0 then return end
+    TipLine("Quests ready to turn in  |cff999999(" .. n .. ")|r", sum == 0 and "|cff999999loading, look again|r"
+        or (Comma(sum) .. (unknown > 0 and "+" or "") .. " XP  " .. (sum >= need and "|cff66ff66enough to level up|r"
+            or "|cff999999" .. math.floor(sum / max * 100 + 0.5) .. "% of a level|r")))
+end
 -- XP and Time row tooltips: time to your next level at the pace you're going right now
 function spend.LevelNowTip()
     local lvl, cur, max = UnitLevel("player"), UnitXP("player"), UnitXPMax("player")
@@ -3426,6 +3467,7 @@ local function RowTip(r)
             local need = xpMax - xpNow
             GameTooltip:AddLine(" ")
             TipLine("To next level", Comma(need))
+            if xpMax > 0 then spend.Try("tooltip", spend.QuestsReadyTip, need, xpMax) end
             local lt = db.lvlTime
             if lt and lt.level == lvl then
                 TipLine("Time on this level", (lt.exact and "" or "~") .. Dur(lt.t)) -- ~ = counted since install; /played makes it exact
