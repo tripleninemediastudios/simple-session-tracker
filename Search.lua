@@ -219,8 +219,9 @@ function spend.FindBox(menu)
     box:SetAutoFocus(false)
     box:SetMaxLetters(80)
     box.hint = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    box.hint:SetPoint("LEFT", 2, 0)
-    box.hint:SetText("Search: zone, dungeon, boss, mob, item, date")
+    box.hint:SetPoint("LEFT", 2, 0); box.hint:SetPoint("RIGHT", -4, 0) -- in a narrow window it's cut off, never outside the box
+    box.hint:SetJustifyH("LEFT"); box.hint:SetWordWrap(false)
+    box.hint:SetText("Search: zone, boss, item, date")
 
     -- the keyboard goes back to the game when a fight starts or you click elsewhere (listens only while typing)
     local ev = CreateFrame("Frame")
