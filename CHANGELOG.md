@@ -46,6 +46,8 @@
 - Fix: an expired auction you can't take because your bags are full counts as one failed auction, not two, when you try again.
 - Fix: a mail whose subject the game hides no longer causes an error when you take it.
 - Fix: quest gold counts as Quest rewards every time. It could land under Looted coin (or Vendor sales, or Other mail), and the coin you looted next was then called quest gold.
+- Fix: gold after a visit to the mailbox goes to the right line. SST could think the mailbox was still open until you visited a vendor or trainer, so looted coin showed as Other mail and other costs as Mail postage.
+- Fix: bank slots show as Bank slots under Spent.
 - Fix: after a trade at the mailbox or a vendor, gold from that window goes to the right line again.
 - Fix: buying from a vendor after selling a damaged item no longer counts part of the price as repairs.
 - Fix: repairing while your junk is being sold shows under Repairs. The game can take the repair cost out of the gold of a sale, and it was missing from both lines.
