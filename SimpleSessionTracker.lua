@@ -2498,6 +2498,7 @@ function spend.DropBase(life)
 end
 -- turn on / set up: the first time, fill the totals from the history that's already saved
 function spend.LifeSetup()
+    if not spend.MyKey() then return end -- your name is hidden: your own days would count as another character's
     spend.lifeList = {}
     if not spend.LifeOn() then return end
     local acct = SimpleSessionTrackerAccountDB
