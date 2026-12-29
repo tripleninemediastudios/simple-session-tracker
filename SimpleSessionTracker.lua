@@ -7522,12 +7522,13 @@ function spend.ShipStays(r, stop)
     if here < stop.stay + 6 then return math.max(0, stop.stay - here), known end
 end
 -- where it goes from this dock, next stop first
-function spend.ShipTo(r, i, only)
+-- where a ship goes from its stop i: the next dock; later: the docks after that one, for a loop of three ("" if none)
+function spend.ShipTo(r, i, later)
     local to = {}
-    for k = 1, only and 1 or #r.stops - 1 do
+    for k = later and 2 or 1, later and #r.stops - 1 or 1 do
         local st = r.stops[(i + k - 1) % #r.stops + 1]
         local name = C_Map and C_Map.GetAreaInfo and C_Map.GetAreaInfo(st.area)
-        to[k] = spend.Seen(name) and type(name) == "string" and name ~= "" and name or st.name
+        to[#to + 1] = spend.Seen(name) and type(name) == "string" and name ~= "" and name or st.name
     end
     return table.concat(to, ", ")
 end
@@ -7690,7 +7691,7 @@ function spend.ShipText(at, more)
     if at then cur, left, known, here = spend.ShipAt(at) else cur, left, known, here = spend.ShipAway() end
     if not cur then return nil end
     more = more and more > 0 and " |cff999999+" .. more .. "|r|cff7fd8d0" or ""
-    return "|cff7fd8d0" .. cur.r.kind .. (cur.len and " arrives:|r " or (here and " leaves" or "") .. more .. ":|r ") .. spend.ShipTo(cur.r, cur.i, cur.len), string.format("%d:%02d", math.floor(left / 60), math.floor(left % 60)),
+    return "|cff7fd8d0" .. cur.r.kind .. (cur.len and " arrives:|r " or (here and " leaves" or "") .. more .. ":|r ") .. spend.ShipTo(cur.r, cur.i), string.format("%d:%02d", math.floor(left / 60), math.floor(left % 60)),
         1 - left / (cur.len or here and cur.stop.stay or cur.r.period - cur.stop.stay), known
 end
 function spend.ShipRow()
@@ -7757,7 +7758,7 @@ function spend.ShipTip(more, at)
     if not cur then return end
     local r = cur.r
     if cur.len then
-        TipTitle(r.kind .. " to " .. spend.ShipTo(r, cur.i, true), "You're on board: time until it arrives at the next dock." .. (more or ""))
+        TipTitle(r.kind .. " to " .. spend.ShipTo(r, cur.i), "You're on board: time until it arrives at the next dock." .. (more or ""))
         TipLine("Whole trip", Dur(cur.len))
         TipLine("Stays at the dock", Dur(cur.stop.stay))
         return
@@ -7765,7 +7766,9 @@ function spend.ShipTip(more, at)
     TipTitle(r.kind .. " to " .. spend.ShipTo(r, cur.i), (here and "It's at the dock: time until it leaves. " or "Time until it arrives at this dock. ")
         .. (known and "Set by a ride of yours, so it's right to a second or two." or "An estimate from the server's clock, usually right to a few seconds. Ride it once and it's set exactly.") .. (more or ""))
     local to = r.stops[cur.i % #r.stops + 1]
-    TipLine("Trip to " .. spend.ShipTo(r, cur.i, true), Dur((to.arrive - cur.stop.arrive - cur.stop.stay) % r.period))
+    TipLine("Trip to " .. spend.ShipTo(r, cur.i), Dur((to.arrive - cur.stop.arrive - cur.stop.stay) % r.period))
+    local later = spend.ShipTo(r, cur.i, true)
+    if later ~= "" then TipLine("Then goes on to", later) end
     TipLine("Stays at the dock", Dur(cur.stop.stay))
     TipLine("Comes by every", string.format("%d:%02d", math.floor(r.period / 60), math.floor(r.period % 60)))
     local others = spend.ShipOthers(cur)

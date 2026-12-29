@@ -20,7 +20,7 @@
 - Fix: saved drop lists stay small at max level.
 - Fix: auction buys and bids count right when you buy out an item you also had a bid on, have several bids on the same item, or buy a stack.
 - Fix: the sleeping bag timer now also works when the game isn't in English.
-- Boats and zeppelins: while the ship is at the dock, the bar shows when it leaves.
+- Boats and zeppelins: while the ship is at the dock, the bar shows when it leaves. A boat with three stops shows the next one; hover it for where it goes after that.
 - Boats and zeppelins: the time now shows from about 250 yards away, for the dock closest to you, so you can see it while you're still walking there. "+2" means there are two more close by, like at Auberdine: click the row to list them, soonest first, and click again to hide them.
 - Boats and zeppelins: by a campfire, in a sleeping bag, while crafting or AFK, the boat's time now shows on its own line under that timer instead of disappearing.
 - The settings window is shorter: "Other windows" moved to the left column, so it hardly shrinks on small screens.
