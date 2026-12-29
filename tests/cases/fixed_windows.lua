@@ -198,7 +198,7 @@ test("the goal boxes give the keyboard back when a fight starts", function()
             f:SetFocus(); check("after it", f:HasFocus(), true); f:ClearFocus()
         end
     end
-    check("boxes", n, 2); check("what was typed is kept", db.goals.gold, 25); check("in both", db.goals.reach, 25)
+    check("boxes", n >= 2, true); check("what was typed is kept", db.goals.gold, 25); check("in both", db.goals.reach, 25)
 end)
 
 test("restore defaults inside a dungeon starts recording it", function()

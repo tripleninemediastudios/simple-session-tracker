@@ -22,6 +22,8 @@
 - Fix: walking on deck as a boat leaves no longer sets a wrong time for it.
 - Fix: the crafting bar stays put between crafts made one at a time, and the flight hover shows seconds.
 - Fix: a /reload in a battleground no longer counts your killing blows twice on Classic.
+- Fix: the last boss's loot, XP and kill now count in a cleared dungeon run. The run was saved before you could loot it, so its gold per run and per hour was too low.
+- Fix: failed auction buys and bids no longer count as bought, a buy right after posting is no longer called a deposit, and bids won days ago count when you collect them.
 - Fix: trained skills no longer have "available" after their name in the Training list.
 - Fix: the `/sst bug` window gives the keyboard back when a fight starts.
 - Fix: a separate timer bar no longer keeps a boat's text while you're on a flight it doesn't know.
