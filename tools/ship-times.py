@@ -24,7 +24,7 @@ ROUTES = {
     11167: ('menethil-auberdine', 'Boat', [('Menethil Harbor', 150), ('Southshore', 271), ('Auberdine', 442)]),
     293: ('ruttheran-auberdine', 'Boat', [("Rut'theran Village", 702), ('Auberdine', 442)]),
     11616: ('stormwind-auberdine', 'Boat', [('Auberdine', 442), ('Stormwind Harbor', 17203)]),
-    303: ('feathermoon', 'Boat', [('The Forgotten Coast', 1108), ('Feathermoon Stronghold', 1116)]),
+    303: ('feathermoon', 'Boat', [('Feathermoon Stronghold', 1116), ('The Forgotten Coast', 1108)]),
     241: ('ratchet-bootybay', 'Boat', [('Ratchet', 392), ('Booty Bay', 35)]),
     11391: ('steamwheedle-powderfuse', 'Boat', [('Steamwheedle Port', 977), ('Powderfuse Port', 16727)]),
     302: ('orgrimmar-undercity', 'Zeppelin', [('Orgrimmar', 1637), ('Undercity', 1497)]),

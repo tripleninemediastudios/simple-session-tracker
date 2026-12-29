@@ -3338,7 +3338,7 @@ local function RowTip(r)
             TipTitle("Time: " .. s.name, (s.waiting and "|cffffd100Waiting for the first kill, XP or looted gold: the timer starts then.|r " or "")
                 .. "Time in this zone on this visit. It's saved to the zone visits when you've been gone 5 minutes; come back sooner and it carries on. The window follows you to the next zone.")
         elseif db.view == "life" or db.view == "acct" then
-            TipTitle("Time: " .. SegmentName(db.view), "All your playing time since lifetime tracking started, while logged in. Pausing the session doesn't stop it.")
+            TipTitle("Time: " .. SegmentName(db.view), "All your playing time from the first day saved, while logged in. Pausing the session doesn't stop it.")
         elseif db.view:sub(1, 2) == "p:" then
             TipTitle("Time: past session", "A session from before your last reset.")
         elseif db.view:sub(1, 2) == "l:" then
@@ -3455,7 +3455,7 @@ local function RowTip(r)
         end
     elseif k == "bosses" then
         TipTitle("Bosses: " .. (s.name or "dungeon"), "Bosses killed in this run, with the run time at each kill. When every boss is down the run is cleared: "
-            .. "it ends and is saved right away (leftover trash starts no new run; a reset does). Killed the final boss before the others? The run keeps going until the rest are down or you leave. Rare, summoned and event bosses show when you kill them but don't count. "
+            .. "it ends and is saved right away (leftover trash starts no new run; walking out and back in does). Killed the final boss before the others? The run keeps going until the rest are down or you leave. Rare, summoned and event bosses show when you kill them but don't count. "
             .. "In a dungeon with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme), only the wings you've killed a boss in count.")
         local killed, total, cleared = spend.BossCount(s)
         if killed and total > 0 then
@@ -6708,7 +6708,7 @@ local function BuildOptions()
         if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
         if not v and spend.flightBar then spend.flightBar:Hide() end
         Render()
-    end, "On a flight path: where you're going and the time left. Each route is learned the first time you fly it (for all your characters).")
+    end, "On a flight path: where you're going and the time left. Times are built in for most routes; a route you fly is timed, and that time is used from then on (for all your characters).")
     Box("Boats & zeppelins", function() return db.shipTimer end, function(v)
         db.shipTimer = v
         if v then spend.Try("boat timer", spend.ShipTick) end
@@ -7921,7 +7921,7 @@ function spend.CampText()
     local cur = spend.CampCur()
     local t = GetTime() - cur.start
     if cur.fire then
-        if cur.done then return "|cffffb060Camp buffs on|r  |cff999999for 1 hour|r", "|cffffb060done|r", 1 end
+        if cur.done then return "|cffffb060Camp buffs on|r  |cff999999you can get up|r", "|cffffb060done|r", 1 end
         local left = math.max(0, cur.len - t)
         return "|cffffb060By the campfire|r  |cff999999sitting|r", string.format("|cffffc080%d:%02d|r", math.floor(left / 60), math.floor(left % 60)), math.min(1, t / cur.len)
     end
@@ -7941,8 +7941,8 @@ function spend.CampTip()
     local cur = spend.CampCur()
     if not cur then return end
     if cur.fire then
-        TipTitle("Campfire", cur.done and "You stayed for the full minute: the camp buffs are on for an hour."
-            or "Sitting at a campfire: stay put until the countdown ends and you get the camp buffs for an hour. Moving away stops it.")
+        TipTitle("Campfire", cur.done and "You stayed for the full minute: the camp buffs are on for an hour (longer with the Permanence perk). You can get up."
+            or "Sitting at a campfire: stay put until the countdown ends and you get the camp buffs for an hour (longer with the Permanence perk). Moving away stops it.")
         return
     end
     TipTitle("Sleeping bag", cur.done and "Your Well-Rested stacks are full (3% more XP for 2 hours). You can get up."

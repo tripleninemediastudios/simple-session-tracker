@@ -166,6 +166,14 @@ test("boats: loop lengths known from the classic game", function()
         ["gromgol-orgrimmar"] = 303466, ["gromgol-undercity"] = 335297 }) do near(id, Ship(id).period * 1000, ms, 0.01) end
 end)
 
+test("boats: Feathermoon Stronghold is the dock on the island, west of The Forgotten Coast", function()
+    Login()
+    local y = {}
+    for _, st in ipairs(Ship("feathermoon").stops) do y[st.area] = st.y; y[st.name] = st.y end -- a higher y is further west
+    check("by name", y["Feathermoon Stronghold"] > y["The Forgotten Coast"], true)
+    check("by area", y[1116] > y[1108], true)
+end)
+
 test("boats: every loop adds up", function()
     Login()
     for _, s in ipairs(SimpleSessionTrackerShips) do
