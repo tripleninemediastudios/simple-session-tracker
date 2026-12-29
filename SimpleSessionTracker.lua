@@ -846,12 +846,15 @@ function spend.CtxDet(ctx, v, spent)
 end
 -- this character's key in the account data: "Name-Realm". This client has no realm name and gives characters
 -- a second name instead ("Ann Smith", "Ann Jones"): then "Name-Second", so two characters with one
--- first name keep their own records.
+-- first name keep their own records. While the game hides your name: the key read before, or nil.
 function spend.MyKey()
-    local name, realm = UnitName("player") or "?", GetRealmName and GetRealmName() or ""
+    local name, realm = UnitName("player"), GetRealmName and GetRealmName() or ""
+    if name ~= nil and not spend.Seen(name) or not spend.Seen(realm) then return spend.myKey end
+    name = name or "?"
     if (realm == "" or realm == nil) and GetUnitName then
         local full = GetUnitName("player", true)
-        if type(full) == "string" and spend.Seen(full) and full:sub(1, #name) == name then
+        if full ~= nil and not spend.Seen(full) then return spend.myKey end
+        if type(full) == "string" and full:sub(1, #name) == name then
             local second = full:sub(#name + 1):match("^[%s%-]+(.+)$")
             if second and second ~= "" then realm = second end
         end
@@ -863,6 +866,7 @@ function spend.MyKey()
     if key ~= name .. "-" and old and not acct.chars[key] and (old.second == nil or old.second == realm) then
         acct.chars[key], acct.chars[name .. "-"] = old, nil
     end
+    spend.myKey = key
     return key
 end
 -- the zone you're in. Inside a building (an inn, a town hall) the game names the building, so outside a
@@ -5396,8 +5400,9 @@ local function AccountChar()
         me = { days = {} }
         acct.chars[MyKey()] = me
     end
-    me.name = UnitName("player")
-    me.class = select(2, UnitClass("player"))
+    local name, class = UnitName("player"), select(2, UnitClass("player"))
+    if spend.Seen(name) then me.name = name end -- hidden: what was saved before stays
+    if spend.Seen(class) then me.class = class end
     pcall(spend.AltSave, me) -- level, gold, rested XP and when, for the Your characters list
     -- the second part of your name (this client's realm slot), so mail can tell your characters apart
     -- from other players with the same first name
@@ -5411,7 +5416,7 @@ local function AccountChar()
 end
 
 SyncAccount = function(allDays)
-    if not db then return end
+    if not db or not spend.MyKey() then return end -- your name is hidden: saved the next time it can be read
     local me = AccountChar()
     if allDays then
         for k, d in pairs(db.days) do me.days[k] = Summary(d) end
@@ -5551,6 +5556,9 @@ function spend.Cleanup()
     for name, v in pairs(db.zoneOpen) do
         if type(v) ~= "table" then db.zoneOpen[name] = nil elseif type(v.name) ~= "string" then v.name = name end
     end
+    for k, d in pairs(db.days) do if type(d) ~= "table" then db.days[k] = nil end end
+    if type(db.run) ~= "table" then db.run = nil end
+    if type(db.life) ~= "table" then db.life = nil end
     if db.levelNow and (type(db.levelNow) ~= "table" or type(db.levelNow.level) ~= "number") then db.levelNow = nil end
     for _, p in ipairs(db.sessions or {}) do if type(p) == "table" then p.tl = spend.Thin(p.tl, spend.PAST_TL) end end
     local K = spend.KEEP
@@ -9066,9 +9074,9 @@ ev:SetScript("OnEvent", function(_, event, ...)
         end
         lastMoney = GetMoney()
         spend.Install()
-        SyncAccount(true)
+        spend.Try("account sync", SyncAccount, true) -- each on its own: the window comes up even if one fails
         spend.Try("drop rates", spend.DropBase)
-        spend.LifeSetup()
+        spend.Try("lifetime", spend.LifeSetup)
         if (db.view == "life" or db.view == "acct") and not spend.LifeOn() then db.view = "session" end
         if db.view == "life" or db.view == "acct" then s = ViewSeg(db.view) or db.session end
         BuildFrame()
@@ -9495,7 +9503,7 @@ do
     local prev = geterrorhandler and geterrorhandler()
     if prev and seterrorhandler then
         seterrorhandler(function(msg, ...)
-            if type(msg) == "string" and msg:find("SimpleSessionTracker", 1, true) then
+            if type(msg) == "string" and spend.Seen(msg) and msg:find("SimpleSessionTracker", 1, true) then
                 pcall(spend.Oops, "menu or tooltip", msg)
                 return
             end

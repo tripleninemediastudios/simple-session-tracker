@@ -84,6 +84,7 @@ local function Look(fresh, reload)
     local L = Data()
     if not L then return end
     local me = spend.MyKey()
+    if not me then return end -- your name is hidden: looked at again the next time
     cur = { id = id }
     for i = #L.log, 1, -1 do
         local e = L.log[i]

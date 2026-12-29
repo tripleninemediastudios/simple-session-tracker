@@ -186,3 +186,32 @@ test("flight master names", function()
     While("TaxiNodeName", function() return Hide("Stormwind, Elwynn") end, function() TakeTaxiNode(2); SetMoney(-90) end)
     check("fare", db.session.exp["Flight paths"], 90)
 end)
+
+test("your name and class", function()
+    for _, api in ipairs({ "GetUnitName", "UnitName", "UnitClass" }) do
+        local real = _G[api]
+        _G[api] = function(u, x) if u == "player" then return Hide("x"), Hide("x") end return real(u, x) end
+        Login(); Kill("Young Wolf", 5); Advance(70)
+        check(api .. " at login: window", Row("time") ~= nil, true)
+        _G[api] = real; Advance(61)
+        _G[api] = function(u, x) if u == "player" then return Hide("x"), Hide("x") end return real(u, x) end
+        Advance(61); Fire("PLAYER_LOGOUT"); _G[api] = real
+        local n = 0
+        for _ in pairs(acct.chars) do n = n + 1 end
+        check(api .. ": one record", n, 1)
+        local me = acct.chars["Ann-Smith"]
+        check(api .. ": name", me.name, "Ann"); check(api .. ": class", me.class, "MAGE")
+        near(api .. ": the day is in it", me.days["2026-12-18"].elapsed, db.days["2026-12-18"].elapsed, 1)
+        Relog(60)
+    end
+end)
+
+test("another addon's error with a hidden message still reaches the game", function()
+    local got = 0
+    local real = geterrorhandler()
+    seterrorhandler(function() got = got + 1 end)
+    Login()
+    local ok = pcall(geterrorhandler(), Hide("message"))
+    seterrorhandler(real)
+    check("no error", ok, true); check("passed on", got, 1)
+end)
