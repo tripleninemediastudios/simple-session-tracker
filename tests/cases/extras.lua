@@ -404,6 +404,7 @@ test("drop rates: loot from kills that gave no XP (gray mobs) doesn't raise the 
     for _ = 1, 5 do LootFrom("Test Wolf", "Linen Cloth") end -- gray by now: no XP line, so no kill counted
     Has("gray", Drops(db.session, "Linen Cloth"), "Test Wolf  (2) = 1 per 5 kills")
     check("loot itself counted", db.session.itemN["Linen Cloth"], 7)
+    Advance(20)
     W.target = { name = "Test Wolf", dead = true }; spend.pvp.xpk = 0; spend.MobKills(1) -- its killing blow was seen: a kill again
     LootFrom("Test Wolf", "Linen Cloth")
     Has("counted by killing blow", Drops(db.session, "Linen Cloth"), "Test Wolf  (3) = 1 per 3.7 kills")
@@ -452,4 +453,27 @@ test("farm goals: progress and time left by hand, over a relog", function()
     Login(); W.items["Linen Cloth"] = { id = 2589, sell = 13 }; LootItem("Linen Cloth", 9); Advance(600)
     Slash("/sst farm 40 " .. W.Link("Linen Cloth")); Advance(900); LootItem("Linen Cloth", 5); Relog(7200); Advance(899); LootItem("Linen Cloth", 5)
     ClearChat(); Slash("/sst farm"); check("20 an hour", Said("Linen Cloth 10/40  20/hr, 1h 30m left") or Said("Linen Cloth 10/40  20/hr, 1h 29m left"), true)
+end)
+test("drop rates: at max level the loot taken before the kill is counted belongs to that kill", function()
+    W.level = 60; W.items["Linen Cloth"] = { id = 2589, sell = 13 }
+    Login()
+    for i = 1, 3 do -- one now and then: each looted right away, its killing blow is sorted seconds later
+        W.target = { name = "Test Ogre", dead = true, guid = "Creature-0-1-1-1-1-" .. i }; W.kbStat = W.kbStat + 1
+        Advance(1); Fire("LOOT_OPENED"); LootItem("Linen Cloth", 2); Fire("LOOT_CLOSED"); Advance(400)
+    end
+    check("kills", db.session.src.kills["Test Ogre"], 3); check("drops", (db.session.srcItems["Test Ogre"] or {})["Linen Cloth"], 6)
+    W.target = nil; W.loot = { { guid = "Creature-0-1-1-1-1-3", kind = 1 } } -- someone else's kill: no blow of yours, so not counted
+    Fire("LOOT_OPENED"); LootItem("Linen Cloth", 2); Fire("LOOT_CLOSED"); Advance(20)
+    check("not from a kill that isn't counted", db.session.srcItems["Test Ogre"]["Linen Cloth"], 6); check("looted", db.session.itemN["Linen Cloth"], 8)
+end)
+test("lifetime sources: trimming the mobs keeps what gave the most gold, also without XP", function()
+    Login({ account = { lifetime = true } })
+    Fire("CHAT_MSG_MONEY", "Your share of the loot is 5 Gold.")
+    W.target = { name = "Test Ogre", dead = true }; Fire("LOOT_OPENED"); Fire("CHAT_MSG_MONEY", "You loot 9 Gold"); Fire("LOOT_CLOSED"); W.target = nil
+    for m = 1, 130 do Kill("Test Mob " .. m, 10 + m) end
+    Advance(61)
+    local n = 0; for _ in pairs(db.life.src.xp) do n = n + 1 end
+    check("trimmed", n <= 120, true); check("the richest mob", db.life.src.coin["Test Ogre"], 90000)
+    local sum = 0; for _, v in pairs(db.life.src.coin) do sum = sum + v end
+    check("nothing lost", sum, db.life.coin)
 end)

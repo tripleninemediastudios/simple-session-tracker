@@ -606,6 +606,7 @@ end
 
 local function FindLootSource()
     local src
+    spend.lootNo = (spend.lootNo or 0) + 1 -- one body per loot window (MobKills)
     if spend.Picking() and spend.NotPocket() then spend.pickAt = nil end
     if spend.Picking() then
         local n = GetNumLootItems and GetNumLootItems()
@@ -854,12 +855,15 @@ function spend.CtxDet(ctx, v, spent)
 end
 -- this character's key in the account data: "Name-Realm". This client has no realm name and gives characters
 -- a second name instead ("Ann Smith", "Ann Jones"): then "Name-Second", so two characters with one
--- first name keep their own records.
+-- first name keep their own records. While the game hides your name: the key read before, or nil.
 function spend.MyKey()
-    local name, realm = UnitName("player") or "?", GetRealmName and GetRealmName() or ""
+    local name, realm = UnitName("player"), GetRealmName and GetRealmName() or ""
+    if name ~= nil and not spend.Seen(name) or not spend.Seen(realm) then return spend.myKey end
+    name = name or "?"
     if (realm == "" or realm == nil) and GetUnitName then
         local full = GetUnitName("player", true)
-        if type(full) == "string" and spend.Seen(full) and full:sub(1, #name) == name then
+        if full ~= nil and not spend.Seen(full) then return spend.myKey end
+        if type(full) == "string" and full:sub(1, #name) == name then
             local second = full:sub(#name + 1):match("^[%s%-]+(.+)$")
             if second and second ~= "" then realm = second end
         end
@@ -871,6 +875,7 @@ function spend.MyKey()
     if key ~= name .. "-" and old and not acct.chars[key] and (old.second == nil or old.second == realm) then
         acct.chars[key], acct.chars[name .. "-"] = old, nil
     end
+    spend.myKey = key
     return key
 end
 -- the zone you're in. Inside a building (an inn, a town hall) the game names the building, so outside a
@@ -2414,17 +2419,27 @@ end
 -- keep lifetime lists to the top 100 items, mobs and zones so the saved file stays small
 function spend.LifePrune(seg)
     local function Count(t) local n = 0; for _ in pairs(t) do n = n + 1 end; return n end
+    local always = { SRC_QUEST, spend.PICK, SRC_GROUP, SRC_OBJECT, SRC_ITEM, SRC_OTHER }
     local function Trim(rank, ...)
         if Count(rank) <= 120 then return end
         local list = {}
         for k, v in pairs(rank) do list[#list + 1] = { k = k, v = type(v) == "table" and (v.t or 0) or v } end
         table.sort(list, function(a, b) return a.v > b.v end)
-        local keep = { [SRC_QUEST] = true, [spend.PICK] = true }
+        local keep = {}
+        for _, k in ipairs(always) do keep[k] = true end
         for i = 1, 100 do keep[list[i].k] = true end
         for _, t in ipairs({ ... }) do for k in pairs(t) do if not keep[k] then t[k] = nil end end end
     end
     Trim(seg.itemV, seg.itemV, seg.itemN, seg.itemQ)
+    if Count(seg.src.xp) > 120 then -- the 100 that gave the most gold stay too: at max level they give no XP
+        local gold, by = {}, {}
+        for _, t in ipairs({ seg.src.coin, seg.src.loot }) do for k, v in pairs(t) do gold[k] = (gold[k] or 0) + v end end
+        for k in pairs(gold) do by[#by + 1] = k end
+        table.sort(by, function(a, b) return gold[a] > gold[b] end)
+        for i = 1, math.min(100, #by) do always[#always + 1] = by[i] end
+    end
     Trim(seg.src.xp, seg.src.xp, seg.src.kills, seg.src.coin, seg.src.loot, seg.k0 or {})
+    for i = #always, 7, -1 do always[i] = nil end
     if seg.pItemV then Trim(seg.pItemV, seg.pItemV, seg.pItemN, seg.pItemAV) end
     Trim(seg.zones, seg.zones)
     if seg.prIn and Count(seg.prIn) > 120 then -- profit per item: the smallest are folded into one line, so the total stays right
@@ -2464,6 +2479,7 @@ function spend.LifePrune(seg)
 end
 
 spend.mobXP = {} -- mob -> when its last kill was counted
+spend.unrated = {} -- loot not in the drop rates (yet): its mob has no counted kill
 -- drop rates: records from before drops were kept per source remember the kills they already had (k0), so an
 -- item's rate only counts kills whose loot was seen. Once per character; lifetime totals when they have no drops yet.
 function spend.DropBase(life)
@@ -5589,8 +5605,9 @@ local function AccountChar()
         me = { days = {} }
         acct.chars[MyKey()] = me
     end
-    me.name = UnitName("player")
-    me.class = select(2, UnitClass("player"))
+    local name, class = UnitName("player"), select(2, UnitClass("player"))
+    if spend.Seen(name) then me.name = name end -- hidden: what was saved before stays
+    if spend.Seen(class) then me.class = class end
     pcall(spend.AltSave, me) -- level, gold, rested XP and when, for the Your characters list
     -- the second part of your name (this client's realm slot), so mail can tell your characters apart
     -- from other players with the same first name
@@ -5604,7 +5621,7 @@ local function AccountChar()
 end
 
 SyncAccount = function(allDays)
-    if not db then return end
+    if not db or not spend.MyKey() then return end -- your name is hidden: saved the next time it can be read
     local me = AccountChar()
     if allDays then
         for k, d in pairs(db.days) do me.days[k] = Summary(d) end
@@ -5744,6 +5761,9 @@ function spend.Cleanup()
     for name, v in pairs(db.zoneOpen) do
         if type(v) ~= "table" then db.zoneOpen[name] = nil elseif type(v.name) ~= "string" then v.name = name end
     end
+    for k, d in pairs(db.days) do if type(d) ~= "table" then db.days[k] = nil end end
+    if type(db.run) ~= "table" then db.run = nil end
+    if type(db.life) ~= "table" then db.life = nil end
     if db.levelNow and (type(db.levelNow) ~= "table" or type(db.levelNow.level) ~= "number") then db.levelNow = nil end
     for _, p in ipairs(db.sessions or {}) do if type(p) == "table" then p.tl = spend.Thin(p.tl, spend.PAST_TL) end end
     local K = spend.KEEP
@@ -8924,6 +8944,11 @@ local function OnLoot(msg)
     -- only are when their killing blow was seen (MobKills), else their loot would pile up on the older kills
     -- (5 minutes: a body doesn't lie there longer)
     local rated = not quest and (prof or GetTime() - (spend.mobXP[src] or -300) < 300)
+    if not (quest or rated) then -- without XP a kill is counted seconds after it, often after its loot (MobKills adds this then)
+        local w = spend.unrated
+        w[#w + 1] = { src = src, item = itemName, n = count, at = GetTime(), no = spend.lootNo }
+        if #w > 50 then table.remove(w, 1) end
+    end
     local function Count(t)
         t.items = t.items + count
         -- saved before auction values: start from the vendor value so far
@@ -9140,10 +9165,28 @@ function spend.MobKills(d)
             if type(n) == "string" and not (issecretvalue and issecretvalue(n)) and n ~= "" then name = n end
         end
     end)
-    if name then spend.mobXP[name] = GetTime() end
+    local loot = {}
+    if name then
+        spend.mobXP[name] = GetTime()
+        local left, no = extra, nil
+        for i = #spend.unrated, 1, -1 do -- newest first, one body per kill
+            local w = spend.unrated[i]
+            if GetTime() - w.at >= 10 then break end
+            if w.src == name then
+                if w.no ~= no then left, no = left - 1, w.no end
+                if left < 0 then break end
+                loot[#loot + 1] = table.remove(spend.unrated, i)
+            end
+        end
+    end
     local function Count(t)
         t.kills = t.kills + extra
         if name then t.src.kills[name] = (t.src.kills[name] or 0) + extra end
+        for _, w in ipairs(loot) do -- taken before this kill was counted
+            t.srcItems = t.srcItems or {}
+            t.srcItems[name] = t.srcItems[name] or {}
+            AddTo(t.srcItems[name], w.item, w.n)
+        end
     end
     Each(Count)
     spend.TailKill(name, Count, 8) -- (the killing blow total is read some seconds later)
@@ -9331,9 +9374,9 @@ ev:SetScript("OnEvent", function(_, event, ...)
         end
         lastMoney = GetMoney()
         spend.Install()
-        SyncAccount(true)
+        spend.Try("account sync", SyncAccount, true) -- each on its own: the window comes up even if one fails
         spend.Try("drop rates", spend.DropBase)
-        spend.LifeSetup()
+        spend.Try("lifetime", spend.LifeSetup)
         if (db.view == "life" or db.view == "acct") and not spend.LifeOn() then db.view = "session" end
         if db.view == "life" or db.view == "acct" then s = ViewSeg(db.view) or db.session end
         BuildFrame()
@@ -9888,7 +9931,7 @@ do
     local prev = geterrorhandler and geterrorhandler()
     if prev and seterrorhandler then
         seterrorhandler(function(msg, ...)
-            if type(msg) == "string" and msg:find("SimpleSessionTracker", 1, true) then
+            if type(msg) == "string" and spend.Seen(msg) and msg:find("SimpleSessionTracker", 1, true) then
                 pcall(spend.Oops, "menu or tooltip", msg)
                 return
             end
