@@ -969,7 +969,9 @@ function spend.TrainerBuy(index)
     if not GetTrainerServiceInfo then return end
     local name, rank = GetTrainerServiceInfo(index)
     if not spend.Seen(name) or not name then return end
-    if spend.Seen(rank) and type(rank) == "string" and rank ~= "" then name = name .. "  |cff999999" .. rank .. "|r" end
+    -- WoW Forever has no rank here: the second value is already the status ("available")
+    local status = { available = true, unavailable = true, used = true, header = true }
+    if spend.Seen(rank) and type(rank) == "string" and rank ~= "" and not status[rank] then name = name .. "  |cff999999" .. rank .. "|r" end
     local cost = GetTrainerServiceCost and GetTrainerServiceCost(index)
     cost = spend.Seen(cost) and tonumber(cost) or nil
     if cost and cost <= 0 then return end
