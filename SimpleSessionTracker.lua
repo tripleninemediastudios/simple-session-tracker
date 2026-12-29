@@ -7176,11 +7176,11 @@ function spend.FlightRate(map)
     return spend.FLIGHT_RATE_GUESS, false
 end
 function spend.FlightTipText(f)
-    if f.known then return "This route takes about " .. Dur(f.len) .. "." end
-    if f.len and f.old then return "Timed before an update: about " .. Dur(f.len) .. ". It's being timed again now, so next time it's exact." end
-    if f.len and f.like then return "First time on this route: about " .. Dur(f.len) .. ", from the flight-map route between the same places. It's being timed now, so next time it's exact." end
-    if f.len and f.rev then return "First time on this route: about " .. Dur(f.len) .. ", from the flight back the other way. It's being timed now, so next time it's exact." end
-    if f.len then return "First time on this route: about " .. Dur(f.len) .. ", estimated from its length on the flight map. It's being timed now, so next time it's exact." end
+    if f.known then return "This route takes about " .. spend.Exact(f.len) .. "." end
+    if f.len and f.old then return "Timed before an update: about " .. spend.Exact(f.len) .. ". It's being timed again now, so next time it's exact." end
+    if f.len and f.like then return "First time on this route: about " .. spend.Exact(f.len) .. ", from the flight-map route between the same places. It's being timed now, so next time it's exact." end
+    if f.len and f.rev then return "First time on this route: about " .. spend.Exact(f.len) .. ", from the flight back the other way. It's being timed now, so next time it's exact." end
+    if f.len then return "First time on this route: about " .. spend.Exact(f.len) .. ", estimated from its length on the flight map. It's being timed now, so next time it's exact." end
     return "First time on this route: it's being timed now, so next time you'll see a countdown."
 end
 
@@ -7633,8 +7633,12 @@ function spend.ShipTick()
         local v = math.sqrt((x - sh.x) ^ 2 + (y - sh.y) ^ 2) / dt
         local gain = sh.v and (v - sh.v) / ((dt + sh.dt) / 2)
         sh.run = gain and gain > 0.7 and gain < 1.3 and (sh.run or 0) + 1 or 0
+        if sh.run == 0 then sh.base = sh.v end
         sh.v, sh.dt = v, dt
-        local clock = sh.run == 3 and v < 12 and spend.SafeNum(GetServerTime and GetServerTime())
+        -- timed only standing still on deck, once per ride: from a standstill 3 seconds of it show that; if you were moving
+        -- just before, 6 (running along the deck adds your own speed, but no deck is that long)
+        local still = sh.base and sh.base < 0.5
+        local clock = not sh.ride and sh.run == (still and 3 or 6) and v < (still and 5 or 15) and spend.SafeNum(GetServerTime and GetServerTime())
         if clock and near[1] then
             spend.ShipRide(near[1].r, near[1].stop, clock - dt / 2 - v)
             spend.ShipBoard(near, clock - dt / 2 - v, clock, true)
@@ -7650,7 +7654,7 @@ function spend.ShipTick()
             clock = sh.fast == 3 and sh.docks and spend.SafeNum(GetServerTime and GetServerTime())
             if clock then spend.ShipBoard(sh.docks, clock - dt / 2 - v, clock, false) end
         end
-    else sh.v, sh.dt, sh.run, sh.fast = nil, nil, 0, 0 end
+    else sh.v, sh.dt, sh.base, sh.run, sh.fast = nil, nil, nil, 0, 0 end
     sh.x, sh.y, sh.map, sh.t = x, y, map, now
     if db.flightBar and spend.ShipAway() and not (spend.flightBar and spend.flightBar:IsShown()) then spend.FlightBar():Show() end
 end
@@ -8026,14 +8030,15 @@ end
 function spend.CraftQueue(name, n)
     n = tonumber(n)
     if not n or n < 1 or n > 10000 then n = 1 end
-    spend.craftQ = { name = name, total = math.floor(n), done = 0, last = GetTime() }
+    local was = spend.craftQ -- the last one just finished: its bar stays until this one's cast shows, so nothing jumps
+    if not (was and was.st and was.done >= was.total and GetTime() - was.last <= 2) then was = nil end
+    spend.craftQ = { name = name, total = math.floor(n), done = 0, last = GetTime(), st = was and was.st, en = was and was.en, len = was and was.name == name and was.len or nil }
     if db.craftTimer and db.flightBar and not (spend.craftBar and spend.craftBar:IsShown()) then spend.CraftBar():Show() end
 end
 function spend.CraftQueueDone(name)
     local q = spend.craftQ
     if not (q and name == q.name) then return end
-    q.done, q.last = q.done + 1, GetTime()
-    if q.done >= q.total then spend.craftQ = nil end -- all made: the bar goes away
+    q.done, q.last = math.min(q.total, q.done + 1), GetTime() -- all made: the bar goes away 2 seconds later (CraftNow)
 end
 -- the craft being cast now: start and end (seconds), or nil
 function spend.CraftCast(q)

@@ -19,6 +19,8 @@
 - Fix: the Feathermoon boat's two docks had their names swapped, so it said it was going to the dock you were standing at.
 - Fix: the fight with the last boss counts in a cleared run's combat time, and fights are no longer lost on a reset, a /reload or at midnight.
 - Fix: a kill by your group or pet no longer hides a later one of yours that gives no XP.
+- Fix: walking on deck as a boat leaves no longer sets a wrong time for it.
+- Fix: the crafting bar stays put between crafts made one at a time, and the flight hover shows seconds.
 - Fix: trained skills no longer have "available" after their name in the Training list.
 - Fix: the `/sst bug` window gives the keyboard back when a fight starts.
 - Fix: a separate timer bar no longer keeps a boat's text while you're on a flight it doesn't know.
