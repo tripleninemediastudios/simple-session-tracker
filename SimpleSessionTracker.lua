@@ -3589,8 +3589,14 @@ local function SubList()
     if db.collapsed or not k or not spend.RowOn(k) or not s then return {} end
     if k == "bosses" then return spend.BossLines(s) end
     if k == "xp" then
-        local list = Top(s.src.xp, SUB_MAX, OtherXP(s))
-        for _, e in ipairs(list) do if not e.other then e.src = e.name end end -- hover: what that source gave you
+        local list, other = {}, OtherXP(s)
+        for _, e in ipairs(spend.TopKept(s.src.xp, SUB_MAX)) do
+            if other and other.v > e.v then list[#list + 1] = other; other = nil end
+            e.src = e.name -- hover: what that source gave you
+            list[#list + 1] = e
+        end
+        if other and other.v > 0 then list[#list + 1] = other end
+        list[SUB_MAX + 1] = nil
         return list
     end
     if k == "time" then
