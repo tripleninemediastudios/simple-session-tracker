@@ -99,6 +99,44 @@ do
         check("one wing", db.bestRuns["189:Graveyard"] ~= nil, true); Advance(400); Down(449); Advance(20); Down(450)
         check("second wing saved", spend.ClearKey(db.history[1]), "189:Cathedral"); check("without its trash", db.bestRuns["189:Cathedral"], nil)
     end)
+    test("best clear: a run whose clock only started at the first boss isn't one", function()
+        Login(); W.level = 60; In(); Advance(600) -- no kill XP at 60, and no dead target seen: the trash goes unnoticed
+        for _, id in ipairs(BOSSES) do Down(id) end
+        check("cleared", db.history[1].cleared, true); check("no best", db.bestRuns and db.bestRuns[34], nil)
+    end)
+    test("best clear: a boss killed while the timer was paused leaves time out", function()
+        Login(); In(); Kill("Test Inmate", 5); Advance(300); Slash("/sst pause"); Advance(600); Down(2756); Slash("/sst pause")
+        for i = 2, 5 do Down(BOSSES[i]) end
+        check("cleared", db.history[1].cleared, true); check("no best", db.bestRuns and db.bestRuns[34], nil)
+        Out(); In(); Kill("Test Inmate", 5); Advance(300); Slash("/sst pause"); Advance(600); Slash("/sst pause")
+        for _, id in ipairs(BOSSES) do Down(id) end
+        check("a break with no boss is fine", db.bestRuns[34] ~= nil, true)
+    end)
+    test("best clear: a run opened by logging in halfway isn't one", function()
+        Login(); db.resetOnLogin = true; In(); Kill("Test Inmate", 5); Advance(900); Relog(60)
+        Kill("Test Inmate", 5); Advance(60)
+        for _, id in ipairs(BOSSES) do Down(id) end
+        check("runs", #db.history, 2); check("cleared", db.history[1].cleared, true); check("no best", db.bestRuns and db.bestRuns[34], nil)
+    end)
+    test("best clear: the old and new times can be told apart", function()
+        Login()
+        for _, way in ipairs({ 650, 630 }) do
+            In(); Kill("Test Inmate", 5); Advance(way); ClearChat()
+            for _, id in ipairs(BOSSES) do Down(id) end
+            Out()
+        end
+        local new, old
+        for _, line in ipairs(W.printed) do new, old = line:match("new best clear for The Stockade: (.-) %(was (.-)%)"); if new then break end end
+        check("said", new ~= nil, true); check("two times", new ~= old, true)
+    end)
+    test("other runs: the same dungeon when the game hid its name, not another one with the same name", function()
+        Login()
+        In(); Kill("Test Inmate", 5); Advance(100); Out(); Fire("CHAT_MSG_SYSTEM", "The Stockade has been reset.")
+        W.zone = W.Hide("The Stockade"); W.instance = { kind = "party", id = 34 }; Fire("ZONE_CHANGED_NEW_AREA"); Kill("Test Inmate", 5); Advance(100)
+        local st = spend.DungeonStats(db.run.name, db.run, db.run); check("by its ID", st and st.n, 1)
+        Zone("The Stockade", { kind = "raid", id = 9999 }); Kill("Test Inmate", 5); Advance(100)
+        check("another dungeon", spend.DungeonStats(db.run.name, db.run, db.run), nil)
+    end)
 end
 test("farm goals: a typed name in any case counts, even for an item never seen before", function()
     Login(); Slash("/sst farm 3 thorium ore")

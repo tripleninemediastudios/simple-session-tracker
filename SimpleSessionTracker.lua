@@ -2973,10 +2973,11 @@ do
 
     -- Best clear per dungeon (per wing where it has wings): when a cleared run (every boss down) beats your
     -- fastest one, "new best!". The final boss first with some skipped isn't a clear to compare; a run with every
-    -- boss down ends at its last kill, so its time is the clear time. late: the run was only noticed at a boss, so
-    -- the way there is missing from its time.
+    -- boss down ends at its last kill, so its time is the clear time. late: part of the way is missing from its time
+    -- (only noticed at a boss, opened by logging in inside, or a boss died while the timer was paused).
     local function Clear(run)
         if type(run) ~= "table" or not run.cleared or run.demo or run.late or (run.elapsed or 0) < 30 then return nil end
+        for _, at in pairs(run.bosses or {}) do if at == 0 then return nil end end -- the clock only started at that boss
         local key, wing = spend.ClearKey(run)
         local killed, total = spend.BossCount(run)
         if key and killed and killed >= total then return key, wing end
@@ -2993,13 +2994,17 @@ do
         end
         return db.bestRuns[key]
     end
+    local function Exact(t) -- with seconds: a best is often beaten by less than a minute
+        t = math.floor(t)
+        return (t >= 3600 and math.floor(t / 3600) .. "h " or "") .. string.format("%dm %02ds", math.floor(t / 60) % 60, t % 60)
+    end
     function spend.BestClear(run)
         local key, wing = Clear(run)
         if not key then return end
         run.ended = run.ended or time()
         local b = Best(key)
         if b and run.elapsed >= b.t then return end
-        if b then print(TAG .. "new best clear for " .. run.name .. (wing and (" (" .. wing .. ")") or "") .. ": " .. Dur(run.elapsed) .. " (was " .. Dur(b.t) .. ").") end
+        if b then print(TAG .. "new best clear for " .. run.name .. (wing and (" (" .. wing .. ")") or "") .. ": " .. Exact(run.elapsed) .. " (was " .. Exact(b.t) .. ").") end
         db.bestRuns[key] = { t = math.floor(run.elapsed), at = run.ended, name = run.name }
     end
     function spend.BestClearLine(seg)
@@ -3008,7 +3013,7 @@ do
         local b = key and Best(key)
         if not b then return end
         local mine = seg.ended and seg.ended == b.at and math.floor(seg.elapsed) == b.t
-        TipLine("Best clear", Dur(b.t) .. (mine and "  |cff66ff66this run|r" or ""))
+        TipLine("Best clear", Exact(b.t) .. (mine and "  |cff66ff66this run|r" or ""))
     end
 end
 
@@ -3071,7 +3076,9 @@ function spend.DungeonStats(name, skip, like)
     if type(wing) ~= "string" then wing = nil end -- no wings there, or none started yet
     local n, el, xp, gold = 0, 0, 0, 0
     for _, h in ipairs(db.history) do
-        if h ~= skip and h.name == name and not h.pvp and (h.elapsed or 0) >= 60 and (not wing or h.id and spend.ClearKey(h) == wing) then
+        local same = h.name == name
+        if like and like.id and h.id then same = h.id == like.id end -- the name can have been hidden, and two can share one
+        if h ~= skip and same and not h.pvp and (h.elapsed or 0) >= 60 and (not wing or h.id and spend.ClearKey(h) == wing) then
             n, el = n + 1, el + h.elapsed
             xp, gold = xp + (h.xp or 0), gold + (h.coin or 0) + (h.loot or 0)
         end
@@ -5013,6 +5020,7 @@ local function CheckZone()
             db.run.id = id
             db.run.pvp = pvpZone or nil
             db.run.waiting = not pvpZone or nil -- dungeon clock starts on the first kill
+            db.run.late = not pvpZone and spend.loggedOutAt and true or nil -- logged in inside: not from the start
             print(TAG .. "recording " .. (pvpZone and "battleground: " or "dungeon run: ") .. db.run.name
                 .. (pvpZone and "" or " (timer starts on the first kill)") .. ". Your whole session keeps counting too.")
             if db.view == "session" then db.view = "run" end -- show the run while you're in it
@@ -5207,6 +5215,7 @@ do
             if not run then return end
         end
         if run.waiting then spend.RunStart() end -- a boss down: the run clock runs from here
+        if db.session and db.session.paused then run.late = true end -- its time is missing: no best clear
         run.bosses = run.bosses or {}
         run.bosses[id] = math.floor(run.elapsed or 0)
         if type(name) == "string" and name ~= "" and not (issecretvalue and issecretvalue(name)) then
