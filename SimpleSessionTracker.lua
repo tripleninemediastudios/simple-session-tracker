@@ -9013,7 +9013,10 @@ ev:SetScript("OnEvent", function(_, event, ...)
 
     if event == "PLAYER_ENTERING_WORLD" then
         local isInitialLogin, isReload = ...
-        if not (isInitialLogin or isReload) then db.bgDone = nil end -- zoned: the next battleground result counts again
+        if not (isInitialLogin or isReload) then -- zoned: the next battleground result counts again
+            db.bgDone, db.bgKB = nil, nil
+            if db.run and db.run.pvp and db.run.result then FinishRun() end -- also straight into the same battleground again
+        end
         -- logged in outside: the pause started at logout (lastSeen is kept fresh every minute, so a crash
         -- doesn't leave an old time behind; never earlier than the run's own start)
         spend.loggedOutAt = isInitialLogin and db.lastSeen and math.max(db.lastSeen, db.run and db.run.started or 0) or nil
@@ -9028,7 +9031,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
         spend.seenReady = true -- the logout time has been read: lastSeen can now be refreshed
         CheckZone()
         local _, kind = IsInInstance()
-        bgKB = (kind == "pvp") and 0 or nil -- a new battleground starts at 0 killing blows
+        bgKB = (kind == "pvp") and (db.bgKB or 0) or nil -- a new battleground starts at 0 killing blows, a /reload in one doesn't
         spend.PvPBaseline()
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         CheckZone()
@@ -9109,7 +9112,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
                 local d = kb - bgKB
                 Each(function(t) t.kb = t.kb + d end)
             end
-            bgKB = kb
+            bgKB, db.bgKB = kb, kb
         end
     elseif event == "CHAT_MSG_COMBAT_HONOR_GAIN" then
         spend.HonorChat(...)

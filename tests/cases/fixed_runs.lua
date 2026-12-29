@@ -82,3 +82,24 @@ test("a character's old no-honor kills move only their own part of the account's
     check("character", db.life.nhk, 0); check("character kills", db.life.kills, 3)
     check("account", acct.life.nhk, 2); check("account kills", acct.life.kills, 3)
 end)
+
+test("battleground: a win counts for the level you're on", function()
+    Login(); Warsong(); Advance(60); Win()
+    check("session", db.session.wins, 1); check("level", db.levelNow and db.levelNow.wins, 1)
+end)
+
+test("scoreboard killing blows aren't counted again after a /reload", function()
+    W.kbStat = nil -- older clients: only the scoreboard has them
+    Login(); Warsong()
+    W.scores = { { name = UnitName("player"), kb = 4 } }; Fire("UPDATE_BATTLEFIELD_SCORE"); check("counted", db.session.kb, 4)
+    Reload(); Fire("UPDATE_BATTLEFIELD_SCORE"); check("after a /reload", db.session.kb, 4)
+    W.scores[1].kb = 5; Fire("UPDATE_BATTLEFIELD_SCORE"); check("the next one", db.session.kb, 5)
+    Go("Stormwind City"); Warsong(); W.scores[1].kb = 2; Fire("UPDATE_BATTLEFIELD_SCORE"); check("the next battleground", db.session.kb, 7)
+end)
+
+test("straight from a finished battleground into the same one: two runs, two results", function()
+    Login(); Warsong(); Advance(60); Win(); W.winner = nil
+    Reload(); check("a /reload keeps the run", #db.history, 0)
+    Warsong(); Advance(60); Win(); Go("Stormwind City")
+    check("runs", #db.history, 2); check("wins", db.session.wins, 2)
+end)
