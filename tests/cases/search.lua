@@ -86,37 +86,7 @@ test("the list opens the entry that was clicked, also when one was saved meanwhi
     W.Script(line, "OnClick"); check("the clicked one", db.view, "v:2")
 end)
 
-test("copy as text: a fight gets the keyboard back", function()
-    Login()
-    Slash("/sst export"); local e = spend.exportFrame.edit
-    check("selected to copy", e:HasFocus(), true)
-    Fire("PLAYER_REGEN_DISABLED"); check("a fight starts", e:HasFocus(), false); check("still open", spend.exportFrame:IsShown(), true)
-    W.combat = true
-    Slash("/sst export"); check("opened in a fight", e:HasFocus(), false)
-    W.Script(spend.exportFrame, "OnMouseDown"); check("clicked in a fight", e:HasFocus(), false)
-    W.combat = false
-    W.Script(spend.exportFrame, "OnMouseDown"); check("after it", e:HasFocus(), true)
-    W.Script(e, "OnEscapePressed"); check("Escape", spend.exportFrame:IsShown(), false)
-    Slash("/sst runs"); W.Script(Line("Copy as text"), "OnClick"); check("from the list", spend.exportFrame:IsShown() and not SimpleSessionTrackerRuns:IsShown(), true)
-end)
 
-test("copy as text: every kind of entry", function()
-    Login()
-    db.visits = { Visit("Westfall", At(2026, 3, 4)) }
-    db.history = { Visit("Deadmines", At(2026, 3, 4)) }; db.history[1].id, db.history[1].visit = 36, nil
-    db.sessions = { Visit("x", At(2026, 3, 4)) }
-    for _, name in ipairs({ "Current session", "Westfall", "Deadmines", "Session Mar 04" }) do
-        Slash("/sst runs"); W.Script(Line(name), "OnClick"); Slash("/sst export")
-        check(name, spend.exportFrame.edit:GetText() == spend.ExportText() and #spend.ExportText() > 20, true)
-        check(name .. " has no color codes", spend.ExportText():find("|", 1, true), nil)
-    end
-end)
-test("copy as text: closing it gives the keyboard back", function()
-    Login(); Slash("/sst export")
-    local f = SimpleSessionTrackerExport
-    check("typing", f.edit:HasFocus(), true); f.edit:GetScript("OnEscapePressed")(f.edit)
-    check("closed", f:IsShown(), false); check("let go", f.edit:HasFocus(), false)
-end)
 test("bug report window: a fight gets the keyboard back", function()
     Login(); Slash("/sst bug")
     local win = SimpleSessionTrackerReportBug

@@ -75,7 +75,6 @@ test("levels: the list, the window, search and delete", function()
     if api then api.SetView("l:1") else db.view = "l:1" end
     Advance(2); check("shown", db.view, "l:1")
     W.Script(Row("time"), "OnEnter"); W.Script(Row("xp"), "OnEnter")
-    check("copy as text", spend.ExportText():find("Level 17", 1, true), 1)
     Advance(61); LevelUp(19); check("the view stays on its level", db.view, "l:2")
     Slash("/sst find level 12")
     local found

@@ -42,17 +42,15 @@ test("bad input to the new commands changes nothing", function()
     for _, t in ipairs({ "reach", "reach lots", "reach nan", "reach 99999999", "reach inf" }) do
         ClearChat(); Slash("/sst goal " .. t); check(t, db.goals.reach or 0, 0); check("usage " .. t, Said("/sst goal reach 100"), true)
     end
-    for _, t in ipairs({ "find %", "find [", "find |", "find |Hitem:", "group maybe", "limits 5", "export x", "alts x" }) do Slash("/sst " .. t); Advance(1) end
+    for _, t in ipairs({ "find %", "find [", "find |", "find |Hitem:", "limits 5", "alts x" }) do Slash("/sst " .. t); Advance(1) end
 end)
 
 test("a 1.8.0 save gets the new settings at the defaults the change log names", function()
     Login({ char = { defaultsVersion = 5, rows = { time = true, xp = true, net = true }, goals = { gold = 5, xp = 0, xpAuto = true, xpPace = 1 }, ahSource = "auctionator" } })
-    local want = { runSummary = false, recordZones = true, showLimits = true, prTips = true, prMargin = 10, remindGather = false, remindRest = false,
-        remindFed = false, remindChat = false, remindMin = 2, groupShare = false, ahSource = "auctionator" }
+    local want = { recordZones = true, showLimits = true, shipsOpen = false, ahSource = "auctionator" }
     for k, v in pairs(want) do check(k, db[k], v) end
     for k, v in pairs(want) do if type(v) == "boolean" then db[k] = not v end end
-    db.prMargin, db.remindMin = 33, 9
-    Reload(); check("margin kept", db.prMargin, 33); check("minutes kept", db.remindMin, 9); check("switch kept", db.runSummary, true)
+    Reload(); check("switch kept", db.showLimits, false)
     Slash("/sst defaults"); want.ahSource = "tsm"
     for k, v in pairs(want) do check(k .. " restored", db[k], v) end
 end)
@@ -64,7 +62,7 @@ test("number boxes: odd input never sticks", function()
             for _, t in ipairs({ "-5", "abc", "1e400", "nan", "", "99999999999", "7" }) do f:SetFocus(); f:SetText(t); W.Script(f, "OnEnterPressed"); Advance(1) end
         end
     end
-    check("margin", db.prMargin, 7); check("minutes", db.remindMin, 7); check("reach", db.goals.reach, 7); check("gold", db.goals.gold, 7)
+    check("reach", db.goals.reach, 7); check("gold", db.goals.gold, 7)
 end)
 
 test("a long evening with everything on", function()
@@ -81,27 +79,26 @@ test("a long evening with everything on", function()
     local spot; UnitPosition = function() if spot then return unpack(spot) end end
     Login({ account = { lifetime = true } })
     for k in pairs(db.rows) do db.rows[k] = true end
-    for _, k in ipairs({ "runSummary", "recordZones", "showLimits", "prTips", "remindGather", "remindRest", "remindFed", "remindChat", "groupShare", "flightBar", "showCopper", "countAltMail", "afkPause" }) do db[k] = true end
-    spend.GroupApply(); W.group = "party"; Fire("GROUP_ROSTER_UPDATE")
+    for _, k in ipairs({ "recordZones", "showLimits", "shipsOpen", "flightBar", "showCopper", "countAltMail", "afkPause" }) do db[k] = true end
+    W.group = "party"; Fire("GROUP_ROSTER_UPDATE")
     Slash("/sst goal reach 200"); Slash("/sst farm 10 linen cloth"); Slash("/sst days"); Slash("/sst sources")
     local function Hover()
         for k in pairs(db.rows) do local r = Row(k); W.Script(r, "OnEnter"); W.Script(r, "OnLeave"); r:Click(); W.Script(r, "OnMouseUp", "LeftButton"); Advance(1) end
-        spend.LimitTip(); spend.AltsTip(); spend.ExportText()
+        spend.LimitTip(); spend.AltsTip();
         Slash("/sst runs"); for _, b in ipairs(SimpleSessionTrackerRuns.items) do if b:IsShown() then W.Script(b, "OnEnter") end end; Slash("/sst runs")
-        Fire("CHAT_MSG_ADDON", "SSTGroup", "1:H:30:1000:-500:12", "PARTY", "Bob")
     end
     local xp, kills = 0, 0
     local function Fight(n) for _ = 1, n do Kill("Young Wolf", 50); LootItem("Linen Cloth", 2); Fire("CHAT_MSG_MONEY", "You loot 1 Silver"); SetMoney(100); xp, kills = xp + 50, kills + 1; Advance(20) end end
     Fight(20); W.quests[7] = "A Quest"; Fire("QUEST_TURNED_IN", 7, 300, 500); GainXP(300); SetMoney(500); xp = xp + 300; Advance(5); Hover()
     Zone("Westfall"); Fight(10); Hover()
     Zone("The Stockade", { kind = "party", id = 34 }); Fight(10); Hover(); Slash("/sst endrun"); Advance(5)
-    check("posted once", #W.chat, 1)
+    check("nothing posted", #W.chat, 0)
     Zone("Stormwind City"); W.resting = true
     C_AuctionHouse.PlaceBid(9001, 50000); Advance(0.3); SetMoney(-50000); Advance(6); Hover()
     W.inbox = { { sender = "Auction House", subject = "Auction successful: Fancy Sword", money = 76000, invoice = "Fancy Sword", cut = 4000 } }
     Fire("MAIL_SHOW"); Fire("MAIL_INBOX_UPDATE"); Advance(0.3); TakeInboxMoney(1); Advance(0.2); SetMoney(76000)
     W.inbox = {}; Fire("MAIL_INBOX_UPDATE"); Advance(3); Fire("MAIL_CLOSED"); Advance(3)
-    local ah = Tip("ah"); check("profit in the row", ah:find("+2g 60s", 1, true) ~= nil, true)
+    check("the auction row", Tip("ah"):find("Sold", 1, true) ~= nil, true)
     W.resting = false; W.flying = true; Advance(120); W.flying = false
     Zone("Menethil Harbor"); spot = { -3875, -586, 0, 0 }; Fight(5); check("the boat bar", spend.ShipAway() ~= nil, true); Hover(); spot = nil
     W.level, W.xp, W.xpMax = 24, 0, 6000; Fire("PLAYER_LEVEL_UP", 24); Fire("PLAYER_XP_UPDATE"); Advance(2)

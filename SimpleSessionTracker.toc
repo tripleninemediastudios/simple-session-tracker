@@ -11,8 +11,5 @@ FlightTimes.lua
 ShipTimes.lua
 BossData.lua
 SimpleSessionTracker.lua
-Profit.lua
 Limits.lua
-Reminders.lua
-Group.lua
 Search.lua
