@@ -4084,7 +4084,8 @@ Render = function()
             if spend.RowOn("bosses") ~= (spend.bossLaid or false) then Layout(); return end -- a dungeon run shown or not
             if spend.RowOn("xp") ~= (spend.xpLaid or false) then Layout(); return end -- reached max level: the XP row goes
             if (db.rows.time and #spend.MealLines() or 0) ~= spend.mealLaid then Layout(); return end
-            if #spend.ShipLines() ~= spend.shipLaid then Layout(); return end
+            local ships, own = spend.ShipLines()
+            if #ships ~= spend.shipLaid or own ~= spend.shipOwn then Layout(); return end
             spend.SubTimerRow()
             spend.MealRows()
             local list = SubList()
@@ -4210,7 +4211,7 @@ Layout = function()
     spend.xpLaid = spend.RowOn("xp")
     spend.flightLaid = false
     if spend.flightRow then spend.flightRow:Hide() end
-    spend.mealLaid, spend.shipLaid = 0, 0
+    spend.mealLaid, spend.shipLaid, spend.shipOwn = 0, 0, false
     for _, mr in ipairs(spend.mealRows) do mr:Hide() end
     for _, sr in ipairs(spend.shipRows) do sr:Hide() end
     for _, sr in ipairs(subRows) do sr:Hide() end
@@ -4235,10 +4236,12 @@ Layout = function()
                     fr:Show()
                     spend.flightLaid = true
                     y = y + SUB_H + 1
-                    for i = 1, #spend.ShipLines() do -- the other boats close by, when that's clicked open
+                    local ships, own = spend.ShipLines()
+                    spend.shipOwn = own
+                    for i = 1, #ships do -- the boat under another timer, and the others close by when that's clicked open
                         local sr = spend.ShipLineFrame(i)
                         sr:ClearAllPoints()
-                        sr:SetPoint("TOPLEFT", 18, -y)
+                        sr:SetPoint("TOPLEFT", own and i == 1 and 10 or 18, -y)
                         sr:SetPoint("TOPRIGHT", -1, -y)
                         sr:Show()
                         spend.shipLaid = i
@@ -7525,12 +7528,12 @@ function spend.FlightRowFrame()
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.CampTip(); GameTooltip:Show()
             return
         end
-        if not spend.FlightNow() and spend.ShipNow() then
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.ShipTip(); GameTooltip:Show()
-            return
-        end
         if not spend.FlightNow() and spend.CraftNow() then
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.CraftTip(); GameTooltip:Show()
+            return
+        end
+        if not spend.FlightNow() and spend.ShipNow() then
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.ShipTip(); GameTooltip:Show()
             return
         end
         if not spend.FlightNow() and spend.AfkNow() then
@@ -7933,17 +7936,29 @@ function spend.ShipOthers(cur)
     end
     return cur.others
 end
--- the ones listed under the boat's row (clicked open), the soonest first
+-- the bar under the Time row is taken by a campfire, a sleeping bag or crafting: the boat gets a line under it
+function spend.ShipUnder()
+    return (spend.CampNow() or spend.CraftNow()) and true or false
+end
+-- the ship lines under that bar: your boat when the bar is taken (second value: true), then the others close by
+-- when clicked open, the soonest first
 function spend.ShipLines()
-    if not (db.shipsOpen and db.rows.time) or spend.FlightNow() or spend.CampNow() then return {} end
-    local cur = spend.ShipNow()
-    local list = cur and spend.ShipOthers(cur) or {}
+    if not db.rows.time or spend.FlightNow() then return {}, false end
+    local under = spend.ShipUnder()
+    local cur = (under or db.shipsOpen) and spend.ShipNow()
+    if not cur then return {}, false end
+    local list = db.shipsOpen and spend.ShipOthers(cur) or {}
     for _, o in ipairs(list) do
         local _, left, _, here = spend.ShipAt(o)
         o.wait = here and 0 or left or 0
     end
     table.sort(list, function(a, b) if a.wait ~= b.wait then return a.wait < b.wait end return a.r.id < b.r.id end)
-    return list
+    if under then
+        local all = { cur }
+        for _, o in ipairs(list) do all[#all + 1] = o end
+        return all, true
+    end
+    return list, false
 end
 -- at: a ship at a dock instead of yours; more: how many others there are, when they aren't listed
 function spend.ShipText(at, more)
@@ -7956,13 +7971,19 @@ function spend.ShipText(at, more)
 end
 function spend.ShipRow()
     local cur = spend.ShipAway()
-    spend.ShipPaint(spend.flightRow, nil, cur and not db.shipsOpen and #spend.ShipOthers(cur))
-    for i, o in ipairs(spend.ShipLines()) do
-        if i <= spend.shipLaid then spend.shipRows[i].at = o; spend.ShipPaint(spend.shipRows[i], o) end
+    local more = cur and not db.shipsOpen and #spend.ShipOthers(cur)
+    local list, own = spend.ShipLines()
+    if not own then spend.ShipPaint(spend.flightRow, nil, more) end
+    for i, o in ipairs(list) do
+        if i <= spend.shipLaid then
+            local fr, mine = spend.shipRows[i], own and i == 1
+            fr.at, fr.mine = not mine and o or nil, mine
+            spend.ShipPaint(fr, fr.at, mine and more)
+        end
     end
 end
 -- the lines under it, one per ship
-spend.shipRows, spend.shipLaid = {}, 0
+spend.shipRows, spend.shipLaid, spend.shipOwn = {}, 0, false
 function spend.ShipLineFrame(i)
     local fr = spend.shipRows[i]
     if fr then return fr end
@@ -7979,7 +8000,7 @@ function spend.ShipLineFrame(i)
     fr.label:SetJustifyH("LEFT"); fr.label:SetWordWrap(false)
     Draggable(fr, frame)
     fr:SetScript("OnEnter", function(self)
-        if not self.at then return end
+        if not (self.at or self.mine) then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.ShipTip(nil, self.at); GameTooltip:Show()
     end)
     fr:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -7990,7 +8011,7 @@ end
 -- a click on the boat's row or a line under it: list the other ships close by, or not
 function spend.ShipClick(self, button)
     if self.dragging then self.dragging = nil; return end
-    if button ~= "LeftButton" or spend.FlightNow() or spend.CampNow() then return end
+    if button ~= "LeftButton" or spend.FlightNow() or self == spend.flightRow and spend.ShipUnder() then return end
     local cur = spend.ShipNow()
     if not cur or #spend.ShipOthers(cur) == 0 then return end
     db.shipsOpen = not db.shipsOpen
@@ -8362,20 +8383,21 @@ function spend.CraftBar()
     return b
 end
 
--- the bar under the Time row: a flight comes first, then the sleeping bag or campfire, then a boat, then crafting, then AFK
+-- the bar under the Time row: a flight comes first, then the sleeping bag or campfire, then crafting, then a boat, then
+-- AFK. A boat behind a campfire, sleeping bag or crafting has its own line under it (ShipLines)
 function spend.SubTimerNow()
-    return spend.FlightNow() or spend.CampNow() or spend.ShipNow() or spend.CraftNow() or spend.AfkNow()
+    return spend.FlightNow() or spend.CampNow() or spend.CraftNow() or spend.ShipNow() or spend.AfkNow()
 end
 function spend.SubTimerRow()
     if spend.FlightNow() then
         if spend.flightRow then spend.flightRow.fill:SetColorTexture(0.30, 0.65, 1.00, 0.35) end
         spend.FlightRow()
     elseif spend.CampNow() then
-        spend.CampRow()
+        spend.CampRow(); spend.ShipRow()
+    elseif spend.CraftNow() then
+        spend.CraftRow(); spend.ShipRow()
     elseif spend.ShipNow() then
         spend.ShipRow()
-    elseif spend.CraftNow() then
-        spend.CraftRow()
     else
         spend.AfkRow()
     end
