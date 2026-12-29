@@ -1109,7 +1109,7 @@ do
             ah.PruneBids()
             return ah.BidPlaced(name, spend.Num(info.quantity), bid)
         end
-        ah.Bought(name, 1)
+        ah.Bought(name, math.max(1, info and spend.Num(info.quantity) or 1))
     end
     function ah.BidPlaced(name, count, bid)
         spend.Tag("Auction purchases")
@@ -1121,7 +1121,10 @@ do
         Add("ahCan", name, 1)
         spend.Tag("Auction cancel fees", nil, function(amt) Add("ahDep", name, amt); spend.Det("Auction cancel fees", name, amt, 1) end)
     end
-    local function PopBid(name)
+    local function PopBid(name, amt) -- the bid of that amount, else the oldest
+        for i, b in ipairs(db.ahBids) do
+            if b.name == name and b.amount == amt then return table.remove(db.ahBids, i) end
+        end
         for i, b in ipairs(db.ahBids) do
             if b.name == name then return table.remove(db.ahBids, i) end
         end
@@ -1157,13 +1160,19 @@ do
         if item then return Add("ahExp", Name(item), 1) end
         item = subject:match(ah.OUTBID)
         if item then
-            PopBid(Name(item))
+            money = spend.Num(money) or 0
+            PopBid(Name(item), money > 0 and money or spend.SnapMoney(subject, i))
             Each(function(t) t.ahOutbid = (t.ahOutbid or 0) + 1 end)
             return
         end
         item = subject:match(ah.WON)
         if item then
-            local b = PopBid(Name(item))
+            local kind, paid, buyout, _
+            if GetInboxInvoiceInfo then kind, _, _, paid, buyout = GetInboxInvoiceInfo(i) end
+            paid, buyout = spend.Num(paid), spend.Num(buyout)
+            if not spend.Seen(kind) or kind ~= "buyer" then paid = nil end
+            if paid and paid > 0 and paid == buyout then return end -- bought out: counted when you bought it
+            local b = PopBid(Name(item), paid)
             if b then
                 Add("ahBuy", b.name, b.amount)
                 Add("ahBuyN", b.name, b.count)
@@ -1849,6 +1858,8 @@ spend.priceFrom = {
         if ok and type(v) == "number" and v > 0 then return v end
     end,
 }
+-- the source asked first (one this build doesn't know counts as the default)
+function spend.PriceFirst() return db and spend.priceFrom[db.ahSource or ""] and db.ahSource or "tsm" end
 -- item name -> item ID, so a list line can show the real item tooltip (lists keep names only).
 -- One small entry per item ever seen, account-wide: an item one character saw works for all of them.
 function spend.ItemIDs()
@@ -1874,7 +1885,7 @@ function spend.ItemValue(link)
     local iname, _, _, _, _, _, _, _, _, _, vend = GetInfo(link)
     vend = spend.Seen(vend) and vend or 0
     spend.NoteItem(iname, id)
-    local first = (db and db.ahSource == "auctionator") and "auctionator" or "tsm"
+    local first = spend.PriceFirst()
     local ah = spend.priceFrom[first](id) or spend.priceFrom[first == "tsm" and "auctionator" or "tsm"](id)
     return ah or vend, vend, ah ~= nil
 end
@@ -6639,9 +6650,9 @@ local function BuildOptions()
             local tip = "Where auction prices come from, for Loot (auction) and Professions. The other addon only fills in items the chosen one doesn't know. Prices are taken when you loot, so a change counts for new loot only."
             for _, opt in ipairs({ { "tsm", "Prices: TSM" }, { "auctionator", "Prices: Auctionator" } }) do
                 local key = opt[1]
-                local cb = Box(opt[2], function() return (db.ahSource or "tsm") == key end, function()
+                local cb = Box(opt[2], function() return spend.PriceFirst() == key end, function()
                     db.ahSource = key
-                    for _, r in ipairs(radios) do r:SetChecked((db.ahSource or "tsm") == r.key) end
+                    for _, r in ipairs(radios) do r:SetChecked(spend.PriceFirst() == r.key) end
                     Render()
                 end, tip, 18)
                 cb.key = key

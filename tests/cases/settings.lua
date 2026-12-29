@@ -192,3 +192,12 @@ test("the tooltip of a total with many skills fits the screen", function()
     end
     check("found, and short", lines > 0 and lines < 40, true); check("says how many more", more, true)
 end)
+
+test("a price source this build doesn't know: TSM is ticked, and the choice is kept", function()
+    Login({ char = { ahSource = "another", defaultsVersion = 5 } }); Slash("/sst")
+    local on = {}
+    for _, f in ipairs(W.frames) do
+        if f._kind == "CheckButton" and (rawget(f, "key") == "tsm" or rawget(f, "key") == "auctionator") and f:GetChecked() then on[#on + 1] = f.key end
+    end
+    check("ticked", table.concat(on, ","), "tsm"); check("kept", db.ahSource, "another")
+end)

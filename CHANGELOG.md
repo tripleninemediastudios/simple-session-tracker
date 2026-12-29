@@ -13,11 +13,11 @@
 - Search your history: a box at the top of the list under the window title finds past runs, zone visits and sessions as you type, by zone, dungeon, boss, mob, looted item or date ("dec 24"). Every word has to match, and all saved history is searched. Escape brings the normal list back. `/sst find thorium ore` opens the list with the search done.
 - Dungeon runs: hover a run (the Time row, or a run in the title list) to see your other runs of the same dungeon: how many, average time, XP and loot per hour, and how this run compares (+12% / -8%). In a dungeon with wings (Scarlet Monastery), only runs of the same wing.
 - Gold to reach: a new goal under Goals in settings (or /sst goal reach 100), like saving up for a mount. Hover Net gold for how much is left and the time to get there at your net gold per hour; one chat line when you reach it.
-- Net gold has its own tooltip: per hour, and the gold goal.
 - Fix: trained skills no longer have "available" after their name in the Training list.
 - Fix: the `/sst bug` window gives the keyboard back when a fight starts.
 - Fix: a separate timer bar no longer keeps a boat's text while you're on a flight it doesn't know.
 - Fix: saved drop lists stay small at max level.
+- Fix: auction buys and bids count right when you buy out an item you also had a bid on, have several bids on the same item, or buy a stack.
 - Fix: the sleeping bag timer now also works when the game isn't in English.
 - Boats and zeppelins: while the ship is at the dock, the bar shows when it leaves.
 - Boats and zeppelins: the time now shows from about 250 yards away, for the dock closest to you, so you can see it while you're still walking there. "+2" means there are two more close by, like at Auberdine: click the row to list them, soonest first, and click again to hide them.
