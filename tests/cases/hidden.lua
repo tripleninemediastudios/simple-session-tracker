@@ -135,3 +135,83 @@ test("buffs", function()
     Fire("UNIT_AURA", "player"); Advance(3); Slash("/sst show")
     check("the clock goes on", db.session.elapsed > 3, true)
 end)
+
+test("the repair cost", function()
+    Login()
+    W.repair = 500; Fire("MERCHANT_SHOW")
+    While("GetRepairAllCost", function() return Hide(500), Hide(true) end, function() SetMoney(-40); SetMoney(15) end)
+    SetMoney(-7); Fire("MERCHANT_CLOSED")
+    local out = 0
+    for _, v in pairs(db.session.exp) do out = out + v end
+    check("all of it counted", out, 47); check("no repair", db.session.exp.Repairs, nil); check("sale", db.session.inc["Vendor sales"], 15)
+end)
+
+test("an item's name, quality and price while looting", function()
+    Login(); W.items["Linen Cloth"] = { id = 2589, sell = 13 }
+    local link = W.Link("Linen Cloth")
+    While("GetItemInfo", function() return Hide("Linen Cloth"), Hide(link), Hide(1), 1, 1, "", "", 20, "", 1, Hide(13) end, function()
+        Fire("CHAT_MSG_LOOT", "You receive loot: " .. link .. "x3.")
+        Slash("/sst farm 40 Linen Cloth")
+    end)
+    check("counted", db.session.items, 3); check("by its link name", db.session.itemN["Linen Cloth"], 3)
+end)
+
+test("the dungeon's name and ID", function()
+    Login()
+    While("GetInstanceInfo", function() return Hide("The Stockade"), "party", 0, "", 5, 0, false, Hide(34) end, function()
+        Zone("The Stockade", { kind = "party", id = 34 }); Kill("Test Inmate", 5); Advance(40)
+    end)
+    check("a run anyway", db.run and db.run.name, "Dungeon")
+    Reload(); Slash("/sst runs"); Kill("Test Inmate", 5)
+end)
+
+test("the settings window without your level", function()
+    Login()
+    While("UnitLevel", function() return Hide(30) end, function() Slash("/sst") end)
+    check("open", SimpleSessionTrackerOptions:IsShown(), true)
+end)
+
+test("XP kills count once when the killing blow total is hidden for a while", function()
+    Login()
+    Kill("Young Wolf", 5); W.kbStat = W.kbStat + 1; Advance(8); check("one kill", db.session.kills, 1)
+    While("GetAchievementCriteriaInfo", function() return "x", 0, false, Hide(1) end, function()
+        for _ = 1, 3 do Kill("Young Wolf", 5); W.kbStat = W.kbStat + 1; Advance(20) end
+    end)
+    Advance(8); check("four kills", db.session.kills, 4)
+end)
+
+test("flight master names", function()
+    Login(); W.taxi = { { name = "Stormwind, Elwynn", type = "CURRENT" }, { name = "Sentinel Hill, Westfall", type = "REACHABLE" } }
+    Fire("TAXIMAP_OPENED")
+    While("TaxiNodeName", function() return Hide("Stormwind, Elwynn") end, function() TakeTaxiNode(2); SetMoney(-90) end)
+    check("fare", db.session.exp["Flight paths"], 90)
+end)
+
+test("your name and class", function()
+    for _, api in ipairs({ "GetUnitName", "UnitName", "UnitClass" }) do
+        local real = _G[api]
+        _G[api] = function(u, x) if u == "player" then return Hide("x"), Hide("x") end return real(u, x) end
+        Login(); Kill("Young Wolf", 5); Advance(70)
+        check(api .. " at login: window", Row("time") ~= nil, true)
+        _G[api] = real; Advance(61)
+        _G[api] = function(u, x) if u == "player" then return Hide("x"), Hide("x") end return real(u, x) end
+        Advance(61); Fire("PLAYER_LOGOUT"); _G[api] = real
+        local n = 0
+        for _ in pairs(acct.chars) do n = n + 1 end
+        check(api .. ": one record", n, 1)
+        local me = acct.chars["Ann-Smith"]
+        check(api .. ": name", me.name, "Ann"); check(api .. ": class", me.class, "MAGE")
+        near(api .. ": the day is in it", me.days["2026-12-18"].elapsed, db.days["2026-12-18"].elapsed, 1)
+        Relog(60)
+    end
+end)
+
+test("another addon's error with a hidden message still reaches the game", function()
+    local got = 0
+    local real = geterrorhandler()
+    seterrorhandler(function() got = got + 1 end)
+    Login()
+    local ok = pcall(geterrorhandler(), Hide("message"))
+    seterrorhandler(real)
+    check("no error", ok, true); check("passed on", got, 1)
+end)

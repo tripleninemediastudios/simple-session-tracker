@@ -1,5 +1,60 @@
 # Changelog
 
+## Unreleased
+
+- Levels: each time you level up, the level you finished is saved to the list under the window title as "Level 23", with everything you did on it across all your sessions: time, XP, gold, loot, kills and more. Click it to see it in the window, or find it with the search box. The level you're on when you install this is marked "part", since its start wasn't tracked.
+- Auction profit: SST now remembers what you paid for items (auction buys, COD, vendor buys, and crafted items at what their mats cost you), account-wide. Auction deposits and cancel fees add to it (a deposit is taken out again when the item sells, as it comes back with the gold); selling, vendoring or crafting with the items takes from it. Buying an item back from a vendor puts its cost back.
+- Profit tracker: when an item sells at the auction house, its real profit (what you got after the cut, minus what it cost you) shows in the Auction house row: "Profit on sales" with the return on what they cost, today and the last 7 days, all your characters so far, what you hold that's not sold yet, your bags at market, and your best flips. Click the row for a Profit list per item.
+- Flip calculator: an item you bought or crafted shows in its tooltip what you paid, the break-even price after the 5% auction cut, a target price (10% margin, change it under Settings > Auction house) and the profit at the market price now.
+- Crafting calculator: a recipe's tooltip shows what its mats cost (what you paid, else the market or vendor price), the break-even price, and the profit per craft, also for the number you asked to make.
+- At the auction house, other items show their usual price (from your own sales first, else the price addon, with how much history backs it) and what to buy under for your margin.
+- What you paid is kept for up to 1,000 items; one untouched for 4 months is dropped. Vendor food, water and ammo aren't counted (they're used, not sold). A sale whose mail doesn't say how many sold is counted only for items that don't stack.
+- Auction prices can now come from Forever Profiteer too (its usual price), next to TSM and Auctionator. Pick which one is asked first in the new "Prices from" drop-down (Settings > Extra rows); the others fill in items it doesn't know, and the list shows which ones you have. Restore defaults sets it back to TSM too.
+- Drop rates: hover an item in an opened row (Loot, Professions) to see how often it came from each source: "1 per 3.2 kills" for mobs, "1.6 per node" for mining and herbs, per catch for fishing. A mob only gets a rate from kills that were counted, so gray mobs don't skew it.
+- Farm goals: `/sst farm 40 Thorium Ore` (or shift-click the item) counts what you loot from then on, with items per hour and the time left. Progress shows when you hover the Loot rows or the item, and a chat line tells you when it's reached. `/sst farm` shows progress, `/sst farm off` clears them. A new session starts the count over.
+- Your characters: hover "Your characters" at the bottom of the window title's list (or `/sst alts`) for each character's level, gold, rested XP (estimated while logged out) and when you last played it, plus your gold on all of them. Each character shows after its next login.
+- Best clear: a dungeon run with every boss down that beats your fastest one (per wing, like Scarlet Monastery's; your saved runs count too) says "new best clear" in chat, and the run's hover shows your best time.
+- XP tooltip: under Rested XP, where your rested XP runs out (the level and how far into it) and how big the pool is in levels.
+- XP tooltip: the quests you have ready to turn in and how much XP they give, as a share of a level, or that it's enough to level up. Your Well-Rested bonus is counted.
+- Time to level at the pace you're going right now: hover the XP or Time row for a line based on your last 10 minutes, next to the one based on the whole session.
+- Zone visits: each time you enter a zone it's now recorded on its own, like a dungeon run, while your session keeps counting too. A visit starts with the first kill, XP or looted gold there. Click the window title to open the visit you're on or any past one, with all its rows and breakdowns. Leaving pauses a visit and coming back within 5 minutes carries it on; logging out for longer ends it. Visits under a minute aren't kept. Dungeons and battlegrounds stay runs of their own, and flying over a zone doesn't count. The last 500 visits are kept. Turn it off with "Record zone visits" in settings.
+- Instance limits: hover the minimap button, or the Time row inside a dungeon, to see how many new dungeon and raid copies you entered in the last hour (on WoW Forever the limit is 5 per dungeon) and 24 hours, on all your characters, and when the next slot frees up. Walking back in, a corpse run or a /reload doesn't count again; battlegrounds don't count. A reset by your party leader is counted once a boss you already killed is up again, so the real number can be higher. `/sst limits` shows it any time, and "Show instance limits" in settings hides it.
+- The list under the window title shows 10 runs, zone visits and sessions at a time (was 15), so it fits the screen.
+- Reminders (each off by default, Settings > Reminders): gathering tracking is off, the sleeping bag's Well-Rested buff or Well Fed is missing or about to run out (these two only while leveling). A line at the bottom of the window for a minute, plus a chat line if you want one. No sounds, and nothing in a fight, in town, dead, on a flight or AFK.
+- Compare with your group (off by default): party members who also run SST and turn this on see each other's XP and net gold per hour. Hover the XP or Net gold row, or type `/sst group` (`/sst group on` / `off`, or "Compare with your group" in settings). Only your level, those two rates and your session time are sent, only to your party, never in a raid or battleground. Where the game blocks addon messages (boss fights, some instances) it waits.
+- Search your history: a box at the top of the list under the window title finds past runs, zone visits and sessions as you type, by zone, dungeon, boss, mob, looted item or date ("dec 24"). Every word has to match, and all saved history is searched. Escape brings the normal list back. `/sst find thorium ore` opens the list with the search done.
+- Dungeon runs: hover a run (the Time row, or a run in the title list) to see your other runs of the same dungeon: how many, average time, XP and loot per hour, and how this run compares (+12% / -8%). In a dungeon with wings (Scarlet Monastery), only runs of the same wing.
+- Runs to level: inside a dungeon, the XP tooltip shows about how many more runs like your average one there it takes to level.
+- Gold to reach: a new goal under Goals in settings (or /sst goal reach 100), like saving up for a mount. Hover Net gold for how much is left and the time to get there at your net gold per hour; one chat line when you reach it.
+- Post a summary to my group (Settings > Tracking, off by default): when a dungeon run ends, one line to your party with time, XP, loot and kills. Never in a raid or battleground, and after you've left the dungeon only while someone from that run is still in your group.
+- Copy as text (in the title list, or /sst export): what the window shows as plain text, ready to copy into a chat, a forum post or a spreadsheet.
+- Fix: after jumping off a boat and riding away, its countdown now stops.
+- Fix: the goal boxes in settings give the keyboard back when a fight starts, and Restore defaults inside a dungeon starts recording it.
+- Fix: the list stays right under the window's title while its length changes.
+- Fix: the Feathermoon boat's two docks had their names swapped, so it said it was going to the dock you were standing at.
+- Fix: the fight with the last boss counts in a cleared run's combat time, and fights are no longer lost on a reset, a /reload or at midnight.
+- Fix: a kill by your group or pet no longer hides a later one of yours that gives no XP.
+- Fix: walking on deck as a boat leaves no longer sets a wrong time for it.
+- Fix: the crafting bar stays put between crafts made one at a time, and the flight hover shows seconds.
+- Fix: a /reload in a battleground no longer counts your killing blows twice on Classic.
+- Fix: the last boss's loot, XP and kill now count in a cleared dungeon run. The run was saved before you could loot it, so its gold per run and per hour was too low.
+- Fix: failed auction buys and bids no longer count as bought, a buy right after posting is no longer called a deposit, and bids won days ago count when you collect them.
+- Fix: lifetime gold sources keep your richest mobs, chests and group shares once there are many mobs.
+- Fix: the window and your totals now survive a damaged saved entry, or the game hiding your name at login.
+- Fix: trained skills no longer have "available" after their name in the Training list.
+- Fix: the `/sst bug` window gives the keyboard back when a fight starts.
+- Fix: a separate timer bar no longer keeps a boat's text while you're on a flight it doesn't know.
+- Fix: saved drop lists stay small at max level.
+- Fix: auction buys and bids count right when you buy out an item you also had a bid on, have several bids on the same item, or buy a stack.
+- Fix: the sleeping bag timer now also works when the game isn't in English.
+- Boats and zeppelins: while the ship is at the dock, the bar shows when it leaves. A boat with three stops shows the next one; hover it for where it goes after that. Times in the hover say m and s, like "1m 19s", and so does the session time on the minimap button.
+- Boats and zeppelins: the time now shows from about 250 yards away, for the dock closest to you, so you can see it while you're still walking there. "+2" means there are two more close by, like at Auberdine: click the row to list them, soonest first, and click again to hide them.
+- Boats and zeppelins: by a campfire, in a sleeping bag, while crafting or AFK, the boat's time now shows on its own line under that timer instead of disappearing.
+- The settings window is shorter: "Other windows" moved to the left column, so it hardly shrinks on small screens.
+- Fix: the summary of a session or lifetime total with many skill-ups no longer grows taller than the screen (the top 5, then how many more).
+- Fix: making the windows bigger while the graph is open no longer pushes the graph past the edge of the screen.
+- Fix: gold, loot, kills and dungeon runs still count right when the game hides a repair cost, an item's details, the killing blow total or the dungeon's name for a moment.
+
 ## 1.8.0
 
 - Boats and zeppelins: at a dock, a bar like the flight timer counts down until the next one arrives and says where it goes. It hides while the ship is at the dock. On board, it counts down to the next dock, from a few seconds after the ship leaves. Times are worked out from the server's clock and marked ~ as an estimate; ride a ship once and it's set exactly. Turn it off under Settings > Timer bars.

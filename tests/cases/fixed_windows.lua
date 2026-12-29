@@ -181,3 +181,49 @@ test("open settings follow the commands", function()
     end
     check("size", shown, true); check("still open", win:IsShown(), true)
 end)
+
+------------------------------------------------------------------------
+-- keyboard, recording and layout
+------------------------------------------------------------------------
+test("the goal boxes give the keyboard back when a fight starts", function()
+    Login(); Slash("/sst")
+    local n = 0
+    for _, f in ipairs(W.frames) do
+        if f._kind == "EditBox" and f._parent == SimpleSessionTrackerOptions then
+            n = n + 1
+            f:SetFocus(); f:SetText("25")
+            W.combat = true; Fire("PLAYER_REGEN_DISABLED"); check("let go", f:HasFocus(), false)
+            f:SetFocus(); check("not in a fight", f:HasFocus(), false)
+            W.combat = false; Fire("PLAYER_REGEN_ENABLED")
+            f:SetFocus(); check("after it", f:HasFocus(), true); f:ClearFocus()
+        end
+    end
+    check("boxes", n >= 2, true); check("what was typed is kept", db.goals.gold, 25); check("in both", db.goals.reach, 25)
+end)
+
+test("restore defaults inside a dungeon starts recording it", function()
+    Login(); db.recordDungeons = false
+    Zone("The Stockade", { kind = "party", id = 34 }); check("off: no run", db.run, nil)
+    Slash("/sst defaults"); check("on: a run", db.run and db.run.name, "The Stockade")
+    Kill("Test Inmate", 5); Advance(40); Slash("/sst defaults"); check("the open run stays", db.run and db.run.xp, 5); check("not saved early", #db.history, 0)
+end)
+
+test("the list stays right under the title while its length changes", function()
+    ManySessions(); Slash("/sst scale 2"); Slash("/sst runs")
+    local list = SimpleSessionTrackerRuns
+    local small, at = list:GetScale(), nil
+    list.SetPoint = function(_, _, _, _, _, y) at = y end
+    Slash("/sst find nothing like this")
+    check("bigger now", list:GetScale() > small, true)
+    near("20 under the top", (at or 0) * list:GetScale(), -20, 0.01)
+end)
+
+test("the opacity slider reaches an open graph too", function()
+    Login(); Slash("/sst days"); Slash("/sst")
+    local got
+    SimpleSessionTrackerDaily.bg.SetColorTexture = function(_, _, _, _, a) got = a end
+    for _, f in ipairs(W.frames) do
+        if f._kind == "Slider" and f._parent == SimpleSessionTrackerOptions and select(2, f:GetMinMaxValues()) == 1 then f:SetValue(0.9) end
+    end
+    near("opacity", got, 0.9, 0.001)
+end)

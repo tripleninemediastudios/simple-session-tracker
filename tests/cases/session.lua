@@ -180,3 +180,14 @@ test("time by zone", function()
     check("first", db.session.zones["Elwynn Forest"].xp, 70); check("second", db.session.zones["Westfall"].xp, 30)
     near("time", db.session.zones["Westfall"].t, 20, 2)
 end)
+
+for what, saved in pairs({
+    day = { char = { days = { ["2026-12-17"] = "x", ["2026-12-18"] = 5 } } },
+    run = { char = { run = "x" } },
+    lifetime = { char = { life = 5 }, account = { lifetime = true } },
+}) do
+    test("a damaged " .. what .. " in the saved data doesn't stop the window or the count", function()
+        Login(saved); Kill("Young Wolf", 5); Advance(5)
+        check("window", Row("time") ~= nil, true); check("counts", db.session.xp, 5); near("clock", db.session.elapsed, 6, 0.1)
+    end)
+end

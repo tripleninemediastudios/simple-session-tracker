@@ -82,3 +82,43 @@ test("a character's old no-honor kills move only their own part of the account's
     check("character", db.life.nhk, 0); check("character kills", db.life.kills, 3)
     check("account", acct.life.nhk, 2); check("account kills", acct.life.kills, 3)
 end)
+
+test("battleground: a win counts for the level you're on", function()
+    Login(); Warsong(); Advance(60); Win()
+    check("session", db.session.wins, 1); check("level", db.levelNow and db.levelNow.wins, 1)
+end)
+
+test("scoreboard killing blows aren't counted again after a /reload", function()
+    W.kbStat = nil -- older clients: only the scoreboard has them
+    Login(); Warsong()
+    W.scores = { { name = UnitName("player"), kb = 4 } }; Fire("UPDATE_BATTLEFIELD_SCORE"); check("counted", db.session.kb, 4)
+    Reload(); Fire("UPDATE_BATTLEFIELD_SCORE"); check("after a /reload", db.session.kb, 4)
+    W.scores[1].kb = 5; Fire("UPDATE_BATTLEFIELD_SCORE"); check("the next one", db.session.kb, 5)
+    Go("Stormwind City"); Warsong(); W.scores[1].kb = 2; Fire("UPDATE_BATTLEFIELD_SCORE"); check("the next battleground", db.session.kb, 7)
+end)
+
+test("straight from a finished battleground into the same one: two runs, two results", function()
+    Login(); Warsong(); Advance(60); Win(); W.winner = nil
+    Reload(); check("a /reload keeps the run", #db.history, 0)
+    Warsong(); Advance(60); Win(); Go("Stormwind City")
+    check("runs", #db.history, 2); check("wins", db.session.wins, 2)
+end)
+
+test("the last boss's XP, kill and loot count in the cleared run, trash after it doesn't", function()
+    Login(); W.items["Boss Axe"] = { id = 9101, sell = 500 }; W.items["Linen Cloth"] = { id = 2589, sell = 13 }
+    local S = { kind = "party", id = 34 }
+    Zone("The Stockade", S); Kill("Test Inmate", 50); Advance(60)
+    for id = 2756, 2760 do Fire("ENCOUNTER_END", id, "Boss " .. id, 1, 5, 1) end
+    local run = db.history[1]; local time_ = run.elapsed
+    check("saved", db.run, nil)
+    Kill("Test Boss", 200); Advance(20)
+    local function Loot(mob, item) W.target = { name = mob, dead = true }; Fire("LOOT_OPENED"); LootItem(item); Fire("LOOT_CLOSED"); Advance(3) end
+    Reload(); Loot("Test Boss", "Boss Axe"); run = db.history[1]
+    check("XP", run.xp, 250); check("kills", run.kills, 2); check("loot", run.loot, 500); check("time as it was", run.elapsed, time_)
+    Kill("Test Inmate", 50); Loot("Test Inmate", "Linen Cloth")
+    check("trash XP", run.xp, 250); check("trash loot", run.loot, 500)
+    Loot("Test Boss", "Boss Axe"); check("the boss again: still counts", run.loot, 1000)
+    check("session has it all", db.session.loot, 1013); check("lines agree", db.session.xp, 300)
+    Zone("Stormwind City"); Advance(5); LootItem("Boss Axe"); check("not outside", run.loot, 1000)
+    Zone("The Stockade", S); Loot("Test Boss", "Boss Axe"); check("not the next run's", run.loot, 1000)
+end)
