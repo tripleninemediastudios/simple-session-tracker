@@ -3006,10 +3006,12 @@ do
         end
         return db.bestRuns[key]
     end
-    local function Exact(t) -- with seconds: a best is often beaten by less than a minute
+    function spend.Exact(t) -- with seconds: a best is often beaten by less than a minute, and boats run on them
         t = math.floor(t)
-        return (t >= 3600 and math.floor(t / 3600) .. "h " or "") .. string.format("%dm %02ds", math.floor(t / 60) % 60, t % 60)
+        if t < 60 then return t .. "s" end
+        return (t >= 3600 and math.floor(t / 3600) .. "h " or "") .. math.floor(t / 60) % 60 .. "m" .. (t % 60 > 0 and string.format(" %02ds", t % 60) or "")
     end
+    local Exact = spend.Exact
     function spend.BestClear(run)
         local key, wing = Clear(run)
         if not key then return end
@@ -6464,7 +6466,7 @@ BuildMinimapButton = function()
         local ses = db.session
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine(ADDON_TITLE)
-        TipLine("Time", Clock(ses.elapsed))
+        TipLine("Time", spend.Exact(ses.elapsed))
         TipLine("XP", Comma(ses.xp))
         TipLine("Gold + loot", Money(ses.coin + ses.loot))
         if db.run then TipLine("Dungeon run", db.run.name .. "  " .. Dur(db.run.elapsed)) end
@@ -7759,23 +7761,23 @@ function spend.ShipTip(more, at)
     local r = cur.r
     if cur.len then
         TipTitle(r.kind .. " to " .. spend.ShipTo(r, cur.i), "You're on board: time until it arrives at the next dock." .. (more or ""))
-        TipLine("Whole trip", Dur(cur.len))
-        TipLine("Stays at the dock", Dur(cur.stop.stay))
+        TipLine("Whole trip", spend.Exact(cur.len))
+        TipLine("Stays at the dock", spend.Exact(cur.stop.stay))
         return
     end
     TipTitle(r.kind .. " to " .. spend.ShipTo(r, cur.i), (here and "It's at the dock: time until it leaves. " or "Time until it arrives at this dock. ")
         .. (known and "Set by a ride of yours, so it's right to a second or two." or "An estimate from the server's clock, usually right to a few seconds. Ride it once and it's set exactly.") .. (more or ""))
     local to = r.stops[cur.i % #r.stops + 1]
-    TipLine("Trip to " .. spend.ShipTo(r, cur.i), Dur((to.arrive - cur.stop.arrive - cur.stop.stay) % r.period))
+    TipLine("Trip to " .. spend.ShipTo(r, cur.i), spend.Exact((to.arrive - cur.stop.arrive - cur.stop.stay) % r.period))
     local later = spend.ShipTo(r, cur.i, true)
     if later ~= "" then TipLine("Then goes on to", later) end
-    TipLine("Stays at the dock", Dur(cur.stop.stay))
-    TipLine("Comes by every", string.format("%d:%02d", math.floor(r.period / 60), math.floor(r.period % 60)))
+    TipLine("Stays at the dock", spend.Exact(cur.stop.stay))
+    TipLine("Comes by every", spend.Exact(r.period))
     local others = spend.ShipOthers(cur)
     for _, o in ipairs(at and {} or others) do -- the other ships close by
         local _, left, sure, there = spend.ShipAt(o)
         if left then
-            TipLine(o.r.kind .. " to " .. spend.ShipTo(o.r, o.i), (there and "leaves in " or "") .. string.format("%s%d:%02d", sure and "" or "~", math.floor(left / 60), math.floor(left % 60)))
+            TipLine(o.r.kind .. " to " .. spend.ShipTo(o.r, o.i), (there and "leaves in " or "") .. (sure and "" or "~") .. spend.Exact(left))
         end
     end
     if not more and #others > 0 then GameTooltip:AddLine(db.shipsOpen and "Click to hide the other ships close by." or "Click to list the other ships close by.", 0.6, 0.6, 0.6, true) end
