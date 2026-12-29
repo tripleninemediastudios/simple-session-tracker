@@ -40,3 +40,20 @@ test("visits: a zone name that stays hidden doesn't end the visit", function()
     check("not split", #db.visits, 0)
     check("all of it", db.zoneOpen.Westfall.xp, 150)
 end)
+
+test("visits: several ended by one long logout are saved newest first", function()
+    Login()
+    local names = { "Westfall", "Duskwood", "Wetlands", "Badlands", "Darkshore" }
+    for _, z in ipairs(names) do Zone(z); Kill("Young Wolf", 10); Advance(62) end
+    Relog(3600); Advance(2)
+    check("all saved", #db.visits, 5)
+    for i, v in ipairs(db.visits) do check("place " .. i, v.name, names[6 - i]) end
+end)
+
+test("visits: the window goes back to the zone, also after a reload in a dungeon", function()
+    Login(); Zone("Westfall"); Kill("Young Wolf", 10); Advance(5)
+    db.view = "zone"; Advance(1)
+    Zone("Deadmines", { kind = "party", id = 36 }); Advance(3); check("the run meanwhile", db.view, "run")
+    Reload(); Advance(2)
+    Zone("Westfall"); Advance(3); check("back", db.view, "zone")
+end)

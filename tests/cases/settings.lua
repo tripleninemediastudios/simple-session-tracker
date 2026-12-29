@@ -192,3 +192,8 @@ test("the tooltip of a total with many skills fits the screen", function()
     end
     check("found, and short", lines > 0 and lines < 40, true); check("says how many more", more, true)
 end)
+
+test("a price source this build doesn't know: TSM is asked first, and the choice is kept", function()
+    Login({ char = { ahSource = "another", defaultsVersion = 5 } }); Slash("/sst")
+    check("first", spend.PriceFirst(), "tsm"); check("kept", db.ahSource, "another")
+end)

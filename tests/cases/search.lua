@@ -125,3 +125,11 @@ test("bug report window: a fight gets the keyboard back", function()
     win.url:SetFocus(); check("not in a fight", win.url:HasFocus(), false)
     W.combat = false
 end)
+
+test("search: a full date without leading zeros", function()
+    Login()
+    db.visits = { Visit("Westfall", At(2026, 11, 2)), Visit("Duskwood", At(2026, 1, 2)), Visit("Wetlands", At(2025, 1, 2)) }
+    check("1/2/2026", Find("1/2/2026"), "Found 1"); check("not 11/2", Line("Duskwood") ~= nil, true)
+    check("11/2/2026", Find("11/2/2026"), "Found 1"); check("01/02/2026", Find("01/02/2026"), "Found 1")
+    check("still typing", Find("1/2/"), "Found 2"); check("half a year", Find("1/2/20"), "Found 2")
+end)

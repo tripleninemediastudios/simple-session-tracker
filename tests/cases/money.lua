@@ -468,3 +468,12 @@ test("an auction you won, taken again after full bags, counts one bid", function
     TakeInboxItem(1, 1); Advance(20); TakeInboxItem(1, 1); Advance(1)
     check("bought", db.session.ahBuyN["Fancy Sword"], 1); check("still waiting", #db.ahBids, 1)
 end)
+
+test("a trained skill's name has no status after it", function()
+    Login(); W.trainer = { { name = "Backstab", rank = "available", cost = 27 }, { name = "Rupture", rank = "Rank 2", cost = 10 } }
+    local real = GetTrainerServiceCost; GetTrainerServiceCost = function(i) return W.trainer[i].cost end
+    Fire("TRAINER_SHOW"); BuyTrainerService(1); SetMoney(-27); Advance(3); BuyTrainerService(2); SetMoney(-10); Advance(3); Fire("TRAINER_CLOSED")
+    GetTrainerServiceCost = real
+    local t = db.session.det.Training
+    check("plain", t["Backstab"] ~= nil, true); check("a real rank stays", t["Rupture  |cff999999Rank 2|r"] ~= nil, true)
+end)
