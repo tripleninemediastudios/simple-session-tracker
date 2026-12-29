@@ -197,9 +197,9 @@ test("boats: on board, the time to the next dock", function()
     check("in the window", Row_(), "Boat arrives: Theramore Isle"); W.Script(spend.flightRow, "OnEnter"); W.Script(spend.flightRow, "OnLeave")
     Sail({ x = st.x + 600, y = st.y, map = 0 }, 40)
     pos = nil; Advance(10) -- the loading screen between the continents
-    At(to.x - 900, to.y, to.map); Advance(1)
+    At(to.x - 1800, to.y, to.map); Advance(1)
     near("across the sea", select(2, spend.ShipAway()), len - 57, 2)
-    for i = 1, 60 do At(to.x - 900 + i * 14, to.y, to.map); Advance(1) end
+    for i = 1, 60 do At(to.x - 1800 + i * 30, to.y, to.map); Advance(1) end
     At(to.x, to.y, to.map); Advance(len - 117 + 2)
     check("it's there", spend.ship.ride, nil); check("docked: when it goes back", Row_(), "Boat leaves: Menethil Harbor")
 end)
@@ -221,6 +221,17 @@ test("boats: jumping off, a hearthstone, a flight or a dungeon ends the ride", f
     Board(); W.flying = true; Advance(2); W.flying = false; check("flight", spend.ship.ride, nil)
     Board(); local real = IsInInstance; IsInInstance = function() return true, "party" end; Advance(2); IsInInstance = real; check("dungeon", spend.ship.ride, nil)
     Board(); db.shipTimer = false; Advance(2); check("turned off", Row_(), nil)
+end)
+
+test("boats: jumping off and riding away on a mount ends the ride", function()
+    Start(-3905, -586, 0)
+    local r = Ship("menethil-theramore"); local st = r.stops[1]
+    for _, speed in ipairs({ 11.2, 14 }) do
+        At(st.x, st.y, 0); Advance(5); Until(r, st, 60, 0); Leave(st, 6); check("on it", spend.ship.ride ~= nil, true)
+        local x = pos[1]
+        for i = 1, 40 do At(x - i * speed, st.y, 0); Advance(1) end
+        check("not on it at " .. speed, spend.ship.ride, nil)
+    end
 end)
 
 test("boats: on board, the right one of two zeppelins at a tower", function()
@@ -379,6 +390,8 @@ test("nearby boats: a campfire, sleeping bag or crafting doesn't hide the boat",
         Set(); check("all as before", #Listed(), 0); check("the bar", Row_():find("+2", 1, true) ~= nil, true)
     end
     spend.CampCur, spend.CraftNow, spend.CraftText = campCur, craftNow, craftText
+    W.afk = true; Fire("PLAYER_FLAGS_CHANGED", "player"); Advance(2); check("AFK", Row_():find("AFK", 1, true), 1); check("boat under it", #Listed(), 1)
+    W.afk = false; Fire("PLAYER_FLAGS_CHANGED", "player"); Advance(2); check("back", Row_():find("^Boat") ~= nil, true)
 end)
 test("nearby boats: a ride is only timed from the dock itself", function()
     Start(6548 + 120, 942, 1) -- in sight, not on the pier

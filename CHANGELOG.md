@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Levels: each time you level up, the level you finished is saved to the list under the window title as "Level 23", with everything you did on it across all your sessions: time, XP, gold, loot, kills and more. Click it to see it in the window, or find it with the search box. The level you're on when you install this is marked "part", since its start wasn't tracked.
-- Drop rates: hover an item in an opened row (Loot, Professions) to see how often it came from each source: "1 per 3.2 kills" for mobs, "1.6 per node" for mining and herbs, per catch for fishing.
+- Drop rates: hover an item in an opened row (Loot, Professions) to see how often it came from each source: "1 per 3.2 kills" for mobs, "1.6 per node" for mining and herbs, per catch for fishing. A mob only gets a rate from kills that were counted, so gray mobs don't skew it.
 - Farm goals: `/sst farm 40 Thorium Ore` (or shift-click the item) counts what you loot from then on, with items per hour and the time left. Progress shows when you hover the Loot rows or the item, and a chat line tells you when it's reached. `/sst farm` shows progress, `/sst farm off` clears them.
 - Your characters: hover "Your characters" at the bottom of the window title's list (or `/sst alts`) for each character's level, gold, rested XP (estimated while logged out) and when you last played it, plus your gold on all of them. Each character shows after its next login.
 - Best clear: a dungeon run with every boss down that beats your fastest one (per wing, like Scarlet Monastery's; your saved runs count too) says "new best clear" in chat, and the run's hover shows your best time.
@@ -13,6 +13,7 @@
 - Search your history: a box at the top of the list under the window title finds past runs, zone visits and sessions as you type, by zone, dungeon, boss, mob, looted item or date ("dec 24"). Every word has to match, and all saved history is searched. Escape brings the normal list back. `/sst find thorium ore` opens the list with the search done.
 - Dungeon runs: hover a run (the Time row, or a run in the title list) to see your other runs of the same dungeon: how many, average time, XP and loot per hour, and how this run compares (+12% / -8%). In a dungeon with wings (Scarlet Monastery), only runs of the same wing.
 - Gold to reach: a new goal under Goals in settings (or /sst goal reach 100), like saving up for a mount. Hover Net gold for how much is left and the time to get there at your net gold per hour; one chat line when you reach it.
+- Fix: after jumping off a boat and riding away, its countdown now stops.
 - Fix: trained skills no longer have "available" after their name in the Training list.
 - Fix: the `/sst bug` window gives the keyboard back when a fight starts.
 - Fix: a separate timer bar no longer keeps a boat's text while you're on a flight it doesn't know.
@@ -21,7 +22,7 @@
 - Fix: the sleeping bag timer now also works when the game isn't in English.
 - Boats and zeppelins: while the ship is at the dock, the bar shows when it leaves.
 - Boats and zeppelins: the time now shows from about 250 yards away, for the dock closest to you, so you can see it while you're still walking there. "+2" means there are two more close by, like at Auberdine: click the row to list them, soonest first, and click again to hide them.
-- Boats and zeppelins: by a campfire, in a sleeping bag or while crafting, the boat's time now shows on its own line under that timer instead of disappearing.
+- Boats and zeppelins: by a campfire, in a sleeping bag, while crafting or AFK, the boat's time now shows on its own line under that timer instead of disappearing.
 - The settings window is shorter: "Other windows" moved to the left column, so it hardly shrinks on small screens.
 - Fix: the summary of a session or lifetime total with many skill-ups no longer grows taller than the screen (the top 5, then how many more).
 - Fix: making the windows bigger while the graph is open no longer pushes the graph past the edge of the screen.

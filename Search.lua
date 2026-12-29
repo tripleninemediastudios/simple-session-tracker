@@ -66,7 +66,7 @@ local function Build(e, kind)
             local y, m, d = day:match("(%d+)-(%d+)-(%d+)")
             local short = tonumber(d)
             names[#names + 1] = date("%B %b ", t) .. d .. " " .. short
-            nums[#nums + 1] = day .. " " .. m .. "/" .. d .. "/" .. y .. " " .. tonumber(m) .. "/" .. short
+            nums[#nums + 1] = day .. " " .. m .. "/" .. d .. "/" .. y .. " " .. tonumber(m) .. "/" .. short .. "/" .. y
         end
     end
     if kind == "p" and Num(e.started) then nums[#nums + 1] = date("%H:%M", e.started) end -- shown in its name
@@ -131,7 +131,8 @@ local function SetQuery(t)
     for w in Lower(t):gmatch("[^ ]+") do
         w = w:gsub(",+$", "") -- "Dec 28, 2026"
         local whole = "%f[%d]" .. w .. "%f[%D]"
-        if w ~= "" then words[#words + 1] = { t = w, day = w:find("^%d%d?$") and whole, date = w:find("^%d%d?/%d%d?$") and whole } end
+        local full = w:find("^%d%d?/%d%d?/%d*$") and "%f[%d]" .. w -- with a year, maybe still being typed
+        if w ~= "" then words[#words + 1] = { t = w, day = w:find("^%d%d?$") and whole, date = w:find("^%d%d?/%d%d?$") and whole or full } end
     end
     wipe(pages)
 end
@@ -139,7 +140,7 @@ end
 -- open an entry by itself, not by the place it had when the list was drawn: a run saved meanwhile moves them all
 local function Open(kind, e)
     for i, x in ipairs(api.DB()[kind.list] or {}) do
-        if x == e then spend.zoneBack = nil; api.SetView(kind.k .. ":" .. i); return end
+        if x == e then api.DB().zoneBack = nil; api.SetView(kind.k .. ":" .. i); return end
     end
 end
 

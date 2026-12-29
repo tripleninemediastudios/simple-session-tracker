@@ -179,7 +179,7 @@ test("lifetime drop lists stay small at max level, and a dropped mob's rate star
     Login({ account = { lifetime = true } }); W.level = 60
     for i = 1, 150 do W.items["Test Item " .. i] = { id = 50000 + i, sell = 5 } end
     for m = 1, 300 do
-        W.target = { name = "Test Mob " .. m, dead = true }
+        W.target = { name = "Test Mob " .. m, dead = true }; spend.mobXP[W.target.name] = GetTime()
         Fire("LOOT_OPENED"); LootItem("Test Item " .. (m % 150 + 1), m > 100 and 2 or 1); Fire("LOOT_CLOSED"); Advance(4)
         db.life.src.kills["Test Mob " .. m] = 7
     end
@@ -198,4 +198,72 @@ test("damaged saved lists: the bad entries go, the rest still loads", function()
     check("visits", #db.visits, 2); check("visit kept", db.visits[2].name, "Westfall"); check("levels", #db.levelLog, 1); check("runs", #db.history, 1)
     Slash("/sst runs"); Zone("Elwynn Forest"); Kill("Test Boar", 50); Advance(5)
     check("this level counts", db.levelNow.kills, 1)
+end)
+
+-- drop rates and characters, against numbers worked out by hand
+local function LootFrom(mob, item, n)
+    W.target = { name = mob, dead = true }
+    Fire("LOOT_OPENED"); if item then LootItem(item, n) end; Fire("LOOT_CLOSED"); Advance(1)
+end
+local function Drops(seg, item)
+    GameTooltip:ClearLines(); spend.DropLines(seg, item)
+    return Plain(table.concat(GameTooltip._lines, "\n"))
+end
+local function Has(name, text, want) if not text:find(want, 1, true) then check(name, text, want) else check(name, true, true) end end
+test("drop rates: loot from kills that gave no XP (gray mobs) doesn't raise the rate", function()
+    Login(); W.items["Linen Cloth"] = { id = 2589, sell = 13 }
+    for i = 1, 10 do Kill("Test Wolf", 20); LootFrom("Test Wolf", i <= 2 and "Linen Cloth" or nil) end
+    Has("with XP", Drops(db.session, "Linen Cloth"), "Test Wolf  (2) = 1 per 5 kills")
+    Advance(400)
+    for _ = 1, 5 do LootFrom("Test Wolf", "Linen Cloth") end -- gray by now: no XP line, so no kill counted
+    Has("gray", Drops(db.session, "Linen Cloth"), "Test Wolf  (2) = 1 per 5 kills")
+    check("loot itself counted", db.session.itemN["Linen Cloth"], 7)
+    W.target = { name = "Test Wolf", dead = true }; spend.pvp.xpk = 0; spend.MobKills(1) -- its killing blow was seen: a kill again
+    LootFrom("Test Wolf", "Linen Cloth")
+    Has("counted by killing blow", Drops(db.session, "Linen Cloth"), "Test Wolf  (3) = 1 per 3.7 kills")
+end)
+test("drop rates: disenchanting isn't per node, and fishing and skinning have their own words in any language", function()
+    Login(); W.items["Strange Dust"] = { id = 10940, sell = 0 }
+    local function Gather(id, item, n) Fire("UNIT_SPELLCAST_SUCCEEDED", "player", "x", id); Fire("LOOT_OPENED"); LootItem(item, n); Fire("LOOT_CLOSED"); Advance(1) end
+    Gather(13262, "Strange Dust", 3); Gather(13262, "Strange Dust", 2)
+    Has("disenchant", Drops(db.session, "Strange Dust"), "2.5 per disenchant")
+    local real = C_Spell.GetSpellName
+    Reload(); C_Spell.GetSpellName = function(id) return id == 7620 and "Angeln" or id == 8613 and "Kuerschnerei" or real(id) end
+    W.items["Test Fish"] = { id = 6291, sell = 1 }; W.items["Test Hide"] = { id = 2318, sell = 1 }
+    Gather(7620, "Test Fish"); Gather(8613, "Test Hide")
+    Has("fishing", Drops(db.session, "Test Fish"), "1 per catch"); Has("skinning", Drops(db.session, "Test Hide"), "1 per skin")
+end)
+test("drop rates: a save from before them, a reset, a relog and lifetime totals add up", function()
+    local old = { started = 1, coin = 0, src = { kills = { ["Test Wolf"] = 10 }, loot = { ["Test Wolf"] = 5 }, xp = { ["Test Wolf"] = 100 }, coin = {} }, kills = 10 }
+    Login({ char = { session = old, days = { [date("%Y-%m-%d", time() - 3 * 86400)] = { started = 1, kills = 40, src = { kills = { ["Test Wolf"] = 40 }, loot = {}, xp = {}, coin = {} } } } }, account = { lifetime = true } })
+    W.items["Linen Cloth"] = { id = 2589, sell = 13 }
+    local function Round(k, n) for i = 1, k do Kill("Test Wolf", 20); LootFrom("Test Wolf", i <= n and "Linen Cloth" or nil) end end
+    Round(5, 2); Has("session", Drops(db.session, "Linen Cloth"), "(2) = 1 per 2.5 kills"); Has("lifetime", Drops(db.life, "Linen Cloth"), "(2) = 1 per 2.5 kills")
+    Advance(120); Relog(3600); Round(3, 2)
+    Has("after a relog", Drops(db.session, "Linen Cloth"), "(4) = 1 per 2 kills")
+    Slash("/sst reset"); Round(4, 1)
+    Has("after a reset", Drops(db.session, "Linen Cloth"), "(1) = 1 per 4 kills"); Has("all of it", Drops(db.life, "Linen Cloth"), "(5) = 1 per 2.4 kills")
+    Has("account", Drops(acct.life, "Linen Cloth"), "(5) = 1 per 2.4 kills"); check("every kill", acct.life.src.kills["Test Wolf"], 52)
+end)
+test("your characters: gold and rested XP after days away, two characters", function()
+    W.money, W.xpMax, W.rested, W.resting = 50000, 1000, 100, true; Login(); SetMoney(12345)
+    Relog(2 * 86400, function() W.first, W.full, W.money, W.rested, W.xpMax, W.resting = "Other", "Other Test", 700, nil, 400, false end)
+    GameTooltip:ClearLines(); spend.AltsTip(); local t = Plain(table.concat(GameTooltip._lines, "\n"))
+    Has("rested", t, "0.40 lvl rested"); Has("both", t, "Gold, all characters")
+    local sum = 0; for _, c in pairs(acct.chars) do sum = sum + (c.gold or 0) end
+    check("total", sum, 63045)
+end)
+test("gold to reach: said once, again for a new goal, and the time left", function()
+    W.money = 900000; Login(); Slash("/sst goal reach 100"); ClearChat()
+    Advance(1800); SetMoney(50000); check("not yet", Said("gold goal reached"), false)
+    GameTooltip:ClearLines(); spend.ReachTip(db.session); local t = Plain(table.concat(GameTooltip._lines, "\n"))
+    Has("left", t, "5g 0s to go"); Has("time", t, "~30m")
+    SetMoney(50000); check("reached", Said("gold goal reached: 100g"), true)
+    ClearChat(); SetMoney(-50000); SetMoney(60000); Reload(); SetMoney(1); check("once", Said("gold goal reached"), false)
+    Slash("/sst goal reach 102"); ClearChat(); SetMoney(20000); check("new goal", Said("gold goal reached: 102g"), true)
+end)
+test("farm goals: progress and time left by hand, over a relog", function()
+    Login(); W.items["Linen Cloth"] = { id = 2589, sell = 13 }; LootItem("Linen Cloth", 9); Advance(600)
+    Slash("/sst farm 40 " .. W.Link("Linen Cloth")); Advance(900); LootItem("Linen Cloth", 5); Relog(7200); Advance(899); LootItem("Linen Cloth", 5)
+    ClearChat(); Slash("/sst farm"); check("20 an hour", Said("Linen Cloth 10/40  20/hr, 1h 30m left") or Said("Linen Cloth 10/40  20/hr, 1h 29m left"), true)
 end)

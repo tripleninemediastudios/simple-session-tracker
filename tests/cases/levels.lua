@@ -98,3 +98,11 @@ test("levels: a quest that levels you is filed with its XP when the turn-in is r
     check("next", n.level, 22); check("no XP", n.xp, 0); check("no quest XP either", n.questXP, 0); check("whole too", n.part, nil)
     GainXP(50); check("then it counts", n.xp, 50); check("the session has it all", db.session.xp, 1250)
 end)
+
+test("levels: XP earned with the addon off makes it part of a level", function()
+    W.level, W.xp, W.xpMax = 23, 0, 1000
+    Login(); Advance(90); GainXP(100); Reload(); Advance(2); GainXP(50); Reload(); Relog(3600); Advance(2)
+    check("nothing missed", db.levelNow.part, nil)
+    Relog(3600, function() W.xp = W.xp + 500 end); Advance(2)
+    check("missed 500", db.levelNow.part, true)
+end)
