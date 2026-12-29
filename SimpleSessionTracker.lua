@@ -4281,6 +4281,8 @@ local function RestoreDefaults()
     if minimapBtn then minimapBtn:Show() end
     if SetSourcesShown then SetSourcesShown(false) end
     if Layout then Layout() end
+    if spend.seenReady then spend.Try("run", spend.CheckZone) end -- recording is on again: also for where you are now
+    if RenderGraph then RenderGraph(true) end
     if options and options:IsShown() then options:Hide(); options:Show() end
     -- separate bars that the defaults turn off go away now, not when the flight, sleep or meal ends
     if not db.flightBar then
@@ -4761,6 +4763,8 @@ local function FillMenu()
     menu:SetSize(WIDTH, -y + 4)
     -- a long list in a big window: shrink it to the screen (its own scale comes on top of the window's)
     menu:SetScale(math.min(1, (UIParent:GetHeight() - 20) * UIParent:GetEffectiveScale() / ((-y + 4) * frame:GetEffectiveScale())))
+    menu:ClearAllPoints() -- the offset goes by the list's scale, which changes with its length (paging, searching)
+    menu:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -TITLE_H / menu:GetScale())
 end
 spend.MenuFill = FillMenu
 
@@ -4769,8 +4773,6 @@ ToggleMenu = function()
     if menu:IsShown() then menu:Hide(); return end
     if spend.FindReset then spend.FindReset() end
     FillMenu()
-    menu:ClearAllPoints()
-    menu:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, -TITLE_H / menu:GetScale())
     menu:Show()
 end
 end -- session / dungeon run list
@@ -5066,6 +5068,7 @@ local function CheckZone()
     spend.loggedOutAt = nil
     SetView(db.view)
 end
+spend.CheckZone = CheckZone -- for RestoreDefaults, which is above it
 
 -- died inside, released and came back to life outside: the window shows your session while the run is paused
 do
@@ -6622,7 +6625,11 @@ local function BuildOptions()
             self.before = nil
             set(tonumber(self:GetText()) or 0); self:SetText(get() > 0 and tostring(get()) or ""); Render()
         end
-        e:SetScript("OnEditFocusGained", function(self) self.before = self:GetText() end)
+        e:SetScript("OnEditFocusGained", function(self)
+            self.before = self:GetText()
+            if InCombatLockdown() then self:ClearFocus() end -- in a fight the keyboard stays with the game
+        end)
+        e:RegisterEvent("PLAYER_REGEN_DISABLED"); e:SetScript("OnEvent", function(self) self:ClearFocus() end)
         e:SetScript("OnShow", function(self) self:SetText(get() > 0 and tostring(get()) or "") end)
         e:SetScript("OnEnterPressed", function(self) Save(self); self:ClearFocus() end)
         e:SetScript("OnEditFocusLost", Save)
@@ -6770,6 +6777,7 @@ local function BuildOptions()
     Slider(o, "Background opacity", y, 0, 1, 0.05, function() return db.alpha end, function(v)
         db.alpha = v; bg:SetColorTexture(0.05, 0.05, 0.06, v)
         if srcFrame then srcFrame.bg:SetColorTexture(0.05, 0.05, 0.06, v) end
+        if graphFrame then graphFrame.bg:SetColorTexture(0.05, 0.05, 0.06, math.max(v, 0.6)) end
     end, "%.2f", x); y = y - 46
     Section("Auction house")
     Box("Auto undercut auction house prices (1c)", function() return db.ahUndercut end, function(v) db.ahUndercut = v end,

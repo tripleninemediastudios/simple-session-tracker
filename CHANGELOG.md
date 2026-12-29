@@ -14,6 +14,8 @@
 - Dungeon runs: hover a run (the Time row, or a run in the title list) to see your other runs of the same dungeon: how many, average time, XP and loot per hour, and how this run compares (+12% / -8%). In a dungeon with wings (Scarlet Monastery), only runs of the same wing.
 - Gold to reach: a new goal under Goals in settings (or /sst goal reach 100), like saving up for a mount. Hover Net gold for how much is left and the time to get there at your net gold per hour; one chat line when you reach it.
 - Fix: after jumping off a boat and riding away, its countdown now stops.
+- Fix: the goal boxes in settings give the keyboard back when a fight starts, and Restore defaults inside a dungeon starts recording it.
+- Fix: the list stays right under the window's title while its length changes.
 - Fix: trained skills no longer have "available" after their name in the Training list.
 - Fix: the `/sst bug` window gives the keyboard back when a fight starts.
 - Fix: a separate timer bar no longer keeps a boat's text while you're on a flight it doesn't know.
