@@ -4443,7 +4443,7 @@ local function RestoreDefaults()
     db.xpAtMax = nil -- the XP row hides at max level again
     db.pvpShow = {}
     for k, v in pairs(DEFAULTS.pvpShow) do db.pvpShow[k] = v end
-    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "shipTimer", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "recordZones", "showLimits", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahSource", "ahUndercut", "prTips", "prMargin", "remindGather", "remindRest", "remindFed", "remindChat", "remindMin", "groupShare", "runSummary" }) do
+    for _, k in ipairs({ "perHour", "showETA", "flightTimer", "shipTimer", "shipsOpen", "flightBar", "campTimer", "fireTimer", "foodTimer", "craftTimer", "afkTimer", "afkPause", "recordDungeons", "recordPvP", "recordZones", "showLimits", "resetOnLogin", "weeklyRecap", "scale", "alpha", "collapsed", "countAltMail", "showCopper", "ahSource", "ahUndercut", "prTips", "prMargin", "remindGather", "remindRest", "remindFed", "remindChat", "remindMin", "groupShare", "runSummary" }) do
         db[k] = DEFAULTS[k]
     end
     if spend.GroupApply then spend.Try("group", spend.GroupApply) end
