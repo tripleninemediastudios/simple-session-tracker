@@ -1595,6 +1595,16 @@ local INC_LABEL = { merchant = "Vendor sales", auction = "Auction house", trade 
 local lastMoney, lastRepairCost, questPending = nil, nil, 0
 local moneyCtx, ctxOpen, ctxUntil = nil, false, 0
 local combatStart
+-- a fight that's still going when t is done (a cleared run, a level, a reset) or at a /reload: its time so far.
+-- When the fight ends, only what's still counting gets it. open: the fight itself is counted later, when it ends
+-- (after the /reload, on the next level or day)
+function spend.FightPart(t, open)
+    if not combatStart or t.outsideSince or t.waiting then return end
+    local d = GetTime() - combatStart
+    if not spend.IsLife(t) then d = math.max(0, d - (spend.fightOff or 0)) end
+    t.combat = t.combat + math.min(d, math.max(0, t.elapsed - t.combat))
+    if not open then t.fights = t.fights + 1 end
+end
 
 local function SumTbl(tbl)
     local n = 0
@@ -1783,6 +1793,7 @@ function spend.LevelEnd(seen)
     local v = db.levelNow
     db.levelNow = nil
     if not v or (v.elapsed < 60 and v.xp == 0) then return end
+    spend.FightPart(v, true)
     v.ended, v.seen, v.off = v.seen or time(), nil, nil
     local lt = spend.lvlDone -- time played on it, pauses included
     if not seen then v.part = true
@@ -4219,15 +4230,19 @@ end
 local function ArchiveSession()
     local ses = db.session
     if not ses or ses.elapsed < 60 then return end
+    spend.FightPart(ses)
     ses.ended = spend.loggedOutAt or time() -- reset on login: it ended when you logged out
     ses.paused, ses.afkPaused, ses.manual = nil, nil, nil
     pcall(function() ses.tl = spend.Thin(ses.tl, spend.PAST_TL) end)
     table.insert(db.sessions, 1, ses)
     ShiftView("p")
+    return true
 end
 
 local function Reset()
-    ArchiveSession(); NewSession(); print(TAG .. "session reset. The old one is in the list under the window title.")
+    local kept = ArchiveSession()
+    NewSession()
+    print(TAG .. "session reset. " .. (kept and "The old one is in the list under the window title." or "The old one was under a minute, so it isn't saved."))
 end
 
 -- Buttons ask first; typing /sst reset resets straight away.
@@ -4970,6 +4985,7 @@ FinishRun = function()
     local run = db.run
     if not run then return end
     db.run = nil
+    spend.FightPart(run)
     run.ended = run.outsideSince or spend.loggedOutAt or time() -- a paused run ended when you left, not when the pause ran out
     run.outsideSince, run.resumedFrom, run.viewBack, run.finalOut, run.backAt, run.copy = nil, nil, nil, nil, nil, nil
     local saved = run.elapsed >= 30 or next(run.bosses or {}) ~= nil -- a boss kill is always kept (a lone boss is the first kill: no time yet)
@@ -8437,6 +8453,9 @@ end
 
 -- time played on the current level (all play, pauses included): counted here, made exact by /played
 function spend.LevelTick()
+    local day = Today()
+    if spend.today and spend.today ~= day then spend.FightPart(spend.today, true) end -- midnight in a fight
+    spend.today = day
     local now = GetTime()
     local dt = now - (spend.lvlLast or now)
     spend.lvlLast = now
@@ -8861,8 +8880,7 @@ function spend.BGResult(winnerArg)
     db.bgDone = true
     if run then run.result = won and "Win" or "Loss" end
     local function Count(t) if won then t.wins = t.wins + 1 else t.losses = t.losses + 1 end end
-    Count(db.session); Count(Today()); if run then Count(run) end
-    for _, seg in ipairs(spend.lifeList) do Count(seg) end
+    Each(Count) -- (a dungeon run is paused while you're in here)
 end
 
 ev:SetScript("OnEvent", function(_, event, ...)
@@ -8995,6 +9013,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
             print(TAG .. "new session started (reset on login is on).")
         end
         if db.run and not (db.run.pvp and db.recordPvP or not db.run.pvp and db.recordDungeons) then FinishRun() end
+        if not combatStart and InCombatLockdown() then combatStart, spend.fightOff = GetTime(), 0 end -- the rest of that fight
         spend.seenReady = true -- the logout time has been read: lastSeen can now be refreshed
         CheckZone()
         local _, kind = IsInInstance()
@@ -9005,6 +9024,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
     elseif event == "PLAYER_LOGOUT" then
         db.lastSeen = time()
         spend.leaving = true
+        if combatStart then Each(function(t) spend.FightPart(t, true) end) end -- a /reload in a fight
         pcall(spend.FlightSave)
         SyncAccount(false)
     elseif event == "PLAYER_XP_UPDATE" then
@@ -9012,14 +9032,16 @@ ev:SetScript("OnEvent", function(_, event, ...)
         if issecretvalue and (issecretvalue(cur) or issecretvalue(max)) then return end -- hidden: count it on the next update
         if not (spend.Seen(lastXP) and spend.Seen(lastMaxXP)) then lastXP, lastMaxXP = cur, max; return end -- hidden at login or reset: count from here
         local gain
-        if cur >= lastXP then gain = cur - lastXP
-        else gain = (lastMaxXP - lastXP) + cur end -- leveled up
+        if cur == lastXP or cur > lastXP and max == lastMaxXP then gain = cur - lastXP
+        else gain = (lastMaxXP - lastXP) + cur end -- leveled up (also when more XP than before is left over)
         lastXP, lastMaxXP = cur, max
         if gain > 0 then Each(function(t) t.xp = t.xp + gain end) end
     elseif event == "CHAT_MSG_COMBAT_XP_GAIN" then
         local mob, amount = spend.Match((...), KILL_P)
         amount = tonumber(amount)
         if mob and amount then
+            -- (kills by your group or pet have no killing blow of yours: after 10 s those are forgotten, or they'd hide later ones)
+            if GetTime() - (spend.pvp.xpkAt or 0) > 10 then spend.pvp.xpk = 0 end
             spend.pvp.xpk, spend.pvp.xpkAt = (spend.pvp.xpk or 0) + 1, GetTime() -- this kill is counted: the killing blow check skips it
             spend.mobXP[mob] = GetTime()
             spend.RunStart()
