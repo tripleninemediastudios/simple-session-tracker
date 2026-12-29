@@ -34,6 +34,7 @@
 - Fix: saved drop lists stay small at max level.
 - Fix: the sleeping bag timer now also works when the game isn't in English.
 - Boats and zeppelins: while the ship is at the dock, the bar shows when it leaves.
+- Boats and zeppelins: the time now shows from about 250 yards away, for the dock closest to you, so you can see it while you're still walking there. "+2" means there are two more close by, like at Auberdine: click the row to list them, soonest first, and click again to hide them.
 - The settings window is shorter: "Other windows" moved to the left column, so it hardly shrinks on small screens.
 - Fix: the summary of a session or lifetime total with many skill-ups no longer grows taller than the screen (the top 5, then how many more).
 - Fix: making the windows bigger while the graph is open no longer pushes the graph past the edge of the screen.

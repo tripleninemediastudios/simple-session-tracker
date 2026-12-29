@@ -30,12 +30,12 @@ test("boats: the countdown shows at a dock, and only there", function()
     Until(r, st, 90)
     local _, left, known = spend.ShipAway()
     near("left", left, r.period - 90, 2); check("an estimate", known, false)
-    check("in the window", Row_(), "Boat: Theramore Isle")
+    check("in the window", Row_(), "Boat +1: Theramore Isle")
     W.Script(spend.flightRow, "OnEnter"); W.Script(spend.flightRow, "OnLeave")
-    Until(r, st, 20); Advance(1); check("it's here", Row_(), "Boat leaves: Theramore Isle"); near("leaves in", select(2, spend.ShipAway()), 39, 1.6)
+    Until(r, st, 20); Advance(1); check("it's here", Row_(), "Boat leaves +1: Theramore Isle"); near("leaves in", select(2, spend.ShipAway()), 39, 1.6)
     W.Script(spend.flightRow, "OnEnter"); W.Script(spend.flightRow, "OnLeave")
     Until(r, st, 63); check("a moment after", select(2, spend.ShipAway()), 0)
-    Advance(20); check("gone again", Row_(), "Boat: Theramore Isle")
+    Advance(20); check("gone again", Row_(), "Boat +1: Theramore Isle")
     At(-3400, -586, 0); Advance(2); check("away from the dock", Row_(), nil)
     At(-3905, -586, 1); Advance(2); check("the same spot on another continent", Row_(), nil)
 end)
@@ -43,7 +43,7 @@ end)
 test("boats: the other pier, a three-stop boat, two zeppelins at one tower", function()
     Start(-3709, -575, 0)
     local r = Ship("menethil-auberdine"); Until(r, r.stops[1], 100)
-    check("both stops", Row_(), "Boat: Southshore, Auberdine")
+    check("both stops", Row_(), "Boat +1: Southshore, Auberdine")
     At(1318, -4658, 1); Advance(2); check("nearest", spend.ship.cur.r.id, "orgrimmar-undercity")
     At(1341, -4643, 1); Advance(2); check("about halfway: stays", spend.ship.cur.r.id, "orgrimmar-undercity")
     At(1361, -4631, 1); Advance(2); check("the other one", spend.ship.cur.r.id, "gromgol-orgrimmar")
@@ -55,7 +55,7 @@ test("boats: names in the game's language", function()
     local old = C_Map.GetAreaInfo
     C_Map.GetAreaInfo = function(id) return id == 513 and "Insel Theramore" or nil end
     Start(-3905, -586, 0); local r = Ship("menethil-theramore"); Until(r, r.stops[1], 90)
-    check("translated", Row_(), "Boat: Insel Theramore")
+    check("translated", Row_(), "Boat +1: Insel Theramore")
     C_Map.GetAreaInfo = old
 end)
 
@@ -293,4 +293,79 @@ test("your characters: a short or broken rest sets no rate, a normal one sets no
     check("left the inn", me.restRate, nil)
     W.resting = false; Fire("PLAYER_UPDATE_RESTING"); W.resting = true; Fire("PLAYER_UPDATE_RESTING"); Rest(30, 8)
     check("normal", me.restRate, 1)
+end)
+
+-- the lines listed under the boat's row
+local function Listed()
+    local out = {}
+    for _, fr in ipairs(spend.shipRows) do if fr:IsShown() then out[#out + 1] = Plain(fr.label:GetText() or "") end end
+    return out
+end
+local function Click() W.Script(spend.flightRow, "OnMouseDown", "LeftButton"); W.Script(spend.flightRow, "OnMouseUp", "LeftButton"); Advance(1) end
+test("nearby boats: the closest from 250 yards, the others with a click", function()
+    Start(6548, 942 + 240, 1)
+    check("in sight of the dock", spend.ship.cur and spend.ship.cur.r.id, "stormwind-auberdine")
+    check("two more", Row_():find("+2", 1, true) ~= nil, true); check("not listed yet", #Listed(), 0)
+    local h = SimpleSessionTrackerFrame:GetHeight()
+    Click(); check("listed", #Listed(), 2); check("no count now", Row_():find("+", 1, true), nil)
+    check("taller", SimpleSessionTrackerFrame:GetHeight() > h, true)
+    for _ = 1, 40 do -- through whole loops: soonest first
+        Advance(17); local last = -1
+        for i, fr in ipairs(spend.shipRows) do
+            if fr:IsShown() then
+                local _, left, _, here = spend.ShipAt(fr.at); left = here and 0 or left
+                check("order", left >= last, true); last = left
+                W.Script(fr, "OnEnter"); W.Script(fr, "OnLeave")
+            end
+        end
+    end
+    Reload(); At(6548, 942, 1); Advance(3); check("remembered", #Listed(), 2)
+    W.Script(spend.shipRows[1], "OnMouseUp", "LeftButton"); Advance(1); check("a click on a line hides them", #Listed(), 0)
+    check("as tall as before", SimpleSessionTrackerFrame:GetHeight(), h)
+    Click(); At(6548, 942 + 300, 1); Advance(2); check("too far", Row_(), nil); check("lines gone too", #Listed(), 0)
+end)
+test("nearby boats: a dock on its own, a drag, a right click", function()
+    Start(-1005, -3841, 1); check("alone", Row_():find("+", 1, true), nil)
+    Click(); check("nothing to open", db.shipsOpen, false)
+    At(6548, 942, 1); Advance(2)
+    W.Script(spend.flightRow, "OnMouseDown", "LeftButton"); W.Script(spend.flightRow, "OnDragStart"); W.Script(spend.flightRow, "OnDragStop"); W.Script(spend.flightRow, "OnMouseUp", "LeftButton")
+    check("a drag isn't a click", db.shipsOpen, false)
+    W.Script(spend.flightRow, "OnMouseUp", "RightButton"); check("right", db.shipsOpen, false)
+end)
+test("nearby boats: walking between docks never flips back and forth", function()
+    Start(6548, 942, 1)
+    local flips, was = 0, spend.ship.cur.r.id
+    for i = 0, 60 do -- to the next dock, two steps on and one back
+        for _, k in ipairs({ i, i - 1 }) do
+            local f = math.max(0, k) / 60
+            At(6548 + (6594 - 6548) * f, 942 + (760 - 942) * f, 1); Advance(1)
+            if spend.ship.cur.r.id ~= was then flips, was = flips + 1, spend.ship.cur.r.id end
+        end
+    end
+    check("changed once", flips, 1); check("to the other", was, "ruttheran-auberdine")
+end)
+test("nearby boats: open, with a flight, a fight, no Time row, a small window, hidden values, on board", function()
+    Start(6548, 942, 1); db.flightBar = true; Click(); check("open", #Listed(), 2)
+    W.flying = true; Advance(3); check("flight", #Listed(), 0); W.flying = false; Advance(3); check("back", #Listed(), 2)
+    db.rows.time = false; Advance(3); check("no Time row", #Listed(), 0); db.rows.time = true; Advance(3); check("Time row again", #Listed(), 2)
+    db.collapsed = true; spend.Layout = nil; Slash("/sst hide"); Slash("/sst show"); Advance(2); db.collapsed = false; Advance(2)
+    local real = UnitPosition
+    UnitPosition = function() return W.Hide(6548), W.Hide(942), 0, W.Hide(1) end
+    Advance(3); check("hidden", #Listed(), 0); UnitPosition = real; Advance(3)
+    local r = Ship("stormwind-auberdine"); Until(r, r.stops[1], 60, 1); Sail(r.stops[1], 6); check("on board: only the trip", #Listed(), 0)
+    check("the trip", Row_():find("arrives", 1, true) ~= nil, true)
+end)
+test("nearby boats: a ride is only timed from the dock itself", function()
+    Start(6548 + 120, 942, 1) -- in sight, not on the pier
+    local r = Ship("stormwind-auberdine"); Until(r, r.stops[1], 60, 4)
+    Leave({ x = 6548 + 120, y = 942, map = 1 }, 8)
+    check("nothing timed", acct.ships, nil); check("not on board", spend.ship.ride, nil)
+end)
+test("nearby zeppelins: two at each tower, the same way", function()
+    for _, t in ipairs({ { 1318 + 150, -4658, 1 }, { 2062, 293 + 150, 0 }, { -12464 - 150, 231, 0 } }) do
+        Start(t[1], t[2], t[3])
+        check("one more", Row_():find("Zeppelin", 1, true) == 1 and Row_():find("+1", 1, true) ~= nil, true)
+        Click(); check("listed", #Listed(), 1); check("a zeppelin", Listed()[1]:find("Zeppelin", 1, true), 1); Click(); check("hidden", #Listed(), 0)
+        local cur = spend.ship.cur; Until(cur.r, cur.stop, 20); Advance(1); check("leaves", Row_():find("Zeppelin leaves +1:", 1, true), 1)
+    end
 end)

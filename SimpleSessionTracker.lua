@@ -53,7 +53,8 @@ local DEFAULTS = {
     remindChat = false, -- reminders also as a chat line
     remindMin = 2, -- "about to run out": minutes left
     flightTimer = true,
-    shipTimer = true, -- at a dock: time until the boat or zeppelin arrives
+    shipTimer = true, -- near a dock: time until the boat or zeppelin arrives
+    shipsOpen = false, -- the other ships close by listed under it (a click on the row)
     flightBar = false,
     countAltMail = false, -- gold mailed between your own characters is a transfer: not in Net gold unless turned on
     campTimer = true, -- sleeping bag bar
@@ -4083,6 +4084,7 @@ Render = function()
             if spend.RowOn("bosses") ~= (spend.bossLaid or false) then Layout(); return end -- a dungeon run shown or not
             if spend.RowOn("xp") ~= (spend.xpLaid or false) then Layout(); return end -- reached max level: the XP row goes
             if (db.rows.time and #spend.MealLines() or 0) ~= spend.mealLaid then Layout(); return end
+            if #spend.ShipLines() ~= spend.shipLaid then Layout(); return end
             spend.SubTimerRow()
             spend.MealRows()
             local list = SubList()
@@ -4208,8 +4210,9 @@ Layout = function()
     spend.xpLaid = spend.RowOn("xp")
     spend.flightLaid = false
     if spend.flightRow then spend.flightRow:Hide() end
-    spend.mealLaid = 0
+    spend.mealLaid, spend.shipLaid = 0, 0
     for _, mr in ipairs(spend.mealRows) do mr:Hide() end
+    for _, sr in ipairs(spend.shipRows) do sr:Hide() end
     for _, sr in ipairs(subRows) do sr:Hide() end
     if subRows.thumb then subRows.thumb:Hide() end
     if db.collapsed then
@@ -4232,6 +4235,15 @@ Layout = function()
                     fr:Show()
                     spend.flightLaid = true
                     y = y + SUB_H + 1
+                    for i = 1, #spend.ShipLines() do -- the other boats close by, when that's clicked open
+                        local sr = spend.ShipLineFrame(i)
+                        sr:ClearAllPoints()
+                        sr:SetPoint("TOPLEFT", 18, -y)
+                        sr:SetPoint("TOPRIGHT", -1, -y)
+                        sr:Show()
+                        spend.shipLaid = i
+                        y = y + SUB_H + 1
+                    end
                 end
                 if r.key == "time" then
                     -- eating / drinking: its own bar below that
@@ -6956,7 +6968,7 @@ local function BuildOptions()
         db.shipTimer = v
         if v then spend.Try("boat timer", spend.ShipTick) end
         Render()
-    end, "At a dock: how long until the next boat or zeppelin arrives, where it goes, and when it leaves. On board: the time to the next dock. ~ marks an estimate; ride it once and it's exact.")
+    end, "Near a dock: how long until the next boat or zeppelin arrives, where it goes, and when it leaves. Click it to list the other ships close by. On board: the time to the next dock. ~ marks an estimate; ride it once and it's exact.")
     Box("Sleeping bag", function() return db.campTimer end, function(v)
         db.campTimer = v
         if v then local ok, err = pcall(spend.BarsNow); if not ok then spend.Oops("settings", err) end end
@@ -7532,6 +7544,7 @@ function spend.FlightRowFrame()
         GameTooltip:Show()
     end)
     fr:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    fr:SetScript("OnMouseUp", function(self, button) spend.ShipClick(self, button) end)
     spend.flightRow = fr
     return fr
 end
@@ -7738,7 +7751,9 @@ end
 -- Boats and zeppelins: at a dock, how long until the next one arrives, or leaves while it's there. A ship runs a fixed
 -- loop on the server's clock (ShipTimes.lua), so no ride is needed. The times are worked out, not seen:
 -- an estimate ("~") until you've ridden it once. Then the moment it pulled away from the dock corrects it.
-spend.ship = { DOCK = 75, WRAP = 4294967.296 } -- DOCK: yards from the ship's place; WRAP: the clock starts over (2^32 ms)
+-- SEE: yards from the ship's place where its time shows; DOCK: where you can be boarding it (a ride counts from there);
+-- NEXT: other ships this close to the one shown are listed with it; WRAP: the clock starts over (2^32 ms)
+spend.ship = { SEE = 250, DOCK = 75, NEXT = 300, WRAP = 4294967.296 }
 function spend.ShipList()
     local sh = spend.ship
     if sh.list then return sh.list end
@@ -7845,8 +7860,9 @@ function spend.ShipTick()
                 if d <= sh.DOCK + 15 then
                     near[#near + 1] = { r = r, i = i, stop = st, d = d }
                 end
-                if d <= sh.DOCK + (was and was.stop == st and 15 or 0) then
-                    local rank = d - (was and was.stop == st and 8 or 0) -- two zeppelins at one tower: no flipping back and forth
+                local mine = was and was.stop == st
+                if d <= sh.SEE + (mine and 15 or 0) then
+                    local rank = d - (mine and (d <= sh.DOCK and 8 or 25) or 0) -- between two docks, or two zeppelins at one tower: no flipping back and forth
                     if not best or rank < bestD then best, bestD = { r = r, i = i, stop = st }, rank end
                 end
             end
@@ -7891,7 +7907,9 @@ function spend.ShipAway()
         local left = ride.len - (GetTime() - ride.start)
         if left > 0 then return ride, math.min(left, ride.len), ride.known end
     end
-    local cur = db.shipTimer and spend.ship.cur
+    return spend.ShipAt(db.shipTimer and spend.ship.cur)
+end
+function spend.ShipAt(cur) -- the same for a ship at a dock you're not on: { r, i, stop }
     if not cur then return nil end
     local left, known = spend.ShipStays(cur.r, cur.stop)
     if left then return cur, left, known, true end
@@ -7901,15 +7919,86 @@ end
 function spend.ShipNow()
     if IsLive() then return spend.ShipAway() end
 end
-function spend.ShipText()
-    local cur, left, known, here = spend.ShipAway()
+-- the other ships close by: { r, i, stop } each
+function spend.ShipOthers(cur)
+    if cur.len then return {} end -- on board: only the trip
+    if cur.others then return cur.others end
+    cur.others = {}
+    for _, o in ipairs(spend.ShipList()) do
+        for i, st in ipairs(o.stops) do
+            if st ~= cur.stop and st.map == cur.stop.map and (st.x - cur.stop.x) ^ 2 + (st.y - cur.stop.y) ^ 2 < spend.ship.NEXT ^ 2 then
+                table.insert(cur.others, { r = o, i = i, stop = st })
+            end
+        end
+    end
+    return cur.others
+end
+-- the ones listed under the boat's row (clicked open), the soonest first
+function spend.ShipLines()
+    if not (db.shipsOpen and db.rows.time) or spend.FlightNow() or spend.CampNow() then return {} end
+    local cur = spend.ShipNow()
+    local list = cur and spend.ShipOthers(cur) or {}
+    for _, o in ipairs(list) do
+        local _, left, _, here = spend.ShipAt(o)
+        o.wait = here and 0 or left or 0
+    end
+    table.sort(list, function(a, b) if a.wait ~= b.wait then return a.wait < b.wait end return a.r.id < b.r.id end)
+    return list
+end
+-- at: a ship at a dock instead of yours; more: how many others there are, when they aren't listed
+function spend.ShipText(at, more)
+    local cur, left, known, here
+    if at then cur, left, known, here = spend.ShipAt(at) else cur, left, known, here = spend.ShipAway() end
     if not cur then return nil end
-    return "|cff7fd8d0" .. cur.r.kind .. (cur.len and " arrives:|r " or here and " leaves:|r " or ":|r ") .. spend.ShipTo(cur.r, cur.i, cur.len), string.format("%d:%02d", math.floor(left / 60), math.floor(left % 60)),
+    more = more and more > 0 and " |cff999999+" .. more .. "|r|cff7fd8d0" or ""
+    return "|cff7fd8d0" .. cur.r.kind .. (cur.len and " arrives:|r " or (here and " leaves" or "") .. more .. ":|r ") .. spend.ShipTo(cur.r, cur.i, cur.len), string.format("%d:%02d", math.floor(left / 60), math.floor(left % 60)),
         1 - left / (cur.len or here and cur.stop.stay or cur.r.period - cur.stop.stay), known
 end
 function spend.ShipRow()
-    local fr = spend.flightRow
-    local label, value, pct, known = spend.ShipText()
+    local cur = spend.ShipAway()
+    spend.ShipPaint(spend.flightRow, nil, cur and not db.shipsOpen and #spend.ShipOthers(cur))
+    for i, o in ipairs(spend.ShipLines()) do
+        if i <= spend.shipLaid then spend.shipRows[i].at = o; spend.ShipPaint(spend.shipRows[i], o) end
+    end
+end
+-- the lines under it, one per ship
+spend.shipRows, spend.shipLaid = {}, 0
+function spend.ShipLineFrame(i)
+    local fr = spend.shipRows[i]
+    if fr then return fr end
+    fr = CreateFrame("Frame", nil, frame)
+    fr:SetHeight(SUB_H)
+    local bg = fr:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints(); bg:SetColorTexture(0.25, 0.75, 0.70, 0.08)
+    fr.fill = fr:CreateTexture(nil, "ARTWORK")
+    fr.fill:SetPoint("TOPLEFT"); fr.fill:SetPoint("BOTTOMLEFT")
+    fr.value = fr:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    fr.value:SetPoint("RIGHT", -6, 0); fr.value:SetJustifyH("RIGHT")
+    fr.label = fr:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    fr.label:SetPoint("LEFT", 4, 0); fr.label:SetPoint("RIGHT", fr.value, "LEFT", -6, 0)
+    fr.label:SetJustifyH("LEFT"); fr.label:SetWordWrap(false)
+    Draggable(fr, frame)
+    fr:SetScript("OnEnter", function(self)
+        if not self.at then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); spend.ShipTip(nil, self.at); GameTooltip:Show()
+    end)
+    fr:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    fr:SetScript("OnMouseUp", spend.ShipClick)
+    spend.shipRows[i] = fr
+    return fr
+end
+-- a click on the boat's row or a line under it: list the other ships close by, or not
+function spend.ShipClick(self, button)
+    if self.dragging then self.dragging = nil; return end
+    if button ~= "LeftButton" or spend.FlightNow() or spend.CampNow() then return end
+    local cur = spend.ShipNow()
+    if not cur or #spend.ShipOthers(cur) == 0 then return end
+    db.shipsOpen = not db.shipsOpen
+    GameTooltip:Hide()
+    Layout()
+end
+function spend.ShipPaint(fr, at, more)
+    local label, value, pct, known = spend.ShipText(at, more)
     if not (fr and label and spend.flightLaid) then return end
     fr.label:SetText(label)
     spend.SetApprox(fr.value, "|cff7fd8d0" .. value .. "|r", not known, 0.5, 0.85, 0.82)
@@ -7917,8 +8006,9 @@ function spend.ShipRow()
     fr.fill:SetWidth(math.max(1, (fr:GetWidth() or 200) * pct))
     fr.fill:Show()
 end
-function spend.ShipTip(more)
-    local cur, _, known, here = spend.ShipAway()
+function spend.ShipTip(more, at)
+    local cur, _, known, here
+    if at then cur, _, known, here = spend.ShipAt(at) else cur, _, known, here = spend.ShipAway() end
     if not cur then return end
     local r = cur.r
     if cur.len then
@@ -7933,14 +8023,14 @@ function spend.ShipTip(more)
     TipLine("Trip to " .. spend.ShipTo(r, cur.i, true), Dur((to.arrive - cur.stop.arrive - cur.stop.stay) % r.period))
     TipLine("Stays at the dock", Dur(cur.stop.stay))
     TipLine("Comes by every", string.format("%d:%02d", math.floor(r.period / 60), math.floor(r.period % 60)))
-    for _, o in ipairs(spend.ShipList()) do -- the other ships close by
-        for i, st in ipairs(o.stops) do
-            if st ~= cur.stop and st.map == cur.stop.map and (st.x - cur.stop.x) ^ 2 + (st.y - cur.stop.y) ^ 2 < 300 ^ 2 then
-                local left, sure = spend.ShipLeft(o, st)
-                TipLine(o.kind .. " to " .. spend.ShipTo(o, i), left and string.format("%s%d:%02d", sure and "" or "~", math.floor(left / 60), math.floor(left % 60)) or "at the dock")
-            end
+    local others = spend.ShipOthers(cur)
+    for _, o in ipairs(at and {} or others) do -- the other ships close by
+        local _, left, sure, there = spend.ShipAt(o)
+        if left then
+            TipLine(o.r.kind .. " to " .. spend.ShipTo(o.r, o.i), (there and "leaves in " or "") .. string.format("%s%d:%02d", sure and "" or "~", math.floor(left / 60), math.floor(left % 60)))
         end
     end
+    if not more and #others > 0 then GameTooltip:AddLine(db.shipsOpen and "Click to hide the other ships close by." or "Click to list the other ships close by.", 0.6, 0.6, 0.6, true) end
 end
 
 -- Sleeping bag timer. Lying in a WoW Forever sleeping bag gives you the "Resting" buff, and each minute in it
