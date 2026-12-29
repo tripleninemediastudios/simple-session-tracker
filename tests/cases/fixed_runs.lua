@@ -103,3 +103,22 @@ test("straight from a finished battleground into the same one: two runs, two res
     Warsong(); Advance(60); Win(); Go("Stormwind City")
     check("runs", #db.history, 2); check("wins", db.session.wins, 2)
 end)
+
+test("the last boss's XP, kill and loot count in the cleared run, trash after it doesn't", function()
+    Login(); W.items["Boss Axe"] = { id = 9101, sell = 500 }; W.items["Linen Cloth"] = { id = 2589, sell = 13 }
+    local S = { kind = "party", id = 34 }
+    Zone("The Stockade", S); Kill("Test Inmate", 50); Advance(60)
+    for id = 2756, 2760 do Fire("ENCOUNTER_END", id, "Boss " .. id, 1, 5, 1) end
+    local run = db.history[1]; local time_ = run.elapsed
+    check("saved", db.run, nil)
+    Kill("Test Boss", 200); Advance(20)
+    local function Loot(mob, item) W.target = { name = mob, dead = true }; Fire("LOOT_OPENED"); LootItem(item); Fire("LOOT_CLOSED"); Advance(3) end
+    Reload(); Loot("Test Boss", "Boss Axe"); run = db.history[1]
+    check("XP", run.xp, 250); check("kills", run.kills, 2); check("loot", run.loot, 500); check("time as it was", run.elapsed, time_)
+    Kill("Test Inmate", 50); Loot("Test Inmate", "Linen Cloth")
+    check("trash XP", run.xp, 250); check("trash loot", run.loot, 500)
+    Loot("Test Boss", "Boss Axe"); check("the boss again: still counts", run.loot, 1000)
+    check("session has it all", db.session.loot, 1013); check("lines agree", db.session.xp, 300)
+    Zone("Stormwind City"); Advance(5); LootItem("Boss Axe"); check("not outside", run.loot, 1000)
+    Zone("The Stockade", S); Loot("Test Boss", "Boss Axe"); check("not the next run's", run.loot, 1000)
+end)

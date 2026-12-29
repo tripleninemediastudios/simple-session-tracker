@@ -1074,14 +1074,18 @@ do
         Add("ahPost", name, math.max(1, tonumber(stacks) or 1))
         spend.Tag("Auction deposits", nil, function(amt) Add("ahDep", name, amt); spend.Det("Auction deposits", name, amt, 1) end)
     end
-    function ah.Bought(name, count)
-        name = Name(name)
-        Add("ahBuyN", name, tonumber(count) or 1)
-        spend.Tag("Auction purchases", nil, function(amt) Add("ahBuy", name, amt) end)
+    -- counted once its gold leaves: a buy or bid that fails (somebody was faster) leaves nothing behind
+    local function Paid(price, onTake)
+        spend.Tag("Auction purchases", price and price > 0 and price or nil, onTake)
+        spend.tags[#spend.tags].once = true -- raising your own bid can cost less than the price: nothing more follows
     end
-    -- bids are settled within 2 days on any auction length; drop ones whose mail never got counted
+    function ah.Bought(name, count, price)
+        name = Name(name)
+        Paid(price, function(amt) Add("ahBuy", name, amt); Add("ahBuyN", name, tonumber(count) or 1) end)
+    end
+    -- bids are settled within 2 days on any auction length, and their mail waits up to 30 days; drop ones never counted
     function ah.PruneBids()
-        local cut = time() - 3 * 86400
+        local cut = time() - 33 * 86400
         for i = #db.ahBids, 1, -1 do
             if (db.ahBids[i].t or 0) < cut then table.remove(db.ahBids, i) end
         end
@@ -1095,7 +1099,7 @@ do
             name, count, buyout = r[1], r[3], r[10]
         end
         bid = tonumber(bid) or 0
-        if buyout and buyout > 0 and bid >= buyout then return ah.Bought(name, count or 1) end
+        if buyout and buyout > 0 and bid >= buyout then return ah.Bought(name, count or 1, bid) end
         ah.BidPlaced(name, count, bid)
     end
     -- the newer auction house: a bid under the buyout price is a plain bid; anything SST can't tell counts as a buy
@@ -1109,12 +1113,13 @@ do
             ah.PruneBids()
             return ah.BidPlaced(name, spend.Num(info.quantity), bid)
         end
-        ah.Bought(name, math.max(1, info and spend.Num(info.quantity) or 1))
+        ah.Bought(name, math.max(1, info and spend.Num(info.quantity) or 1), bid)
     end
     function ah.BidPlaced(name, count, bid)
-        spend.Tag("Auction purchases")
-        table.insert(db.ahBids, { name = Name(name), amount = bid, count = count or 1, t = time() })
-        for i = #db.ahBids, 51, -1 do table.remove(db.ahBids, 1) end
+        Paid(bid, function()
+            table.insert(db.ahBids, { name = Name(name), amount = bid, count = count or 1, t = time() })
+            for i = #db.ahBids, 51, -1 do table.remove(db.ahBids, 1) end
+        end)
     end
     function ah.Cancelled(name)
         name = Name(name)
@@ -1163,6 +1168,12 @@ do
             money = spend.Num(money) or 0
             PopBid(Name(item), money > 0 and money or spend.SnapMoney(subject, i))
             Each(function(t) t.ahOutbid = (t.ahOutbid or 0) + 1 end)
+            return
+        end
+        item = subject:match(ah.REMOVED)
+        if item then -- with gold: your bid back, the seller canceled (without: your own auction)
+            money = spend.Num(money) or 0
+            if money > 0 then PopBid(Name(item), money) end
             return
         end
         item = subject:match(ah.WON)
@@ -2559,17 +2570,23 @@ local function OnMoneyChanged()
             spend.Try("net gold", spend.Det, "Repairs", spend.ZoneName(), repair, 1)
         end
         local now, keep = GetTime(), {}
-        -- a waiting tag for exactly this amount goes first (a buy that failed can't take the next one's gold)
+        -- a waiting tag for exactly this amount goes first, else the oldest that isn't for more (a buy that failed
+        -- can't take the next one's gold)
+        local first
         for n, tag in ipairs(spend.tags) do
-            if tag.amount == rest and now <= tag.untilT then table.insert(spend.tags, 1, table.remove(spend.tags, n)) break end
+            if now <= tag.untilT then
+                if tag.amount == rest then first = n break end
+                if not first and (tag.amount or 0) <= rest then first = n end
+            end
         end
+        if first then table.insert(spend.tags, 1, table.remove(spend.tags, first)) end
         for _, tag in ipairs(spend.tags) do
             if rest > 0 and now <= tag.untilT then
                 local take = tag.amount and math.min(tag.amount, rest) or rest
                 parts[#parts + 1] = { tag.label, take }
                 if tag.onTake then tag.onTake(take) end
                 rest = rest - take
-                if tag.amount and tag.amount > take then tag.amount = tag.amount - take; keep[#keep + 1] = tag end
+                if tag.amount and tag.amount > take and not tag.once then tag.amount = tag.amount - take; keep[#keep + 1] = tag end
             elseif now <= tag.untilT then
                 keep[#keep + 1] = tag
             end
@@ -3488,10 +3505,12 @@ local function RowTip(r)
         TipLine("Canceled", SumTbl(s.ahCan))
         TipLine("Outbid", s.ahOutbid or 0)
         spend.ah.PruneBids()
-        if IsLive() and #db.ahBids > 0 then
-            local sum = 0
-            for _, b in ipairs(db.ahBids) do sum = sum + b.amount end
-            TipLine("Bids waiting", #db.ahBids .. "  |cff999999(" .. Money(sum, true) .. ")|r")
+        local sum, n = 0, 0
+        for _, b in ipairs(db.ahBids) do -- older than 3 days: settled, its mail just isn't taken yet
+            if (b.t or 0) > time() - 3 * 86400 then sum, n = sum + b.amount, n + 1 end
+        end
+        if IsLive() and n > 0 then
+            TipLine("Bids waiting", n .. "  |cff999999(" .. Money(sum, true) .. ")|r")
         end
     else
         local ok, err = pcall(spend.MoreTip, k)
@@ -5217,6 +5236,29 @@ do
         run.finalOut = nil
         db.cleared = { id = run.id, name = run.name, at = time(), bosses = run.bosses }
         FinishRun()
+    end
+    -- a cleared run is saved the moment its last boss dies, before you've looted it: what that boss gives (XP and kill
+    -- in the next seconds, its loot in the next minutes) still goes to the run, as long as you're inside. Its time
+    -- doesn't change, and trash killed after the clear stays out, with its loot.
+    function spend.ClearedRun(within)
+        local c = db.cleared
+        local run = c and db.history[1]
+        if not (run and run.cleared and run.id == c.id and c.at and run.ended == c.at and IsInInstance()) then return nil end
+        return time() - c.at <= within and run or nil
+    end
+    function spend.TailKill(mob, fn, within)
+        local run = spend.ClearedRun(within)
+        if run then return fn(run) end
+        if db.cleared then
+            db.cleared.skip = db.cleared.skip or {}
+            db.cleared.skip[mob or "?"] = true
+        end
+    end
+    function spend.TailLoot(src, fn)
+        local run = spend.ClearedRun(300)
+        local skip = run and db.cleared.skip
+        if not run or skip and (skip[src] or skip["?"] or src == SRC_GROUP) then return end
+        fn(run)
     end
     -- a boss this run already killed is up again, and you've been outside since: a new copy (someone reset
     -- it). The old run is saved as ended when you left, and a new one starts. True when that happened.
@@ -8582,7 +8624,7 @@ local function OnLoot(msg)
     -- only are when their killing blow was seen (MobKills), else their loot would pile up on the older kills
     -- (5 minutes: a body doesn't lie there longer)
     local rated = not quest and (prof or GetTime() - (spend.mobXP[src] or -300) < 300)
-    Each(function(t)
+    local function Count(t)
         t.items = t.items + count
         -- saved before auction values: start from the vendor value so far
         t.lootAH = (t.lootAH or t.loot) + aval
@@ -8625,7 +8667,9 @@ local function OnLoot(msg)
             table.sort(t.best, function(a, b) return a.v > b.v end)
             while #t.best > 3 do table.remove(t.best) end
         end
-    end)
+    end
+    Each(Count)
+    if not quest then spend.TailLoot(src, Count) end
     local ok, err = pcall(spend.FarmGoalCheck, itemName) -- quest items too: they count in the goal's progress
     if not ok then spend.Oops("farm goal", err) end
 end
@@ -8797,10 +8841,12 @@ function spend.MobKills(d)
         end
     end)
     if name then spend.mobXP[name] = GetTime() end
-    Each(function(t)
+    local function Count(t)
         t.kills = t.kills + extra
         if name then t.src.kills[name] = (t.src.kills[name] or 0) + extra end
-    end)
+    end
+    Each(Count)
+    spend.TailKill(name, Count, 8) -- (the killing blow total is read some seconds later)
 end
 
 function spend.HonorCurrency()
@@ -9049,7 +9095,12 @@ ev:SetScript("OnEvent", function(_, event, ...)
         if cur == lastXP or cur > lastXP and max == lastMaxXP then gain = cur - lastXP
         else gain = (lastMaxXP - lastXP) + cur end -- leveled up (also when more XP than before is left over)
         lastXP, lastMaxXP = cur, max
-        if gain > 0 then Each(function(t) t.xp = t.xp + gain end) end
+        if gain > 0 then
+            local function Count(t) t.xp = t.xp + gain end
+            Each(Count)
+            local run = spend.ClearedRun(3)
+            if run then Count(run) end
+        end
     elseif event == "CHAT_MSG_COMBAT_XP_GAIN" then
         local mob, amount = spend.Match((...), KILL_P)
         amount = tonumber(amount)
@@ -9059,12 +9110,14 @@ ev:SetScript("OnEvent", function(_, event, ...)
             spend.pvp.xpk, spend.pvp.xpkAt = (spend.pvp.xpk or 0) + 1, GetTime() -- this kill is counted: the killing blow check skips it
             spend.mobXP[mob] = GetTime()
             spend.RunStart()
-            Each(function(t)
+            local function Count(t)
                 t.kills = t.kills + 1
                 t.killXP = t.killXP + amount
                 AddTo(t.src.xp, mob, amount)
                 AddTo(t.src.kills, mob, 1)
-            end)
+            end
+            Each(Count)
+            spend.TailKill(mob, Count, 3)
         end
     elseif event == "CHAT_MSG_MONEY" then
         -- "You loot 1 Gold, 2 Silver" or "Your share of the loot is ...": only your own coin
@@ -9075,10 +9128,12 @@ ev:SetScript("OnEvent", function(_, event, ...)
         local looted = share or msg:find(LOOT_PREFIX) ~= nil
         if coin > 0 and (looted or not QuestItemWindow()) then
             local src = share and SRC_GROUP or CurrentLootSource()
-            Each(function(t)
+            local function Count(t)
                 t.coin = t.coin + coin
                 AddTo(t.src.coin, src, coin)
-            end)
+            end
+            Each(Count)
+            spend.TailLoot(src, Count)
         end
     elseif event == "CHAT_MSG_LOOT" then
         OnLoot((...))
