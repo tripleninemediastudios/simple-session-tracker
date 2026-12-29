@@ -355,6 +355,31 @@ test("nearby boats: open, with a flight, a fight, no Time row, a small window, h
     local r = Ship("stormwind-auberdine"); Until(r, r.stops[1], 60, 1); Sail(r.stops[1], 6); check("on board: only the trip", #Listed(), 0)
     check("the trip", Row_():find("arrives", 1, true) ~= nil, true)
 end)
+test("nearby boats: a campfire, sleeping bag or crafting doesn't hide the boat", function()
+    Start(6548, 942, 1)
+    local camp, craft
+    local campCur, craftNow, craftText = spend.CampCur, spend.CraftNow, spend.CraftText
+    spend.CampCur = function() return camp end
+    spend.CraftNow = function() return craft end
+    spend.CraftText = function() return "Crafting", "0:10", 0.5 end
+    local boat = Row_(); check("+2", boat:find("+2", 1, true) ~= nil, true); check("one bar", #Listed(), 0)
+    local function Set(fire, make) camp, craft = fire and { fire = true, start = GetTime(), len = 60 } or nil, make and {} or nil; Advance(2) end
+    for _, w in ipairs({ { "By the campfire", true }, { "Crafting", false, true } }) do
+        Set(w[2], w[3])
+        check(w[1], Row_():find(w[1], 1, true), 1); check("the boat under it", #Listed(), 1)
+        check("with +2", Listed()[1]:find("^Boat[^:]*%+2:") ~= nil, true)
+        W.Script(spend.shipRows[1], "OnEnter"); check("its tooltip", Plain(table.concat(GameTooltip._lines, "\n")):find("Boat to", 1, true) ~= nil, true)
+        Click(); check("a click on the timer does nothing", db.shipsOpen, false)
+        local function Line() W.Script(spend.shipRows[1], "OnMouseDown", "LeftButton"); W.Script(spend.shipRows[1], "OnMouseUp", "LeftButton"); Advance(1) end
+        Line(); check("opened: boat and two more", #Listed(), 3); check("no +2", Listed()[1]:find("+2", 1, true), nil)
+        Set(); check("timer done: back to the bar", Row_():find("^Boat") ~= nil, true); check("two more", #Listed(), 2)
+        Set(w[2], w[3]); check("again", #Listed(), 3); Line(); check("closed", #Listed(), 1)
+        W.flying = true; Advance(3); check("not on a flight", #Listed(), 0); W.flying = false; Advance(3)
+        db.shipTimer = false; Advance(2); check("boats off", #Listed(), 0); db.shipTimer = true; Advance(2)
+        Set(); check("all as before", #Listed(), 0); check("the bar", Row_():find("+2", 1, true) ~= nil, true)
+    end
+    spend.CampCur, spend.CraftNow, spend.CraftText = campCur, craftNow, craftText
+end)
 test("nearby boats: a ride is only timed from the dock itself", function()
     Start(6548 + 120, 942, 1) -- in sight, not on the pier
     local r = Ship("stormwind-auberdine"); Until(r, r.stops[1], 60, 4)
