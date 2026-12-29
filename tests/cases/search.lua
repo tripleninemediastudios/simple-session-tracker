@@ -133,3 +133,37 @@ test("search: a full date without leading zeros", function()
     check("11/2/2026", Find("11/2/2026"), "Found 1"); check("01/02/2026", Find("01/02/2026"), "Found 1")
     check("still typing", Find("1/2/"), "Found 2"); check("half a year", Find("1/2/20"), "Found 2")
 end)
+
+test("search: a number is found on its own, not inside a longer one", function()
+    Login()
+    db.visits = { Visit("Westfall", At(2026, 3, 4), { ["Token 121 of 12"] = 1 }), Visit("Duskwood", At(2026, 3, 5), { ["Token 121"] = 1, ["Mark 312"] = 1 }), Visit("Wetlands", At(2026, 11, 12)) }
+    check("12", Find("12"), "Found 2"); check("not in 121 or 312", Line("Duskwood"), nil)
+    check("three digits: any place", Find("121"), "Found 2"); check("1/2 isn't in 11/12", Find("1/12"), "Nothing found")
+    check("a year being typed", Find("11/12/2"), "Found 1"); check("not from inside a month", Find("1/12/2"), "Nothing found")
+end)
+
+test("the opened XP list is kept while nothing changes, and stays right", function()
+    Login()
+    for i = 1, 80 do Kill("Boar " .. i, 100 + i) end
+    GainXP(150); Advance(1) -- not from a kill
+    db.expanded = "xp"; _SST.Render()
+    local function Order()
+        local last, n = math.huge, 0
+        for _, f in ipairs(W.frames) do
+            local e = rawget(f, "entry")
+            if e and f:IsShown() then check("biggest first", e.v <= last, true); last = e.v; n = n + 1 end
+        end
+        return n
+    end
+    check("lines", Order() > 5, true)
+    collectgarbage("collect"); collectgarbage("stop")
+    local at = collectgarbage("count")
+    for _ = 1, 50 do _SST.Render() end
+    local each = (collectgarbage("count") - at) / 50
+    collectgarbage("restart")
+    check("little to clean up each second", each < 6, true)
+    Kill("Boar 3", 5000); Advance(1)
+    local top
+    for _, f in ipairs(W.frames) do local e = rawget(f, "entry"); if e and f:IsShown() and not (top and top.v >= e.v) then top = e end end
+    check("a new kill moves up", top.name, "Boar 3"); check("its total", top.v, 5103); Order()
+end)

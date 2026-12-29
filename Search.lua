@@ -41,11 +41,13 @@ local function Num(v) return spend.Seen(v) and type(v) == "number" and v >= 0 an
 
 -- the texts one entry is found by. Any part can be missing (saved by an older version).
 local function Build(e, kind)
-    local names, nums = {}, {}
+    local names, nums, had = {}, {}, {}
     local function Name(v) if Text(v) then names[#names + 1] = v end end
     local function Keys(t)
         if type(t) ~= "table" then return end
-        for k in pairs(t) do if type(k) == "string" and not GENERIC[k] then names[#names + 1] = k end end
+        for k in pairs(t) do -- one item or mob is in several of these lists: once is enough
+            if type(k) == "string" and not GENERIC[k] and not had[k] then had[k] = true; names[#names + 1] = k end
+        end
     end
     Name(e.name)
     Keys(e.zones)
@@ -104,14 +106,25 @@ warm:SetScript("OnUpdate", function()
     if not ok then warm:Hide(); spend.Oops("search", err) end
 end)
 
+-- is this number or month/day in the text on its own, not as a part of a longer number? open: more digits may follow.
+-- (the same as the pattern "%f[%d]" .. w .. "%f[%D]", which takes far longer over a whole history)
+local function Whole(text, w, open)
+    local from, to = text:find(w, 1, true)
+    while from do
+        if not (from > 1 and text:find("^%d", from - 1)) and (open or not text:find("^%d", to + 1)) then return true end
+        from, to = text:find(w, from + 1, true)
+    end
+    return false
+end
+
 local function Matches(e, kind)
     if type(e) ~= "table" then return false end
     local c = Entry(e, kind)
     for _, w in ipairs(words) do
         if w.day then -- one or two digits: a whole number, so "dec 2" isn't every day in 2026
-            if not c[1]:find(w.day) then return false end
+            if not Whole(c[1], w.t) then return false end
         elseif w.date then -- the same for month/day: "1/2" isn't 11/25
-            if not c[2]:find(w.date) then return false end
+            if not Whole(c[2], w.t, w.open) then return false end
         elseif not (c[1]:find(w.t, 1, true) or c[2]:find(w.t, 1, true)) then return false end
     end
     return true
@@ -130,9 +143,8 @@ local function SetQuery(t)
     query, words = t, {}
     for w in Lower(t):gmatch("[^ ]+") do
         w = w:gsub(",+$", "") -- "Dec 28, 2026"
-        local whole = "%f[%d]" .. w .. "%f[%D]"
-        local full = w:find("^%d%d?/%d%d?/%d*$") and "%f[%d]" .. w -- with a year, maybe still being typed
-        if w ~= "" then words[#words + 1] = { t = w, day = w:find("^%d%d?$") and whole, date = w:find("^%d%d?/%d%d?$") and whole or full } end
+        local full = w:find("^%d%d?/%d%d?/%d*$") ~= nil -- with a year, maybe still being typed
+        if w ~= "" then words[#words + 1] = { t = w, day = w:find("^%d%d?$") ~= nil, date = full or w:find("^%d%d?/%d%d?$") ~= nil, open = full } end
     end
     wipe(pages)
 end

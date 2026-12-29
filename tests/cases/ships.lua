@@ -166,6 +166,14 @@ test("boats: loop lengths known from the classic game", function()
         ["gromgol-orgrimmar"] = 303466, ["gromgol-undercity"] = 335297 }) do near(id, Ship(id).period * 1000, ms, 0.01) end
 end)
 
+test("boats: Feathermoon Stronghold is the dock on the island, west of The Forgotten Coast", function()
+    Login()
+    local y = {}
+    for _, st in ipairs(Ship("feathermoon").stops) do y[st.area] = st.y; y[st.name] = st.y end -- a higher y is further west
+    check("by name", y["Feathermoon Stronghold"] > y["The Forgotten Coast"], true)
+    check("by area", y[1116] > y[1108], true)
+end)
+
 test("boats: every loop adds up", function()
     Login()
     for _, s in ipairs(SimpleSessionTrackerShips) do
@@ -410,4 +418,40 @@ test("nearby zeppelins: two at each tower, the same way", function()
         Click(); check("listed", #Listed(), 1); check("a zeppelin", Listed()[1]:find("Zeppelin", 1, true), 1); Click(); check("hidden", #Listed(), 0)
         local cur = spend.ship.cur; Until(cur.r, cur.stop, 20); Advance(1); check("leaves", Row_():find("Zeppelin leaves +1:", 1, true), 1)
     end
+end)
+test("boats: walking along the deck as it leaves never sets a wrong time", function()
+    Start(-3905, -586, 0)
+    local r = Ship("menethil-theramore"); local st = r.stops[1]
+    local function Walk(from, to, dir) -- walks from second `from` to `to` after it leaves (off: 0)
+        acct.ships, spend.ship.ride = nil, nil
+        At(st.x, st.y, 0); Advance(5); Until(r, st, 60)
+        local t0, w = W.t, 0
+        while W.t - t0 < 14 do
+            local t = W.t + 0.5 - t0
+            if t > from and t <= to then w = w + 3.5 * dir end
+            At(st.x + t * t / 2 + w, st.y, 0); Advance(0.5)
+        end
+        local c = acct.ships and acct.ships[r.id]
+        near("off by nothing, " .. from .. " to " .. to, c and c.err or 0, 0, 1.6)
+        return c
+    end
+    Walk(0, 5, 1); Walk(1, 6, 1); Walk(-1, 4, 1); Walk(7, 12, -1); Walk(3, 8, -1)
+    check("stood still again: timed", Walk(0, 3, 1) ~= nil, true)
+    check("stood still all the time: timed", Walk(0, 0, 1) ~= nil, true)
+end)
+test("nearby boats: crafting one at a time doesn't make the boat jump between two places", function()
+    Start(6548, 942, 1)
+    local cast
+    local real = UnitCastingInfo
+    UnitCastingInfo = function() if cast and GetTime() < cast + 2 then return "Linen Bandage", nil, nil, cast * 1000, (cast + 2) * 1000 end end
+    for i = 1, 3 do
+        spend.CraftQueue("Linen Bandage", 1); cast = GetTime(); Advance(2)
+        check("crafting " .. i, Row_():find("Crafting", 1, true), 1); check("the boat under it " .. i, #Listed(), 1)
+        spend.CraftQueueDone("Linen Bandage"); Advance(1)
+        check("still there " .. i, Row_():find("Crafting", 1, true), 1); check("finished " .. i, Plain(spend.flightRow.value:GetText()), "0:00")
+        spend.CraftQueue("Linen Bandage", 1); Advance(0.5); check("asked for the next " .. i, #Listed(), 1)
+    end
+    Advance(3); check("done: the boat's own bar", Row_():find("^Boat") ~= nil, true); check("no line", #Listed(), 0)
+    spend.CraftQueue("Linen Bandage", 1); Advance(1); check("no mats: never shown", Row_():find("^Boat") ~= nil, true)
+    UnitCastingInfo = real
 end)
