@@ -222,3 +222,21 @@ test("flights: a longer way never gets into the flight log for the shorter one",
     near("shared with your others", acct.flights2 and acct.flights2["Ironforge > Lakeshire via Stormwind"] or 0, 309, 2)
     Lakeshire(200, STEPPES); near("the usual way", acct.flightLog and acct.flightLog[key] or 0, 200, 2)
 end)
+
+test("flights: one that ended at a stop on the way isn't the whole flight's time", function()
+    local ROUTE_ = "Booty Bay > Ironforge"
+    Login({ char = { myFlights = { [ROUTE_] = 220 } }, account = { flights2 = { [ROUTE_] = 220 } } }) -- saved like that before
+    local function Fly2(sec)
+        W.taxi = { { name = "Booty Bay, Stranglethorn", type = "CURRENT" }, { name = "Stormwind, Elwynn", type = "REACHABLE" }, { name = "Ironforge, Dun Morogh", type = "REACHABLE", way = { 2, 3 } } }
+        TakeTaxiNode(3); Advance(2); W.flying = true; Advance(2); local f = spend.flight.cur; Advance(sec - 2); W.flying = false; Advance(2)
+        return f
+    end
+    near("its legs, not the 220", Fly2(220).len, 471, 5); check("ended in Stormwind: not saved", db.myFlights[ROUTE_ .. " via Stormwind"], nil)
+    Fly2(220); check("nor the second time", db.myFlights[ROUTE_ .. " via Stormwind"], nil)
+    Fly2(450); near("a whole one is", db.myFlights[ROUTE_ .. " via Stormwind"] or 0, 450, 2)
+end)
+
+test("flights: far off the built-in time is believed the second time", function()
+    Login(); Fly(120); check("once", db.myFlights and db.myFlights[ROUTE], nil)
+    Fly(121); near("twice", db.myFlights and db.myFlights[ROUTE] or 0, 121, 2)
+end)

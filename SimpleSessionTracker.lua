@@ -7159,17 +7159,18 @@ function spend.FlightStops(index, from)
     end
     return stops
 end
--- the flights between those stops added up, at normal speed; nil if one isn't known
+-- the flights between those stops added up, at normal speed; nil if one isn't known. Second value: the time to each stop
 function spend.FlightLegs(stops, fac)
-    local sum, ft, shared = 0, SimpleSessionTrackerFlightTimes, SimpleSessionTrackerAccountDB.flights2
+    local sum, at, ft, shared = 0, {}, SimpleSessionTrackerFlightTimes, SimpleSessionTrackerAccountDB.flights2
     local function Short(n) return n:match("^([^,]+)") or n end
     for i = 1, #stops - 1 do
         local t = ft and fac and ft[fac] and ft[fac][stops[i] .. " > " .. stops[i + 1]]
             or shared and shared[Short(stops[i]) .. " > " .. Short(stops[i + 1])]
         if not t then return nil end
         sum = sum + t
+        if i < #stops - 1 then at[i] = sum end
     end
-    return sum
+    return sum, at
 end
 -- can a time saved without its way be this way's? Passing a stop is quicker than landing there, never slower.
 function spend.FlightFits(t, legs) return not legs or t > legs * 0.7 and t < legs * 1.15 end
@@ -7487,7 +7488,8 @@ function spend.FlightTick()
                 local via = {}
                 for i = 2, #p.stops - 1 do via[#via + 1] = p.stops[i]:match("^([^,]+)") or p.stops[i] end
                 cur.via = table.concat(via, ", ")
-                legs = spend.FlightLegs(p.stops, fac)
+                legs, cur.at = spend.FlightLegs(p.stops, fac)
+                cur.legs, cur.sc = legs and legs * sc, sc
             end
             local way = cur.via and route .. " via " .. cur.via or route
             local function Find(t, speed) -- this way's own time, else the unlabeled one if it fits
@@ -7505,7 +7507,7 @@ function spend.FlightTick()
             if base and not spend.FlightFits(base, legs) then base, cur.other = nil, true end
             local fe = SimpleSessionTrackerFlightEstimates
             local est = fe and fac and fe[fac] and p.full and fe[fac][p.full]
-            if est and not spend.FlightFits(est, legs) then est = nil end
+            if est and not spend.FlightFits(est, legs) then est, cur.other = nil, true end
             local old = acct.flights and acct.flights[route]
             if old and not spend.FlightFits(old, legs) then old = nil end
             -- normal speed, to learn this character's speed from: the built-in time, or a shared time another
@@ -7555,13 +7557,7 @@ function spend.FlightTick()
             local ok
             if not route or t <= 10 then ok = false -- no name for the route, or too short to be a whole flight
             elseif f.mine then
-                -- this character's own time: within 25%, or two flights in a row that agree replace it
-                ok = math.abs(t - f.len) < f.len * 0.25
-                if not ok then
-                    db.flightMiss = db.flightMiss or {}
-                    local prev = db.flightMiss[route]
-                    if prev and math.abs(t - prev) < prev * 0.1 then ok = true else db.flightMiss[route] = t end
-                end
+                ok = math.abs(t - f.len) < f.len * 0.25 -- this character's own time: within 25%
             elseif f.len and (f.known or f.rev or f.old or f.like or f.sum) then
                 ok = t > f.len * 0.4 and t < f.len * 2.5 -- a built-in or estimated time can be quite wrong
             elseif f.len then
@@ -7569,6 +7565,17 @@ function spend.FlightTick()
                 ok = not learned or math.abs(t - f.len) < f.len * 0.5
             else
                 ok = true
+            end
+            -- far off a time that's known, or off its legs: most likely it ended at a stop on the way. Two such flights
+            -- in a row that agree are believed after all (then the known time was wrong), unless it's the time to such a stop
+            if ok and f.known and not f.mine and not (t > f.len * 0.7 and t < f.len * 1.4) then ok = false end
+            if ok and not spend.FlightFits(t, f.legs) then ok = false end
+            local stopped
+            for _, at in ipairs(f.legs and not ok and f.at or {}) do if math.abs(t - at * f.sc) < at * f.sc * 0.12 then stopped = true end end
+            if not ok and not stopped and route and t > 10 and f.len and (f.known or f.legs) then
+                db.flightMiss = db.flightMiss or {}
+                local prev = db.flightMiss[route]
+                if prev and math.abs(t - prev) < prev * 0.1 then ok = true else db.flightMiss[route] = t end
             end
             if ok then
                 if db.flightMiss then db.flightMiss[route] = nil end
