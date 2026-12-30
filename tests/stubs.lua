@@ -413,7 +413,10 @@ BuyTrainerService, PurchaseSlot, BuyStableSlot, ConfirmTalentWipe, BuyGuildChart
 function NumTaxiNodes() return #W.taxi end
 function TaxiNodeName(i) return W.taxi[i] and W.taxi[i].name end
 function TaxiNodeGetType(i) return W.taxi[i] and W.taxi[i].type end
-function GetNumRoutes() return 0 end
+function GetNumRoutes(i) local w = W.taxi[i] and W.taxi[i].way; return w and #w or 0 end -- way: the slots it passes, itself last
+function TaxiGetNodeSlot(i, r, source) if source then return r > 1 and W.taxi[i].way[r - 1] or 1 end return W.taxi[i].way[r] end
+function TaxiGetSrcX() return 0 end
+TaxiGetSrcY, TaxiGetDestX, TaxiGetDestY = TaxiGetSrcX, TaxiGetSrcX, TaxiGetSrcX
 TakeTaxiNode = noop
 
 -- mail. W.zeroOnTake: the header reads 0 gold the moment a take is asked for, before the gold lands

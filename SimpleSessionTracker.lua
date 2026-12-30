@@ -7145,6 +7145,35 @@ function spend.FlightName(i)
     return spend.Seen(n) and (n:match("^([^,]+)") or n) or nil
 end
 
+-- the places a flight passes on its way, start and end included (full names); nil if the game doesn't say.
+-- Two characters can fly from A to B different ways: it depends on the flight points each one knows.
+function spend.FlightStops(index, from)
+    local n = GetNumRoutes and GetNumRoutes(index) or 0
+    if n < 2 or not TaxiGetNodeSlot then return nil end
+    local stops = { from }
+    for r = 1, n do
+        local slot = TaxiGetNodeSlot(index, r, false)
+        local name = spend.Seen(slot) and type(slot) == "number" and slot > 0 and TaxiNodeName(slot)
+        if not (spend.Seen(name) and type(name) == "string" and name ~= "") then return nil end
+        stops[#stops + 1] = name
+    end
+    return stops
+end
+-- the flights between those stops added up, at normal speed; nil if one isn't known
+function spend.FlightLegs(stops, fac)
+    local sum, ft, shared = 0, SimpleSessionTrackerFlightTimes, SimpleSessionTrackerAccountDB.flights2
+    local function Short(n) return n:match("^([^,]+)") or n end
+    for i = 1, #stops - 1 do
+        local t = ft and fac and ft[fac] and ft[fac][stops[i] .. " > " .. stops[i + 1]]
+            or shared and shared[Short(stops[i]) .. " > " .. Short(stops[i + 1])]
+        if not t then return nil end
+        sum = sum + t
+    end
+    return sum
+end
+-- can a time saved without its way be this way's? Passing a stop is quicker than landing there, never slower.
+function spend.FlightFits(t, legs) return not legs or t > legs * 0.7 and t < legs * 1.15 end
+
 function spend.FlightTaken(index)
     spend.flight.gossip = nil -- picked on the flight map: not a talk-option flight
     local from, fromFull
@@ -7164,6 +7193,8 @@ function spend.FlightTaken(index)
     end)
     local map = (GetTaxiMapID and GetTaxiMapID()) or "map"
     spend.flight.pending = { from = from, to = to, full = fromFull and toFull and (fromFull .. " > " .. toFull), at = GetTime(), dist = dist > 0 and dist or nil, map = tostring(map) }
+    local ok, stops = pcall(spend.FlightStops, index, fromFull)
+    spend.flight.pending.stops = ok and stops or nil
 end
 
 -- Flights a talk option starts skip the flight map, so TakeTaxiNode never sees them: the druid-only flights
@@ -7259,6 +7290,7 @@ function spend.FlightTipText(f)
     if f.known then return "This route takes about " .. spend.Exact(f.len) .. "." end
     if f.len and f.old then return "Timed before an update: about " .. spend.Exact(f.len) .. ". It's being timed again now, so next time it's exact." end
     if f.len and f.like then return "First time on this route: about " .. spend.Exact(f.len) .. ", from the flight-map route between the same places. It's being timed now, so next time it's exact." end
+    if f.len and f.sum then return "First time this way: about " .. spend.Exact(f.len) .. ", from the flights between its stops. It's being timed now, so next time it's exact." end
     if f.len and f.rev then return "First time on this route: about " .. spend.Exact(f.len) .. ", from the flight back the other way. It's being timed now, so next time it's exact." end
     if f.len then return "First time on this route: about " .. spend.Exact(f.len) .. ", estimated from its length on the flight map. It's being timed now, so next time it's exact." end
     return "First time on this route: it's being timed now, so next time you'll see a countdown."
@@ -7448,26 +7480,44 @@ function spend.FlightTick()
             -- timed from take-off, not from clicking the destination (the 2-3 s before it would make short flights
             -- look slower than they are)
             local cur = { from = p.from, to = p.to, start = GetTime(), dist = p.dist, map = p.map, full = p.full, gossip = p.gossip, guess = p.guess, relearn = p.relearn }
+            -- a flight past other places is saved with them ("A > B via C"): times saved without that, and the
+            -- built-in ones, only count when they can be this way's
+            local legs
+            if p.stops then
+                local via = {}
+                for i = 2, #p.stops - 1 do via[#via + 1] = p.stops[i]:match("^([^,]+)") or p.stops[i] end
+                cur.via = table.concat(via, ", ")
+                legs = spend.FlightLegs(p.stops, fac)
+            end
+            local way = cur.via and route .. " via " .. cur.via or route
+            local function Find(t, speed) -- this way's own time, else the unlabeled one if it fits
+                if not t then return nil end
+                return t[way] or t[route] and spend.FlightFits(t[route] / speed, legs) and t[route] or nil
+            end
             -- 1) this character's own time (its own speed, so exact)  2) the account's shared times and
             -- 3) the built-in times (both at normal speed: sped up for this character)  4) the flight back the other
             -- way  5) a time saved before 1.5.0 (speed unknown)  6) the route's length on the flight map
             -- 4 to 6 are estimates ("~"). Anything but 1 is replaced by a real flight over a wide range.
-            local mine = db.myFlights and db.myFlights[route]
-            local shared = acct.flights2 and acct.flights2[route]
+            local mine = Find(db.myFlights, sc)
+            local shared = Find(acct.flights2, 1)
             local ft = SimpleSessionTrackerFlightTimes
             local base = ft and fac and ft[fac] and p.full and ft[fac][p.full]
+            if base and not spend.FlightFits(base, legs) then base, cur.other = nil, true end
             local fe = SimpleSessionTrackerFlightEstimates
             local est = fe and fac and fe[fac] and p.full and fe[fac][p.full]
+            if est and not spend.FlightFits(est, legs) then est = nil end
             local old = acct.flights and acct.flights[route]
+            if old and not spend.FlightFits(old, legs) then old = nil end
             -- normal speed, to learn this character's speed from: the built-in time, or a shared time another
             -- character saved (never one it saved itself: that would only agree with what it already believes)
             local me = (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?")
-            local who = acct.flights2Who and acct.flights2Who[route]
+            local who = acct.flights2Who and (acct.flights2[way] and acct.flights2Who[way] or acct.flights2Who[route])
             cur.ref = base or (shared and who and who ~= me and shared) or nil
             if mine then cur.len, cur.known, cur.mine = mine, true, true
             elseif shared then cur.len, cur.known = shared * sc, true
             elseif base then cur.len, cur.known = base * sc, true
             elseif old then cur.len, cur.old = old, true
+            elseif legs then cur.len, cur.sum = (legs - 5 * (#p.stops - 2)) * sc, true -- (no landing at the stops)
             elseif est then cur.len, cur.rev = est * sc, true
             elseif p.like and ft and ft[p.like[1]] and ft[p.like[1]][p.like[2]] then cur.len, cur.like = ft[p.like[1]][p.like[2]] * sc, true
             elseif p.dist then cur.len = p.dist * spend.FlightRate(p.map) * sc end
@@ -7500,7 +7550,7 @@ function spend.FlightTick()
                     f.to = nil
                 end
             end
-            local route = f.to and (f.from .. " > " .. f.to .. (f.gossip and " [talk]" or ""))
+            local route = f.to and (f.from .. " > " .. f.to .. (f.gossip and " [talk]" or "") .. (f.via and " via " .. f.via or ""))
             -- does it look like a whole flight (not cut short by a disconnect)?
             local ok
             if not route or t <= 10 then ok = false -- no name for the route, or too short to be a whole flight
@@ -7512,7 +7562,7 @@ function spend.FlightTick()
                     local prev = db.flightMiss[route]
                     if prev and math.abs(t - prev) < prev * 0.1 then ok = true else db.flightMiss[route] = t end
                 end
-            elseif f.len and (f.known or f.rev or f.old or f.like) then
+            elseif f.len and (f.known or f.rev or f.old or f.like or f.sum) then
                 ok = t > f.len * 0.4 and t < f.len * 2.5 -- a built-in or estimated time can be quite wrong
             elseif f.len then
                 local learned = f.map and select(2, spend.FlightRate(f.map))
@@ -7538,7 +7588,7 @@ function spend.FlightTick()
                     acct.flights2Who[route] = (UnitName("player") or "?") .. "-" .. (GetRealmName() or "?")
                     -- full names and faction, for adding routes to FlightTimes.lua (tools/merge-flights.py reads it
                     -- from your SavedVariables; it never leaves your PC)
-                    if f.full then
+                    if f.full and not f.other then -- (the list has another way: this time isn't for it)
                         acct.flightLog = acct.flightLog or {}
                         acct.flightLog[(UnitFactionGroup and UnitFactionGroup("player") or "?") .. "|" .. f.full] = tn
                     end
@@ -7560,7 +7610,7 @@ end
 function spend.FlightSave()
     local f = spend.flight.cur
     if f and not f.unknown and UnitOnTaxi and UnitOnTaxi("player") then
-        db.flightSave = { from = f.from, to = f.to, len = f.len, known = f.known, rev = f.rev, old = f.old, like = f.like, el = GetTime() - f.start, at = time() }
+        db.flightSave = { from = f.from, to = f.to, len = f.len, known = f.known, rev = f.rev, old = f.old, like = f.like, sum = f.sum, el = GetTime() - f.start, at = time() }
     else
         db.flightSave = nil
     end
@@ -7571,7 +7621,7 @@ function spend.FlightResume()
     local gap = time() - sv.at
     if gap > 6 * 3600 then return false end
     local el = sv.el + (gap < 60 and gap or 0)
-    spend.flight.cur = { from = sv.from, to = sv.to, len = sv.len, known = sv.known, rev = sv.rev, old = sv.old, like = sv.like, start = GetTime() - el, resumed = true }
+    spend.flight.cur = { from = sv.from, to = sv.to, len = sv.len, known = sv.known, rev = sv.rev, old = sv.old, like = sv.like, sum = sv.sum, start = GetTime() - el, resumed = true }
     if db.flightTimer and db.flightBar then
         local b = spend.FlightBar()
         b.text:SetText((sv.len and "" or "|cff999999(timing)|r ") .. sv.to)

@@ -188,3 +188,37 @@ end)
 test("flight tooltip: the route's time has its seconds", function()
     check("1:55 isn't about 1m", (function() Login(); return spend.FlightTipText({ known = true, len = 115 }) end)(), "This route takes about 1m 55s.")
 end)
+
+-- two ways from Ironforge to Lakeshire: over Stormwind, or past the Burning Steppes with its flight points known
+local function Lakeshire(sec, way)
+    W.taxi = { { name = "Ironforge, Dun Morogh", type = "CURRENT" }, { name = "Stormwind, Elwynn", type = "REACHABLE" },
+        { name = "Thorium Point, Searing Gorge", type = "REACHABLE" }, { name = "Morgan's Vigil, Burning Steppes", type = "REACHABLE" },
+        { name = "Lakeshire, Redridge", type = "REACHABLE", way = way } }
+    TakeTaxiNode(5); Advance(2); W.flying = true; Advance(2)
+    local f = spend.flight.cur
+    Advance(sec - 2); W.flying = false; Advance(2)
+    return f
+end
+local STORMWIND, STEPPES = { 2, 5 }, { 3, 4, 5 }
+
+test("flights: another way to the same place has its own time", function()
+    Login({ account = { flights2 = { ["Ironforge > Lakeshire"] = 201 } } })
+    local f = Lakeshire(309, STORMWIND)
+    near("over Stormwind: its legs", f.len, 309, 10); check("an estimate", f.known, nil)
+    near("timed", Lakeshire(309, STORMWIND).len, 309, 2)
+    f = Lakeshire(200, STEPPES); check("past the Steppes: the saved one", f.len, 201); check("known", f.known, true)
+    near("both kept", Lakeshire(309, STORMWIND).len, 309, 2); near("and this", Lakeshire(200, STEPPES).len, 200, 2)
+end)
+
+test("flights: a time saved for the other way is left alone", function()
+    Login({ account = { flights2 = { ["Ironforge > Lakeshire"] = 309 } } })
+    check("the built-in one", Lakeshire(200, STEPPES).len, 198)
+end)
+
+test("flights: a longer way never gets into the flight log for the shorter one", function()
+    Login({ char = { flightScale = { list = { "N", "N", "N" } } } }); Lakeshire(309, STORMWIND)
+    local key = "Alliance|Ironforge, Dun Morogh > Lakeshire, Redridge"
+    check("not over Stormwind", acct.flightLog and acct.flightLog[key], nil)
+    near("shared with your others", acct.flights2 and acct.flights2["Ironforge > Lakeshire via Stormwind"] or 0, 309, 2)
+    Lakeshire(200, STEPPES); near("the usual way", acct.flightLog and acct.flightLog[key] or 0, 200, 2)
+end)
