@@ -122,3 +122,13 @@ test("the last boss's XP, kill and loot count in the cleared run, trash after it
     Zone("Stormwind City"); Advance(5); LootItem("Boss Axe"); check("not outside", run.loot, 1000)
     Zone("The Stockade", S); Loot("Test Boss", "Boss Axe"); check("not the next run's", run.loot, 1000)
 end)
+
+test("the last boss's coin counts in the cleared run's net gold too", function()
+    Login(); Stockade(); Kill("Test Inmate", 50); Advance(60)
+    for id = 2756, 2760 do Fire("ENCOUNTER_END", id, "Boss " .. id, 1, 5, 1) end
+    local run = db.history[1]
+    Kill("Test Boss", 200); W.target = { name = "Test Boss", dead = true }; Fire("LOOT_OPENED")
+    Fire("CHAT_MSG_MONEY", "You loot 5 Silver"); SetMoney(500); Fire("LOOT_CLOSED"); Advance(3)
+    check("looted", run.coin, 500); check("net gold", run.inc["Looted coin & other"], 500)
+    check("session, once", db.session.inc["Looted coin & other"], 500)
+end)

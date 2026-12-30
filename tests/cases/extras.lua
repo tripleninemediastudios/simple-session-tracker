@@ -118,6 +118,30 @@ do
         for _, id in ipairs(BOSSES) do Down(id) end
         check("runs", #db.history, 2); check("cleared", db.history[1].cleared, true); check("no best", db.bestRuns and db.bestRuns[34], nil)
     end)
+    for _, how in ipairs({ "recording turned on inside", "a run after /sst endrun" }) do
+        test("best clear: " .. how .. " isn't from the start", function()
+            local on = how:find("recording") ~= nil
+            Login(); db.recordDungeons = not on; In(); Kill("Test Inmate", 5); Advance(600)
+            if on then db.recordDungeons = true; spend.CheckZone() else Slash("/sst endrun"); Advance(2) end
+            Kill("Test Inmate", 5); Advance(60)
+            for _, id in ipairs(BOSSES) do Down(id) end
+            check("cleared", db.history[1].cleared, true); check("no best", db.bestRuns and db.bestRuns[34], nil)
+            Out(); In(); Kill("Test Inmate", 5); Advance(300)
+            for _, id in ipairs(BOSSES) do Down(id) end
+            check("the next one is", db.bestRuns[34] and db.bestRuns[34].t, math.floor(db.history[1].elapsed))
+        end)
+    end
+    test("best clear: deleting the history forgets it", function()
+        Login(); In(); Kill("Test Inmate", 5); Advance(60)
+        for _, id in ipairs(BOSSES) do Down(id) end
+        check("saved", db.bestRuns[34] ~= nil, true)
+        StaticPopupDialogs.SIMPLESESSIONTRACKER_CLEARRUNS.OnAccept(); check("gone", db.bestRuns, nil)
+    end)
+    test("your characters: no rested XP at max level", function()
+        Login()
+        check("60", spend.AltRested({ level = 60, rested = 5000, restMax = 10000, seen = time() }), nil)
+        check("59", spend.AltRested({ level = 59, rested = 5000, restMax = 10000, seen = time() }), 0.5)
+    end)
     test("best clear: the old and new times can be told apart", function()
         Login()
         for _, way in ipairs({ 650, 630 }) do

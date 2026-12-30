@@ -2961,9 +2961,9 @@ do
     -- inn or city, a quarter of that elsewhere; at most 1.5 levels). A Legacy perk adds up to 20% to both: restRate
     -- is what this character was seen gaining in an inn (1 = normal).
     function spend.AltRested(c)
-        if not (c.rested and c.restMax and c.restMax > 0) then return nil end
+        if not (c.rested and c.restMax and c.restMax > 0) or (c.level or 0) >= MaxLevel() then return nil end -- (none at max level)
         local lv = c.rested / c.restMax
-        if c.seen and (c.level or 0) < MaxLevel() then
+        if c.seen then
             local hours = math.max(0, time() - c.seen) / 3600
             local rate = c.restRate or 1
             lv = math.max(lv, math.min(1.5 * rate, lv + hours / 8 * 0.05 * rate * (c.resting and 1 or 0.25)))
@@ -4308,6 +4308,7 @@ StaticPopupDialogs["SIMPLESESSIONTRACKER_CLEARRUNS"] = {
         wipe(db.visits)
         wipe(db.levelLog)
         wipe(db.sessions)
+        db.bestRuns = nil -- the best clears came from those runs
         SetView(db.view)
         if menu and menu:IsShown() then spend.MenuFill() end -- the list was opened again meanwhile
         print(TAG .. "history cleared.")
@@ -5094,7 +5095,8 @@ local function CheckZone()
             db.run.id = id
             db.run.pvp = pvpZone or nil
             db.run.waiting = not pvpZone or nil -- dungeon clock starts on the first kill
-            db.run.late = not pvpZone and spend.loggedOutAt and true or nil -- logged in inside: not from the start
+            -- logged in inside, recording turned on inside or the last run ended by hand: not from the start
+            db.run.late = not pvpZone and (spend.loggedOutAt or id and spend.inside == id) and true or nil
             print(TAG .. "recording " .. (pvpZone and "battleground: " or "dungeon run: ") .. db.run.name
                 .. (pvpZone and "" or " (timer starts on the first kill)") .. ". Your whole session keeps counting too.")
             if db.view == "session" then db.view = "run" end -- show the run while you're in it
@@ -5127,6 +5129,12 @@ local function CheckZone()
     SetView(db.view)
 end
 spend.CheckZone = CheckZone -- for RestoreDefaults, which is above it
+-- the game says you're somewhere else: remembers the instance you're in, so a run opened later in there isn't from the start
+function spend.ZoneChanged()
+    CheckZone()
+    local id = IsInInstance() and select(8, GetInstanceInfo()) or nil
+    spend.inside = spend.Seen(id) and id or nil
+end
 
 -- died inside, released and came back to life outside: the window shows your session while the run is paused
 do
@@ -7616,7 +7624,6 @@ function spend.ShipStays(r, stop)
     local here = (phase - stop.arrive) % r.period
     if here < stop.stay + 6 then return math.max(0, stop.stay - here), known end
 end
--- where it goes from this dock, next stop first
 -- where a ship goes from its stop i: the next dock; later: the docks after that one, for a loop of three ("" if none)
 function spend.ShipTo(r, i, later)
     local to = {}
@@ -9119,12 +9126,12 @@ ev:SetScript("OnEvent", function(_, event, ...)
         if db.run and not (db.run.pvp and db.recordPvP or not db.run.pvp and db.recordDungeons) then FinishRun() end
         if not combatStart and InCombatLockdown() then combatStart, spend.fightOff = GetTime(), 0 end -- the rest of that fight
         spend.seenReady = true -- the logout time has been read: lastSeen can now be refreshed
-        CheckZone()
+        spend.ZoneChanged()
         local _, kind = IsInInstance()
         bgKB = (kind == "pvp") and (db.bgKB or 0) or nil -- a new battleground starts at 0 killing blows, a /reload in one doesn't
         spend.PvPBaseline()
     elseif event == "ZONE_CHANGED_NEW_AREA" then
-        CheckZone()
+        spend.ZoneChanged()
     elseif event == "PLAYER_LOGOUT" then
         db.lastSeen = time()
         spend.leaving = true
@@ -9177,7 +9184,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
                 AddTo(t.src.coin, src, coin)
             end
             Each(Count)
-            spend.TailLoot(src, Count)
+            spend.TailLoot(src, function(t) Count(t); AddTo(t.inc, "Looted coin & other", coin) end) -- its Net gold too
         end
     elseif event == "CHAT_MSG_LOOT" then
         OnLoot((...))
