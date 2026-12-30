@@ -2939,8 +2939,8 @@ do
             print(TAG .. (name == "" and "farm goals cleared." or ((#goals < had and "farm goal cleared: " or "no farm goal for ") .. name)))
             return
         end
-        local n, what = raw:match("^(%d+)[xX]?%s+(.+)$") -- "40x" too
-        n = tonumber(n)
+        local n, what = raw:match("^(%d[%d,]*)[xX]?%s+(.+)$") -- "40x" and "1,000" too
+        n = n and tonumber((n:gsub(",", "")))
         if not (n and n > 0 and n < 1e6) then print(TAG .. "/sst farm 40 Thorium Ore  |  /sst farm  (progress)  |  /sst farm off [item]"); return end
         local name = Name(what)
         local id = what:match("item:(%d+)")
@@ -9477,6 +9477,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
         SetGraphShown(not db.graph.show)
     elseif cmd == "goal" then
         local what, amount = arg:match("^(%a+)%s*(%S*)")
+        if amount then amount = amount == "off" and "0" or amount:gsub(",", ""):gsub("^([%d%.]+k?)g$", "%1") end -- "1,000", "100g"
         local pct = amount and tonumber(amount:match("^(%d+)%%$") or "") -- 120% = the goal pace slider
         if pct and what == "xp" then -- under 35% is off, same as the slider's far left
             if pct < 35 then amount = "0" else local p = math.min(200, math.floor(pct / 5 + 0.5) * 5); if math.abs(p - 100) <= 5 then p = 100 end; db.goals.xpPace = p / 100; amount = "auto" end -- slider steps and its snap

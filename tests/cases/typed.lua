@@ -120,3 +120,14 @@ test("a long evening with everything on", function()
     Hover(); Reload(); Hover()
     C_UnitAuras, C_ChatInfo, TSM_API = nil, nil, nil
 end)
+
+test("goals and farm goals: 100g, 1,000 and off", function()
+    Login()
+    for _, c in ipairs({ { "100g", 100 }, { "1,000", 1000 }, { "2,500g", 2500 }, { "5k", 5000 }, { "off", 0 }, { "0", 0 } }) do
+        Slash("/sst goal reach 7"); Slash("/sst goal reach " .. c[1]); check("reach " .. c[1], db.goals.reach, c[2])
+    end
+    Slash("/sst goal gold 10g"); check("10g per hour", db.goals.gold, 10)
+    Slash("/sst goal xp 60,000"); check("XP", db.goals.xp, 60000); Slash("/sst goal xp off"); check("XP off", db.goals.xp, 0)
+    Slash("/sst goal reach 7"); for _, bad in ipairs({ "g", "abc", "1e9", "" }) do Slash("/sst goal reach " .. bad); check("not a number: " .. bad, db.goals.reach, 7) end
+    Slash("/sst farm 1,000 Linen Cloth"); check("farm", (db.farmGoals or {})[1] and db.farmGoals[1].n, 1000)
+end)
