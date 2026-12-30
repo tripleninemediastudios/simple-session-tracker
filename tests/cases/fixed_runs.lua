@@ -131,4 +131,7 @@ test("the last boss's coin counts in the cleared run's net gold too", function()
     Fire("CHAT_MSG_MONEY", "You loot 5 Silver"); SetMoney(500); Fire("LOOT_CLOSED"); Advance(3)
     check("looted", run.coin, 500); check("net gold", run.inc["Looted coin & other"], 500)
     check("session, once", db.session.inc["Looted coin & other"], 500)
+    local Picking = spend.Picking; spend.Picking = function() return true end -- a pocket picked after the clear
+    Fire("CHAT_MSG_MONEY", "You loot 2 Silver"); spend.Picking = Picking
+    check("not the pocket", run.coin, 500); check("the session has it", db.session.coin, 700)
 end)

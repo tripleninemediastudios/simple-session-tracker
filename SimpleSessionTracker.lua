@@ -4303,7 +4303,7 @@ StaticPopupDialogs["SIMPLESESSIONTRACKER_RESET"] = {
 }
 
 StaticPopupDialogs["SIMPLESESSIONTRACKER_CLEARRUNS"] = {
-    text = "Delete all saved dungeon runs, zone visits, levels and past sessions?\nYour current session isn't touched.",
+    text = "Delete all saved dungeon runs, best clears, zone visits, levels and past sessions?\nYour current session isn't touched.",
     button1 = YES or "Yes",
     button2 = NO or "No",
     OnAccept = function()
@@ -5285,7 +5285,7 @@ do
     function spend.TailLoot(src, fn)
         local run = spend.ClearedRun(300)
         local skip = run and db.cleared.skip
-        if not run or skip and (skip[src] or skip["?"] or src == SRC_GROUP) then return end
+        if not run or src == spend.PICK or skip and (skip[src] or skip["?"] or src == SRC_GROUP) then return end -- (a pocket picked after the clear is trash too)
         fn(run)
     end
     -- a boss this run already killed is up again, and you've been outside since: a new copy (someone reset
