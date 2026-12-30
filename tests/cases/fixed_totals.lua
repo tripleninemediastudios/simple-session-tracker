@@ -69,3 +69,11 @@ test("a fight over midnight counts on both days", function()
     near("before", db.days[day].combat, 40, 1); near("after", db.days[date("%Y-%m-%d")].combat, 20, 1)
     check("one fight", db.days[day].fights + db.days[date("%Y-%m-%d")].fights, 1)
 end)
+
+test("a damaged farm goal or best clear is dropped, the good ones stay", function()
+    Login({ char = { farmGoals = { 5, { item = "Thorium Ore" }, { item = "Thorium Ore", n = 2 } }, bestRuns = { [34] = 7, [36] = { t = 900 } } } })
+    W.items["Thorium Ore"] = { id = 10620, sell = 250 }
+    check("goals", #db.farmGoals, 1); check("best clear", db.bestRuns[34], nil); check("the good one", db.bestRuns[36] and db.bestRuns[36].t, 900)
+    LootItem("Thorium Ore", 2); check("reached", Said("farm goal reached: 2 Thorium Ore"), true)
+    Login({ char = { farmGoals = 5, bestRuns = "x" } }); Slash("/sst farm"); check("says none", Said("no farm goals"), true)
+end)

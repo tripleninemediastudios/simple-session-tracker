@@ -5570,6 +5570,13 @@ function spend.Cleanup()
     end
     for k, d in pairs(db.days) do if type(d) ~= "table" then db.days[k] = nil end end
     if type(db.run) ~= "table" then db.run = nil end
+    if type(db.farmGoals) ~= "table" then db.farmGoals = nil end
+    for i = #(db.farmGoals or {}), 1, -1 do
+        local g = db.farmGoals[i]
+        if type(g) ~= "table" or type(g.item) ~= "string" or type(g.n) ~= "number" then table.remove(db.farmGoals, i) end
+    end
+    if type(db.bestRuns) ~= "table" then db.bestRuns = nil end -- (made again from your saved runs)
+    for k, b in pairs(db.bestRuns or {}) do if type(b) ~= "table" or type(b.t) ~= "number" then db.bestRuns[k] = nil end end
     if type(db.life) ~= "table" then db.life = nil end
     if db.levelNow and (type(db.levelNow) ~= "table" or type(db.levelNow.level) ~= "number") then db.levelNow = nil end
     for _, p in ipairs(db.sessions or {}) do if type(p) == "table" then p.tl = spend.Thin(p.tl, spend.PAST_TL) end end
