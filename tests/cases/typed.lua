@@ -16,6 +16,11 @@ test("farm goal: typed in lower case before you ever looted the item", function(
     LootItem("Thorium Ore"); check("reached", Said("farm goal reached: 3 Thorium Ore"), true)
 end)
 
+test("farm goal: 40x works like 40", function()
+    Login(); Slash("/sst farm 40x Thorium Ore"); local g = (db.farmGoals or {})[1]
+    check("how many", g and g.n, 40); check("of what", g and g.item, "Thorium Ore")
+end)
+
 test("farm goal: two spaces after /sst", function()
     Login(); W.items["Thorium Ore"] = { id = 10620, sell = 250 }
     Raw(" farm 40 Thorium Ore")

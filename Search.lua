@@ -69,6 +69,7 @@ local function Build(e, kind)
             local short = tonumber(d)
             names[#names + 1] = date("%B %b ", t) .. d .. " " .. short
             nums[#nums + 1] = day .. " " .. m .. "/" .. d .. "/" .. y .. " " .. tonumber(m) .. "/" .. short .. "/" .. y
+                .. " " .. m .. "/" .. d .. "/" .. y:sub(3) .. " " .. tonumber(m) .. "/" .. short .. "/" .. y:sub(3) -- "12/28/26"
         end
     end
     if kind == "p" and Num(e.started) then nums[#nums + 1] = date("%H:%M", e.started) end -- shown in its name

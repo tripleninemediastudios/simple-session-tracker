@@ -2939,7 +2939,7 @@ do
             print(TAG .. (name == "" and "farm goals cleared." or ((#goals < had and "farm goal cleared: " or "no farm goal for ") .. name)))
             return
         end
-        local n, what = raw:match("^(%d+)%s+(.+)$")
+        local n, what = raw:match("^(%d+)[xX]?%s+(.+)$") -- "40x" too
         n = tonumber(n)
         if not (n and n > 0 and n < 1e6) then print(TAG .. "/sst farm 40 Thorium Ore  |  /sst farm  (progress)  |  /sst farm off [item]"); return end
         local name = Name(what)
@@ -2977,7 +2977,10 @@ do
         table.sort(list, function(a, b) return (a.seen or 0) > (b.seen or 0) end)
         TipTitle("Your characters", "From each character's last visit with Simple Session Tracker.")
         local total = 0
-        for _, c in ipairs(list) do
+        local show = #list > 15 and 14 or #list -- more would be taller than the screen; the total has them all
+        for _, c in ipairs(list) do total = total + (c.gold or 0) end
+        for i = 1, show do
+            local c = list[i]
             local color = RAID_CLASS_COLORS and c.class and RAID_CLASS_COLORS[c.class]
             local name = (c.name or "?") .. (c.second and (" " .. c.second) or "")
             if color and color.colorStr then name = "|c" .. color.colorStr .. name .. "|r" end
@@ -2986,8 +2989,8 @@ do
             GameTooltip:AddDoubleLine(name .. "  |cff999999" .. c.level .. "|r", c.gold and Money(c.gold, true) or "|cff999999log in once|r", 1, 1, 1, 1, 1, 1)
             GameTooltip:AddDoubleLine("    |cff999999" .. (mine and "playing now" or (c.seen and ("last played " .. date("%b %d %H:%M", c.seen)) or "")) .. "|r",
                 r and r > 0 and ("|cff4da6ff" .. string.format("%.2f", r) .. " lvl rested|r") or "", 1, 1, 1, 1, 1, 1)
-            total = total + (c.gold or 0)
         end
+        if #list > show then GameTooltip:AddLine("and " .. (#list - show) .. " more, played longer ago", 0.6, 0.6, 0.6) end
         if #list > 1 then GameTooltip:AddLine(" "); TipLine("Gold, all characters", Money(total, true)) end
         if #list == 0 then GameTooltip:AddLine("Nothing saved yet: log in on each character once.", 0.6, 0.6, 0.6, true) end
     end

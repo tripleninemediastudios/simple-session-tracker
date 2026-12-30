@@ -24,6 +24,12 @@ local function Visit(name, at, items)
     return e
 end
 
+test("search: a date with a two-digit year", function()
+    Login(); db.visits = { Visit("Duskwood", At(2026, 1, 2)), Visit("Wetlands", At(2026, 12, 28)), Visit("Westfall", At(2025, 12, 28)) }
+    check("12/28/26", Find("12/28/26"), "Found 1"); check("that year", Line("Wetlands") ~= nil, true)
+    check("1/2/26", Find("1/2/26"), "Found 1"); check("still typing", Find("12/28/20"), "Found 2"); check("in full", Find("12/28/2025"), "Found 1")
+end)
+
 test("search: a date typed as month/day is that day only", function()
     Login()
     db.visits = { Visit("Westfall", At(2026, 11, 25)), Visit("Duskwood", At(2026, 1, 2)), Visit("Wetlands", At(2026, 12, 2)), Visit("Badlands", At(2026, 12, 20)) }

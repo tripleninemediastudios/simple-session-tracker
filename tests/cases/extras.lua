@@ -137,6 +137,16 @@ do
         check("saved", db.bestRuns[34] ~= nil, true)
         StaticPopupDialogs.SIMPLESESSIONTRACKER_CLEARRUNS.OnAccept(); check("gone", db.bestRuns, nil)
     end)
+    test("your characters: a long list stays on the screen, the total has everyone", function()
+        Login(); local lines, total = 0, nil
+        for i = 1, 40 do acct.chars["C" .. i .. "-x"] = { name = "C" .. i, level = 10, gold = 10000, seen = time() - i * 60, days = {} } end
+        acct.chars[spend.MyKey()].gold = 0
+        local add = GameTooltip.AddDoubleLine
+        GameTooltip.AddDoubleLine = function(self, l, r, ...) lines = lines + 1; if l == "Gold, all characters" then total = Plain(r) end; return add(self, l, r, ...) end
+        spend.AltsTip(); GameTooltip.AddDoubleLine = add
+        check("lines", lines <= 31, true)
+        check("total", total, "40g 0s")
+    end)
     test("your characters: no rested XP at max level", function()
         Login()
         check("60", spend.AltRested({ level = 60, rested = 5000, restMax = 10000, seen = time() }), nil)
