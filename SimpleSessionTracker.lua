@@ -4444,8 +4444,8 @@ do
     -- times, on one line. Routes and seconds only, no character names. Nil when there's nothing yet.
     function spend.TravelTimes()
         local acct, flights, ships = SimpleSessionTrackerAccountDB or {}, {}, {}
-        for k, t in pairs(acct.flightLog or {}) do -- "Alliance|A > B"
-            if type(k) == "string" and type(t) == "number" then flights[#flights + 1] = k:gsub("|", ": ") .. " = " .. math.floor(t + 0.5) end
+        for k, t in pairs(acct.flights2 or {}) do -- "A > B via C": the way depends on the flight points you have, so each has its own time
+            if type(k) == "string" and type(t) == "number" then flights[#flights + 1] = k:gsub("|", "/") .. " = " .. math.floor(t + 0.5) end
         end
         for id, c in pairs(acct.ships or {}) do
             if type(id) == "string" and type(c) == "table" and type(c.err) == "number" then ships[#ships + 1] = id .. string.format(" = %+.1f", c.err) end
@@ -7100,7 +7100,7 @@ local function BuildOptions()
     times:SetScript("OnClick", function() spend.Try("travel times", spend.CopyTimes) end)
     times:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        TipTitle("Copy travel times", "The flights you've timed and the boats and zeppelins you've ridden, as one line of text to copy. Nothing is sent anywhere.")
+        TipTitle("Copy travel times", "The flights you've timed (with the stops on the way) and the boats and zeppelins you've ridden, as one line of text to copy. Nothing is sent anywhere.")
         GameTooltip:Show()
     end)
     times:SetScript("OnLeave", function() GameTooltip:Hide() end)
