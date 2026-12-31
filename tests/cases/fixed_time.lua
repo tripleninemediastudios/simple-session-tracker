@@ -240,3 +240,11 @@ test("flights: far off the built-in time is believed the second time", function(
     Login(); Fly(120); check("once", db.myFlights and db.myFlights[ROUTE], nil)
     Fly(121); near("twice", db.myFlights and db.myFlights[ROUTE] or 0, 121, 2)
 end)
+
+test("flights: Moonglade's built-in times are found by the name the game uses", function()
+    Login()
+    W.taxi = { { name = "Everlook, Winterspring", type = "CURRENT" }, { name = "Moonglade", type = "REACHABLE" } }
+    TakeTaxiNode(2); Advance(2); W.flying = true; Advance(2)
+    local f = spend.flight.cur
+    check("known", f.known, true); check("its time", f.len, 121)
+end)
