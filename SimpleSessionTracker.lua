@@ -4440,7 +4440,7 @@ do
         win.url:SetFocus()
     end
 
-    -- Copy travel times: your timed flights (at normal speed) and how far the boats you rode were off the built-in
+    -- /sst times (on purpose not in the help or the settings): your timed flights (at normal speed) and how far the boats you rode were off the built-in
     -- times, on one line. Routes and seconds only, no character names. Nil when there's nothing yet.
     function spend.TravelTimes()
         local acct, flights, ships = SimpleSessionTrackerAccountDB or {}, {}, {}
@@ -7094,17 +7094,6 @@ local function BuildOptions()
         GameTooltip:Show()
     end)
     bug:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    local times = CreateFrame("Button", nil, o, "UIPanelButtonTemplate")
-    times:SetSize(160, 22); times:SetPoint("LEFT", bug, "RIGHT", 10, 0)
-    times:SetText("Copy travel times")
-    times:SetScript("OnClick", function() spend.Try("travel times", spend.CopyTimes) end)
-    times:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        TipTitle("Copy travel times", "The flights you've timed (with the stops on the way) and the boats and zeppelins you've ridden, as one line of text to copy. Nothing is sent anywhere.")
-        GameTooltip:Show()
-    end)
-    times:SetScript("OnLeave", function() GameTooltip:Hide() end)
-    o.times = times
     y = y - 28
 
     o:SetHeight(-y + 34)
@@ -9560,6 +9549,8 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
             .. (xg > 0 and (Comma(xg) .. " XP/hr" .. (db.goals.xpAuto and (" (" .. math.floor((db.goals.xpPace or 1) * 100 + 0.5) .. "% pace, rises as you level)") or "")) or (db.goals.xpAuto and "XP goal by pace (none at max level)" or "no XP goal")))
     elseif cmd == "bug" then
         spend.ReportBug()
+    elseif cmd == "times" then
+        spend.Try("travel times", spend.CopyTimes)
     elseif cmd == "farm" then
         spend.FarmCmd((input or ""):match("^%s*%S*%s*(.-)$"))
     elseif cmd == "alts" or cmd == "chars" then

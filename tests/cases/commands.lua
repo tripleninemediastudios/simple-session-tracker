@@ -112,12 +112,11 @@ test("commands without a test of their own at least run", function()
 end)
 
 test("copy travel times: flights and boats on one line, no names; says so when there are none", function()
-    Login(); Slash("/sst"); local b = SimpleSessionTrackerOptions and SimpleSessionTrackerOptions.times
-    check("button", b ~= nil, true)
-    W.Script(b, "OnClick"); check("none yet", Said("no travel times to copy yet"), true); check("no window", Shown("SimpleSessionTrackerTimes"), false)
+    Login(); Slash("/sst help"); check("not in the help", Said("times"), false); ClearChat()
+    Slash("/sst times"); check("none yet", Said("no travel times to copy yet"), true); check("no window", Shown("SimpleSessionTrackerTimes"), false)
     acct.flights2 = { ["A Town > C Town via B Town"] = 201, ["A Town > C Town via D Town"] = 309, ["A Town > B Town"] = 99.6, bad = "x" }
     acct.ships = { ["ratchet-bootybay"] = { err = -2.25, period = 350 }, broken = 5 }
-    W.Script(b, "OnClick"); local win = SimpleSessionTrackerTimes
+    Slash("/sst times"); local win = SimpleSessionTrackerTimes
     check("open", Shown("SimpleSessionTrackerTimes"), true)
     local t = win.box:GetText()
     check("text", t, "SST flights (seconds): A Town > B Town = 100; A Town > C Town via B Town = 201; A Town > C Town via D Town = 309. Boats (seconds off): ratchet-bootybay = " .. string.format("%+.1f", -2.25) .. ".")
