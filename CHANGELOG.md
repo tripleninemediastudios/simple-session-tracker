@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.1
 
 - Flight timer: built-in times for more Alliance routes, like Auberdine to Marshal's Refuge and Farholde Keep to Ironforge, and better times for a few others.
 - Fix: the built-in flight times to and from Moonglade are now used. They were listed under Nighthaven, the druid-only flight point.
