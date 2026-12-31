@@ -4399,40 +4399,81 @@ do
         eb:SetScript("OnTextChanged", function(self, user) if user then self:SetText(self.value or ""); self:HighlightText() end end) -- read-only
         return eb
     end
+    local function Window(name, height, heading, text) -- Escape closes it
+        local w = CreateFrame("Frame", name, UIParent)
+        w:SetSize(460, height)
+        w:SetPoint("CENTER")
+        w:SetFrameStrata("DIALOG")
+        w:SetClampedToScreen(true)
+        w:EnableMouse(true); w:SetMovable(true)
+        w:RegisterForDrag("LeftButton")
+        w:SetScript("OnDragStart", w.StartMoving)
+        w:SetScript("OnDragStop", w.StopMovingOrSizing)
+        local bg = w:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.05, 0.06, 0.95)
+        local title = w:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        title:SetPoint("TOPLEFT", 14, -12); title:SetText(heading)
+        local close = CreateFrame("Button", nil, w, "UIPanelCloseButton")
+        close:SetPoint("TOPRIGHT", 2, 2)
+        local info = w:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        info:SetPoint("TOPLEFT", 14, -34); info:SetPoint("TOPRIGHT", -14, -34)
+        info:SetJustifyH("LEFT")
+        info:SetText(text)
+        tinsert(UISpecialFrames, name)
+        return w
+    end
     function spend.ReportBug()
         if not win then
-            win = CreateFrame("Frame", "SimpleSessionTrackerReportBug", UIParent)
-            win:SetSize(460, 178)
-            win:SetPoint("CENTER")
-            win:SetFrameStrata("DIALOG")
-            win:SetClampedToScreen(true)
-            win:EnableMouse(true); win:SetMovable(true)
-            win:RegisterForDrag("LeftButton")
-            win:SetScript("OnDragStart", win.StartMoving)
-            win:SetScript("OnDragStop", win.StopMovingOrSizing)
-            local bg = win:CreateTexture(nil, "BACKGROUND")
-            bg:SetAllPoints(); bg:SetColorTexture(0.05, 0.05, 0.06, 0.95)
-            local title = win:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-            title:SetPoint("TOPLEFT", 14, -12); title:SetText("Report a bug")
-            local close = CreateFrame("Button", nil, win, "UIPanelCloseButton")
-            close:SetPoint("TOPRIGHT", 2, 2)
-            local info = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-            info:SetPoint("TOPLEFT", 14, -34); info:SetPoint("TOPRIGHT", -14, -34)
-            info:SetJustifyH("LEFT")
-            info:SetText("Click a box and press Ctrl+C to copy. Paste the link in your browser, then say what happened and paste the details too. Every report is read.")
+            win = Window("SimpleSessionTrackerReportBug", 178, "Report a bug",
+                "Click a box and press Ctrl+C to copy. Paste the link in your browser, then say what happened and paste the details too. Every report is read.")
             local l1 = win:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
             l1:SetPoint("TOPLEFT", 14, -68); l1:SetText("Link")
             win.url = CopyBox(win, -82)
             local l2 = win:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
             l2:SetPoint("TOPLEFT", 14, -112); l2:SetText("Details (version, game, last errors)")
             win.info = CopyBox(win, -126)
-            tinsert(UISpecialFrames, "SimpleSessionTrackerReportBug") -- Escape closes it
         end
         win.url.value = URL; win.url:SetText(URL); win.url:SetCursorPosition(0)
         local d = Details()
         win.info.value = d; win.info:SetText(d); win.info:SetCursorPosition(0)
         win:Show()
         win.url:SetFocus()
+    end
+
+    -- Copy travel times: your timed flights (at normal speed) and how far the boats you rode were off the built-in
+    -- times, on one line. Routes and seconds only, no character names. Nil when there's nothing yet.
+    function spend.TravelTimes()
+        local acct, flights, ships = SimpleSessionTrackerAccountDB or {}, {}, {}
+        for k, t in pairs(acct.flightLog or {}) do -- "Alliance|A > B"
+            if type(k) == "string" and type(t) == "number" then flights[#flights + 1] = k:gsub("|", ": ") .. " = " .. math.floor(t + 0.5) end
+        end
+        for id, c in pairs(acct.ships or {}) do
+            if type(id) == "string" and type(c) == "table" and type(c.err) == "number" then ships[#ships + 1] = id .. string.format(" = %+.1f", c.err) end
+        end
+        if #flights + #ships == 0 then return nil end
+        table.sort(flights); table.sort(ships)
+        return "SST flights (seconds): " .. (#flights > 0 and table.concat(flights, "; ") or "none")
+            .. ". Boats (seconds off): " .. (#ships > 0 and table.concat(ships, "; ") or "none") .. ".", #flights, #ships
+    end
+    local times
+    function spend.CopyTimes()
+        local t, flights, ships = spend.TravelTimes()
+        if not t then
+            if times then times:Hide() end
+            print(TAG .. "no travel times to copy yet. Ride a boat, or fly a few routes: flights are listed once your flight speed is known.")
+            return
+        end
+        if not times then
+            times = Window("SimpleSessionTrackerTimes", 118, "Copy travel times",
+                "Click the box and press Ctrl+C to copy. It has routes and seconds only, no character names.")
+            times.count = times:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+            times.count:SetPoint("TOPLEFT", 14, -56)
+            times.box = CopyBox(times, -72)
+        end
+        times.count:SetText("Flights: " .. flights .. ", boats and zeppelins: " .. ships)
+        times.box.value = t; times.box:SetText(t); times.box:SetCursorPosition(0)
+        times:Show()
+        times.box:SetFocus()
     end
 end
 
@@ -7053,6 +7094,17 @@ local function BuildOptions()
         GameTooltip:Show()
     end)
     bug:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    local times = CreateFrame("Button", nil, o, "UIPanelButtonTemplate")
+    times:SetSize(160, 22); times:SetPoint("LEFT", bug, "RIGHT", 10, 0)
+    times:SetText("Copy travel times")
+    times:SetScript("OnClick", function() spend.Try("travel times", spend.CopyTimes) end)
+    times:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        TipTitle("Copy travel times", "The flights you've timed and the boats and zeppelins you've ridden, as one line of text to copy. Nothing is sent anywhere.")
+        GameTooltip:Show()
+    end)
+    times:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    o.times = times
     y = y - 28
 
     o:SetHeight(-y + 34)
