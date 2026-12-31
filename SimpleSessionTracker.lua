@@ -4440,7 +4440,7 @@ do
         win.url:SetFocus()
     end
 
-    -- /sst times (on purpose not in the help or the settings): your timed flights (at normal speed) and how far the boats you rode were off the built-in
+    -- /sst copytimes (on purpose not in the help or the settings): your timed flights (at normal speed) and how far the boats you rode were off the built-in
     -- times, on one line. Routes and seconds only, no character names. Nil when there's nothing yet.
     function spend.TravelTimes()
         local acct, flights, ships = SimpleSessionTrackerAccountDB or {}, {}, {}
@@ -9549,7 +9549,7 @@ SlashCmdList.SIMPLESESSIONTRACKER = function(input)
             .. (xg > 0 and (Comma(xg) .. " XP/hr" .. (db.goals.xpAuto and (" (" .. math.floor((db.goals.xpPace or 1) * 100 + 0.5) .. "% pace, rises as you level)") or "")) or (db.goals.xpAuto and "XP goal by pace (none at max level)" or "no XP goal")))
     elseif cmd == "bug" then
         spend.ReportBug()
-    elseif cmd == "times" then
+    elseif cmd == "copytimes" then
         spend.Try("travel times", spend.CopyTimes)
     elseif cmd == "farm" then
         spend.FarmCmd((input or ""):match("^%s*%S*%s*(.-)$"))
