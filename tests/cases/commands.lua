@@ -110,3 +110,16 @@ test("commands without a test of their own at least run", function()
     end
     check("window", SimpleSessionTrackerFrame ~= nil, true)
 end)
+
+test("copy travel times: flights and boats on one line, no names; says so when there are none", function()
+    Login(); Slash("/sst help"); check("not in the help", Said("copytimes"), false); ClearChat()
+    Slash("/sst copytimes"); check("none yet", Said("no travel times to copy yet"), true); check("no window", Shown("SimpleSessionTrackerTimes"), false)
+    acct.flights2 = { ["A Town > C Town via B Town"] = 201, ["A Town > C Town via D Town"] = 309, ["A Town > B Town"] = 99.6, bad = "x" }
+    acct.ships = { ["ratchet-bootybay"] = { err = -2.25, period = 350 }, broken = 5 }
+    Slash("/sst copytimes"); local win = SimpleSessionTrackerTimes
+    check("open", Shown("SimpleSessionTrackerTimes"), true)
+    local t = win.box:GetText()
+    check("text", t, "SST flights (seconds): A Town > B Town = 100; A Town > C Town via B Town = 201; A Town > C Town via D Town = 309. Boats (seconds off): ratchet-bootybay = " .. string.format("%+.1f", -2.25) .. ".")
+    check("no name", t:find("Ann", 1, true), nil); check("focus", win.box:HasFocus(), true)
+    W.combat = true; Fire("PLAYER_REGEN_DISABLED"); check("a fight takes the keyboard back", win.box:HasFocus(), false)
+end)

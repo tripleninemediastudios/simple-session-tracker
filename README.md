@@ -6,7 +6,9 @@ A small World of Warcraft addon (Classic / WoW Forever) that tracks your play se
 
 - **Rows:** time, XP (per hour, time to level), loot value, net gold. Optional rows: quests, expenses, auction house, professions (gathering and crafting), skill-ups, reputation, combat, PvP. Click a row for its breakdown, hover it for details.
 - **Dungeon runs and battlegrounds** are tracked on their own while the session keeps counting.
-- **History:** the last 300 sessions, 1,000 runs and 2 years of days are kept. Click the window title to switch between them.
+- **Zone visits:** each time you enter a zone it's recorded on its own too, from the first kill, XP or looted gold.
+- **Levels:** when you level up, everything you did on that level is saved as one entry.
+- **History:** the last 300 sessions, 1,000 runs and 2 years of days are kept. Click the window title to switch between them, or search them by zone, dungeon, boss, mob, item or date.
 - **Graph:** days, weeks or months, for one character or all of them. Pick from 16 stats and show them as a line or bars, per hour or as a running total.
 - **Sources window:** which mobs give the most XP or gold.
 - **Auction house undercut** (on by default): a price filled in from a listing on the default auction house goes 1 copper under it. A listing that's only yours and typed prices are left alone.
@@ -18,7 +20,7 @@ Read-only: it listens to game events and draws text, no libraries. The one excep
 The full player-facing description is in `curseforge-page.md`. Changes are listed in `CHANGELOG.md`.
 
 ## Install
-Download from CurseForge, or copy `SimpleSessionTracker.toc`, `SimpleSessionTracker.lua`, `FlightTimes.lua`, `ShipTimes.lua`, `BossData.lua` and `icon.tga` into `World of Warcraft\_forever_\Interface\AddOns\SimpleSessionTracker\`, then restart the game.
+Download from CurseForge, or copy `SimpleSessionTracker.toc`, every `.lua` file and `icon.tga` into `World of Warcraft\_forever_\Interface\AddOns\SimpleSessionTracker\`, then restart the game.
 
 ## Development
 - Work on the `dev` branch; it is merged to `main` for a release. Every push builds a test zip (Actions, "Test build"), and nothing is uploaded.
