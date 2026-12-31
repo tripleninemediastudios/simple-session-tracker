@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.1
+
+- Flight timer: built-in times for more Alliance routes, like Auberdine to Marshal's Refuge and Farholde Keep to Ironforge, and better times for a few others.
+- Fix: the built-in flight times to and from Moonglade are now used. They were listed under Nighthaven, the druid-only flight point.
+- Fix: the druid flight from Nighthaven to Rut'theran Village shows about 2:31 the first time, not 3:54.
+
 ## 1.9.0
 
 - Levels: each time you level up, the level you finished is saved to the list under the window title as "Level 23", with everything you did on it across all your sessions: time, XP, gold, loot, kills and more. Click it to see it in the window, or find it with the search box. The level you're on when you install this is marked "part", since its start wasn't tracked.
