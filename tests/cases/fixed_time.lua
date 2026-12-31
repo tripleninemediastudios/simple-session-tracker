@@ -185,3 +185,58 @@ test("the all-time graph has the first day, also in the morning", function()
     Login({ char = { days = { ["2026-12-01"] = { xp = 10, elapsed = 90 } } } })
     check("first day", GraphDays("day", 0)["2026-12-01"], true)
 end)
+test("flight tooltip: the route's time has its seconds", function()
+    check("1:55 isn't about 1m", (function() Login(); return spend.FlightTipText({ known = true, len = 115 }) end)(), "This route takes about 1m 55s.")
+end)
+
+-- two ways from Ironforge to Lakeshire: over Stormwind, or past the Burning Steppes with its flight points known
+local function Lakeshire(sec, way)
+    W.taxi = { { name = "Ironforge, Dun Morogh", type = "CURRENT" }, { name = "Stormwind, Elwynn", type = "REACHABLE" },
+        { name = "Thorium Point, Searing Gorge", type = "REACHABLE" }, { name = "Morgan's Vigil, Burning Steppes", type = "REACHABLE" },
+        { name = "Lakeshire, Redridge", type = "REACHABLE", way = way } }
+    TakeTaxiNode(5); Advance(2); W.flying = true; Advance(2)
+    local f = spend.flight.cur
+    Advance(sec - 2); W.flying = false; Advance(2)
+    return f
+end
+local STORMWIND, STEPPES = { 2, 5 }, { 3, 4, 5 }
+
+test("flights: another way to the same place has its own time", function()
+    Login({ account = { flights2 = { ["Ironforge > Lakeshire"] = 201 } } })
+    local f = Lakeshire(309, STORMWIND)
+    near("over Stormwind: its legs", f.len, 309, 10); check("an estimate", f.known, nil)
+    near("timed", Lakeshire(309, STORMWIND).len, 309, 2)
+    f = Lakeshire(200, STEPPES); check("past the Steppes: the saved one", f.len, 201); check("known", f.known, true)
+    near("both kept", Lakeshire(309, STORMWIND).len, 309, 2); near("and this", Lakeshire(200, STEPPES).len, 200, 2)
+end)
+
+test("flights: a time saved for the other way is left alone", function()
+    Login({ account = { flights2 = { ["Ironforge > Lakeshire"] = 309 } } })
+    check("the built-in one", Lakeshire(200, STEPPES).len, 198)
+end)
+
+test("flights: a longer way never gets into the flight log for the shorter one", function()
+    Login({ char = { flightScale = { list = { "N", "N", "N" } } } }); Lakeshire(309, STORMWIND)
+    local key = "Alliance|Ironforge, Dun Morogh > Lakeshire, Redridge"
+    check("not over Stormwind", acct.flightLog and acct.flightLog[key], nil)
+    near("shared with your others", acct.flights2 and acct.flights2["Ironforge > Lakeshire via Stormwind"] or 0, 309, 2)
+    Lakeshire(200, STEPPES); near("the usual way", acct.flightLog and acct.flightLog[key] or 0, 200, 2)
+end)
+
+test("flights: one that ended at a stop on the way isn't the whole flight's time", function()
+    local ROUTE_ = "Booty Bay > Ironforge"
+    Login({ char = { myFlights = { [ROUTE_] = 220 } }, account = { flights2 = { [ROUTE_] = 220 } } }) -- saved like that before
+    local function Fly2(sec)
+        W.taxi = { { name = "Booty Bay, Stranglethorn", type = "CURRENT" }, { name = "Stormwind, Elwynn", type = "REACHABLE" }, { name = "Ironforge, Dun Morogh", type = "REACHABLE", way = { 2, 3 } } }
+        TakeTaxiNode(3); Advance(2); W.flying = true; Advance(2); local f = spend.flight.cur; Advance(sec - 2); W.flying = false; Advance(2)
+        return f
+    end
+    near("its legs, not the 220", Fly2(220).len, 471, 5); check("ended in Stormwind: not saved", db.myFlights[ROUTE_ .. " via Stormwind"], nil)
+    Fly2(220); check("nor the second time", db.myFlights[ROUTE_ .. " via Stormwind"], nil)
+    Fly2(450); near("a whole one is", db.myFlights[ROUTE_ .. " via Stormwind"] or 0, 450, 2)
+end)
+
+test("flights: far off the built-in time is believed the second time", function()
+    Login(); Fly(120); check("once", db.myFlights and db.myFlights[ROUTE], nil)
+    Fly(121); near("twice", db.myFlights and db.myFlights[ROUTE] or 0, 121, 2)
+end)

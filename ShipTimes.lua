@@ -21,8 +21,8 @@ SimpleSessionTrackerShips = {
         { map = 0, x = -8654.5, y = 1344.4, arrive = 161.664, stay = 60, area = 17203, name = "Stormwind Harbor" },
     } },
     { id = "feathermoon", since = 16001, kind = "Boat", period = 317.044, stops = {
-        { map = 1, x = -4197.3, y = 3286.6, arrive = 287.044, stay = 60, area = 1108, name = "The Forgotten Coast" },
-        { map = 1, x = -4347.8, y = 2444.4, arrive = 90.109, stay = 60, area = 1116, name = "Feathermoon Stronghold" },
+        { map = 1, x = -4197.3, y = 3286.6, arrive = 287.044, stay = 60, area = 1116, name = "Feathermoon Stronghold" },
+        { map = 1, x = -4347.8, y = 2444.4, arrive = 90.109, stay = 60, area = 1108, name = "The Forgotten Coast" },
     } },
     { id = "ratchet-bootybay", since = 16001, kind = "Boat", period = 350.822, stops = {
         { map = 1, x = -1005.6, y = -3841.6, arrive = 66.859, stay = 60, area = 392, name = "Ratchet" },
