@@ -105,6 +105,9 @@ def main():
         if ref and v < ref * 0.75:
             print('  ? %-8s %-70s %ds, not %ds: too short, left out (landed early?)' % (fac, route, ref, v))
             continue
+        if old and v > old * 1.3:
+            print('  ? %-8s %-70s %ds, not %ds: too long, left out (flown another way?)' % (fac, route, old, v))
+            continue
         if old is None:
             added += 1
             print('  + %-8s %-70s %ds' % (fac, route, v))

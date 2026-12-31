@@ -39,9 +39,12 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 
 ### Dungeon runs, history and graphs
 - **Dungeon runs:** each dungeon or raid run is tracked on its own, and the session keeps counting too. The run timer starts with your first kill, not when you zone in. Inside, the window shows the run. Leave and walk back in (corpse run, hearth to town, a quick repair) and the run pauses, then carries on where it was. It ends and is saved when every boss is down (see Bosses), when you reset the dungeon, when you enter a different dungeon, after 90 minutes outside, or with `/sst endrun`.
-- **Bosses:** a Bosses row in dungeon and raid runs shows bosses killed out of the total ("4/20"). Click it for each boss: a green check for one that's down, with the run time at the kill, or a gray dot for one still to go; the final boss is tagged. Rare, summoned, event and one-faction bosses show when killed but don't count, and in dungeons with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme) only the wings you've fought in count. With every boss down the run is cleared: it ends and is saved right away (leftover trash starts no new run; walking out and back in does). Killed the final boss before the others? The run keeps going, and ends when you walk out (walking in again starts a new run).
+- **Bosses:** a Bosses row in dungeon and raid runs shows bosses killed out of the total ("4/20"). Click it for each boss: a green check for one that's down, with the run time at the kill, or a gray dot for one still to go; the final boss is tagged. Rare, summoned, event and one-faction bosses show when killed but don't count, and in dungeons with wings (Scarlet Monastery, Dire Maul, Blackrock Spire, Stratholme) only the wings you've killed a boss in count. With every boss down the run is cleared: it ends and is saved right away (leftover trash starts no new run; walking out and back in does). Killed the final boss before the others? The run keeps going, and ends when you walk out (walking in again starts a new run).
 - **Battlegrounds:** each battleground or arena is saved like a run, with win or loss.
-- **History:** pressing reset keeps the old session. Click the window title to switch between the current session, past sessions, dungeon runs and single days. The last 300 sessions, 1,000 runs and 2 years of days are kept.
+- **Zone visits:** each time you enter a zone it's recorded on its own, from the first kill, XP or looted gold there, while the session keeps counting. Open any visit from the list under the window title to see what that zone gave you. A quick trip out (under 5 minutes) doesn't end it, and visits under a minute aren't kept.
+- **Levels:** when you level up, the level you finished is saved as one entry ("Level 23") with its time, XP, gold, loot and kills across all your sessions. Open it from the list under the window title.
+- **Your dungeon averages:** hover a run to see your other runs of that dungeon (average time, XP and loot per hour) and how this one compares.
+- **History:** pressing reset keeps the old session. Click the window title to switch between the current session, past sessions, dungeon runs, zone visits, finished levels and single days. The last 300 sessions, 1,000 runs, 500 zone visits and 2 years of days are kept.
 - **Graph:** a resizable window with numbers and gridlines. Days, weeks or months over the last 7, 14, 30 or 90, or all time, for this character, another one or all of them (split into one line per character if you like). Pick from 16 stats, including XP, gold, net gold, income, expenses, auction house, time, kills, quests, deaths, levels and honor. Show it as a line or as bars, per hour or as a running total, with average and goal lines. Compare with the previous period or a second stat. Switch to **This session** to see the current session minute by minute. Hover anywhere for that point; click a day to open it in the main window.
 - **Flight timer:** while you're on a flight path, a bar under the Time row counts down the time left to your destination (or a separate bar you can move, if you like). Flight times are built in, so it's right the first time; any route you fly is timed and used from then on. It keeps going across a logout or /reload.
 - **Sleeping bag and campfire timers:** in a sleeping bag, a bar counts down until your Well-Rested stacks are full. At a campfire, it counts down the minute until your camp buffs start.
@@ -49,11 +52,15 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 - **AFK timer:** the moment you go AFK, a bar under the Time row counts up how long you've been away.
 - **Auction house undercut:** when you place an item to sell, or click a listing, the price filled in goes 1 copper under it, so you're the cheapest. A listing that's only yours and prices you type are left alone. On by default.
 - **Crafting timer:** while you craft, a bar shows how many are done of how many you asked for (12/30 with Create All) and the time left for the whole batch.
-- **Boats and zeppelins:** at a dock, the same kind of bar counts down until the next one arrives and says where it goes. It works without having ridden it first (marked ~ as an estimate); one ride sets it exactly. On board, it counts down to the next dock.
+- **Boats and zeppelins:** near a dock, the same kind of bar counts down until the next one arrives, says where it goes, and then shows when it leaves. With more docks close by, click it to list them all. It works without having ridden it first (marked ~ as an estimate); one ride sets it exactly. On board, it counts down to the next dock.
 - **Timer bars anywhere:** the flight, boat, sleeping bag, campfire, eating and crafting bars show under the Time row, also in dungeon runs. Each can be turned off, and they can also be shown as their own small bars you drag anywhere.
 - **Lifetime totals (optional):** a running total for this character and one for your whole account that never resets and keeps counting while the session is paused. You're asked once; change it any time in settings.
 - **Weekly summary:** the first time you log in on a new week, a one-line recap of last week in your chat (only you see it).
 - **Sources window:** bars showing which mobs give you the most XP or gold.
+- **Drop rates:** hover an item in an opened row to see how often it dropped from each source ("1 per 3.2 kills", "1.6 per node").
+- **Farm goals:** `/sst farm 40 Thorium Ore` tracks what you loot toward a target, with items per hour and the time left. A new session starts the count over.
+- **Your characters:** every character's level, gold, rested XP and when you last played it, in one list (bottom of the window title's list).
+- **Best clears:** your fastest full clear of each dungeon, with "new best clear" when you beat it.
 
 ### Buttons
 **Title bar** (left to right)
@@ -69,7 +76,7 @@ Hover any row for details, like XP per kill, kills to level, best drops and loot
 **Minimap button:** left-click to show or hide, right-click for settings, shift-click to reset, drag to move.
 
 ### Settings
-Choose rows, what the PvP row shows, and where auction prices come from (TSM or Auctionator). Turn each timer bar on or off (flight, boats & zeppelins, sleeping bag, campfire, eating & drinking, crafting, AFK) and choose to also show them (all but AFK) as their own bars you can drag anywhere on screen. Also: per-hour rates, time to level, show copper on amounts of 1 gold or more, counting gold mailed between your characters, lock, minimap button, size, width and background opacity, recording dungeon runs and battlegrounds, pausing while AFK (the Time tooltip shows your AFK time either way), resetting on login, undercutting auction house prices, and gold and XP per hour goals: your rate turns green when you beat the goal and orange when you're under it. The XP goal rises as you level; set its pace with a slider from Relaxed to Top levelers, with a red Power farming end. It's on by default at the suggested pace. **Restore defaults** puts everything back to the recommended set and keeps your data.
+Choose rows, what the PvP row shows, and where auction prices come from (TSM or Auctionator). Turn each timer bar on or off (flight, boats & zeppelins, sleeping bag, campfire, eating & drinking, crafting, AFK) and choose to also show them (all but AFK) as their own bars you can drag anywhere on screen. Also: per-hour rates, time to level, show copper on amounts of 1 gold or more, counting gold mailed between your characters, lock, minimap button, size, width and background opacity, recording dungeon runs, battlegrounds and zone visits, instance limits, pausing while AFK (the Time tooltip shows your AFK time either way), resetting on login, undercutting auction house prices, an amount of gold to reach, and gold and XP per hour goals: your rate turns green when you beat the goal and orange when you're under it. The XP goal rises as you level; set its pace with a slider from Relaxed to Top levelers, with a red Power farming end. It's on by default at the suggested pace. **Restore defaults** puts everything back to the recommended set and keeps your data.
 
 ### Commands
 | Command | Does |
@@ -84,11 +91,16 @@ Choose rows, what the PvP row shows, and where auction prices come from (TSM or 
 | `/sst hide` / `/sst show` | Hide or show the window |
 | `/sst options` | Open settings |
 | `/sst runs` | Open the history list |
+| `/sst find thorium ore` | Search the history (zone, dungeon, boss, mob, item or date) |
 | `/sst sources` | Show or hide the sources window |
 | `/sst days` | Show or hide the graph |
 | `/sst week` | Show last week's and this week's summary |
 | `/sst goal gold 10` / `/sst goal xp 60000` / `/sst goal xp auto` / `/sst goal xp 120%` / `/sst goal off` | Set per-hour goals (auto or 120% = an XP goal that rises as you level, at that pace) |
 | `/sst bug` | Report a bug: the link, plus your version and last errors to copy |
+| `/sst farm 40 Thorium Ore` / `/sst farm` / `/sst farm off` | Set a farm goal (or shift-click an item), see progress, clear goals |
+| `/sst alts` | Open the list to see your characters |
+| `/sst limits` | New dungeon and raid copies entered in the last hour and 24 hours |
+| `/sst goal reach 100` | Gold to reach on this character, with the time to get there (hover Net gold); `reach 0` turns it off |
 | `/sst report` (`say`, `party`, `raid`, `guild`) | Post a one-line summary to chat (your group if you don't name a channel) |
 | `/sst minimap` | Show or hide the minimap button |
 | `/sst scale 1.2` | Resize (0.5 to 2) |

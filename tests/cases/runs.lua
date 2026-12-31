@@ -230,13 +230,13 @@ for seed = 1, 12 do
             if inside then
                 if x < 0.40 then
                     local xp = R(5, 90); Kill("Test Inmate", xp)
-                    if c.n < #BOSSES then c.xp = c.xp + xp end -- all cleared: its leftover trash isn't recorded
+                    if c.n < #BOSSES or time() - c.at <= 3 then c.xp = c.xp + xp end -- all cleared: its leftover trash isn't recorded (what dies along with the last boss is)
                     Advance(R(5, 40))
                 elseif x < 0.62 then
                     local id = BOSSES[R(#BOSSES)]
                     if not c.down[id] then
                         Fire("ENCOUNTER_START", id, "Boss", 1, 5); Advance(R(20, 60))
-                        if R() < 0.2 then Fire("ENCOUNTER_END", id, "Boss " .. id, 1, 5, 0) else Boss(id); c.down[id] = true; c.n = c.n + 1 end
+                        if R() < 0.2 then Fire("ENCOUNTER_END", id, "Boss " .. id, 1, 5, 0) else Boss(id); c.down[id] = true; c.n = c.n + 1; c.at = time() end
                     end
                 elseif x < 0.70 then -- dies, runs back
                     W.dead = true; Fire("PLAYER_DEAD"); Advance(R(1, 20)); Out(); Advance(R(20, 90))
