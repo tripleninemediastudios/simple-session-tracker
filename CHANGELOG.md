@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.9.0
 
 - Levels: each time you level up, the level you finished is saved to the list under the window title as "Level 23", with everything you did on it across all your sessions: time, XP, gold, loot, kills and more. Click it to see it in the window, or find it with the search box. The level you're on when you install this is marked "part", since its start wasn't tracked.
 - Drop rates: hover an item in an opened row (Loot, Professions) to see how often it came from each source: "1 per 3.2 kills" for mobs, "1.6 per node" for mining and herbs, per catch for fishing. A mob only gets a rate from kills that were counted, so gray mobs don't skew it.
